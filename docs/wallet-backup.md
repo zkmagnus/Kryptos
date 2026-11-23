@@ -10,8 +10,8 @@ kryptos backupwallet --network test --wallet wallet.redb --out wallet-backup.jso
 kryptos restorewallet --network test --backup wallet-backup.json --wallet restored.redb
 ```
 
-Stop the wallet daemon before exporting, and keep the source database and backup
-until restoration has been verified. Synchronize the restored wallet before
+Do not use the source database from another process while exporting, and keep
+the source database and backup until restoration has been verified. Synchronize the restored wallet before
 spending. Avoid running the original and restored copies concurrently: independent
 copies share spending keys and address counters but cannot coordinate new address
 allocation or pending payments.

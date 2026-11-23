@@ -4,7 +4,7 @@ authorization fully post-quantum. Network parameters are provisional and no
 public bootstrap peers are built in.
 
 Networking is Tor-only, with Arti 0.48.0 embedded in the binary. Peer and remote
-RPC endpoints must be valid v3 `.onion` services. The application has no direct
+control endpoints must be valid v3 `.onion` services. The application has no direct
 transport, local DNS fallback, SOCKS dependency, or external Tor daemon. Local
 RPC uses the explicitly restricted `127.0.0.1` binder; P2P streams are accepted
 directly by the onion service. Preserve `<datadir>/tor/state` when backing up the
@@ -62,13 +62,12 @@ dependency advisories. Validation limits and public-release requirements are
 listed in the operations guide. See [CONTRIBUTING.md](CONTRIBUTING.md) for protocol review
 requirements and [SECURITY.md](SECURITY.md) for private vulnerability reporting.
 
-## Explorer
+## Node control
 
-The node's JSON-RPC HTTP endpoint serves a small local explorer at `/` (also
-`/explorer`). Open the logged JSON-RPC URL in a browser and enter the node token
-from `rpc.token`. The HTTP listener is enabled by default; `--rpc-http
-127.0.0.1:18443` sets its address explicitly. The explorer looks up blocks by
-height or hash and transactions by txid. See [the explorer notes](docs/explorer.md).
+The node exposes one authenticated, line-oriented control endpoint. The CLI
+uses it for status, wallet synchronization, and transaction submission; local
+connections bind to `127.0.0.1`, while remote connections use the node's onion
+service. The token is stored in `rpc.token`.
 
 Address activity is shielded: public block data does not reveal which address
 received a coin or its value. Use the wallet with the corresponding viewing

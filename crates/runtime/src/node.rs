@@ -12,7 +12,6 @@ use chain::chain::{AuthorizedBlock, Chain, Import};
 use chain::mempool::Mempool;
 use chain::params::ChainParams;
 use chain::snapshot::{verify_payload, SnapshotManifest, SnapshotPayload};
-use chain::target::{Target, U256};
 use chain::validate::{header_lookback, recent_headers};
 use crypto::hash::{blake2b_short, SNAPSHOT_ID};
 use p2p::addrbook::AddressBook;
@@ -42,7 +41,7 @@ use tokio::sync::{mpsc, oneshot, watch};
 use tokio::task::{JoinHandle, JoinSet};
 use transaction_proof::VerifyingKey;
 
-use crate::config::{Config, Network, MEMPOOL_CAPACITY};
+use crate::config::{Config, MEMPOOL_CAPACITY};
 use crate::discovery::{self, EXCHANGE_SECONDS, REPLY_SECONDS, SAMPLE_SIZE};
 use crate::logging;
 use crate::metrics::Metrics;
@@ -262,20 +261,14 @@ pub enum Request {
     MiningReadiness,
     /// A block by hash, main chain or not.
     BlockByHash(BlockHash),
-    /// A main-chain transaction by id, with where it is.
-    Transaction(TxId),
-    /// Where a transaction is: pool, chain, or nowhere.
-    TransactionStatus(TxId),
-    /// Every pooled transaction id, oldest first.
-    MempoolTxids,
     /// Every connected peer.
     Peers,
+    /// Where a transaction is: pool, chain, or nowhere.
+    TransactionStatus(TxId),
     /// Stop the node after answering.
     Stop,
-    /// Import a block a pool or external miner found.
+    /// Import a block submitted by an in-process miner.
     SubmitBlock(Box<Block>),
-    /// What a miner needs to know.
-    MiningInfo,
 }
 
 /// What became of a submitted block.
@@ -289,27 +282,6 @@ pub enum Submission {
     Stale,
     /// Invalid, with the reason.
     Rejected(String),
-}
-
-/// The state a miner or pool needs.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct MiningInfo {
-    /// Tip height.
-    pub height: u32,
-    /// Tip hash.
-    pub hash: BlockHash,
-    /// Whether a headers-first sync is in progress; pools should wait.
-    pub syncing: bool,
-    /// The next block's target, compact form.
-    pub next_target: u32,
-    /// The selected next block's new issuance after fee offsets, in smallest units.
-    pub subsidy: u64,
-    /// Pooled transactions.
-    pub mempool: usize,
-    /// Expected work per second over the last difficulty window, as a
-    /// decimal string of a 256-bit number: solutions the network finds
-    /// per second, roughly.
-    pub work_per_second: String,
 }
 
 /// Where a transaction is.
@@ -328,16 +300,7 @@ pub enum TxStatus {
     Unknown,
 }
 
-/// A transaction and where it is.
-#[derive(Clone, Debug)]
-pub struct Located {
-    /// The transaction.
-    pub tx: Box<Transaction>,
-    /// Its main-chain height and index, or `None` while pooled.
-    pub location: Option<(u32, u32)>,
-}
-
-/// One connected peer, for operators.
+/// One connected peer, for in-process monitoring.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PeerSummary {
     /// Connection id.
@@ -406,20 +369,14 @@ pub enum Response {
     Metrics(Box<Metrics>),
     /// `None` if the node hands out mining work, else why not.
     MiningReadiness(Option<NotReady>),
-    /// A transaction, if known.
-    Transaction(Option<Located>),
-    /// Where a transaction is.
-    TransactionStatus(TxStatus),
-    /// Transaction ids.
-    Txids(Vec<TxId>),
     /// Connected peers.
     Peers(Vec<PeerSummary>),
+    /// What became of a submitted in-process block.
+    BlockSubmitted(Submission),
+    /// Where a transaction is.
+    TransactionStatus(TxStatus),
     /// The node is stopping.
     Stopping,
-    /// What became of a submitted block.
-    BlockSubmitted(Submission),
-    /// Mining state.
-    MiningInfo(Box<MiningInfo>),
     /// The request failed.
     Failed(String),
 }
@@ -612,14 +569,10 @@ pub struct Handle {
     pub onion_addr: Option<NetAddr>,
     /// Where the control socket listens, if enabled.
     pub rpc_addr: Option<SocketAddr>,
-    /// Where the JSON-RPC endpoint listens, if enabled.
-    pub rpc_http_addr: Option<SocketAddr>,
     /// The control socket's token, if enabled.
     pub rpc_token: Option<Token>,
     task: Option<JoinHandle<()>>,
     tasks: JoinSet<()>,
-    wallet: Option<crate::walletd::Service>,
-    wallet_rpc: Option<(oneshot::Sender<()>, JoinHandle<()>)>,
     /// Embedded Tor status, including the current ready service identity.
     pub tor_status: Option<watch::Receiver<TorStatus>>,
     _tor: Option<Arc<TorNetwork>>,
@@ -671,13 +624,6 @@ impl Handle {
 
     /// Stops the node and waits for the loop to exit.
     pub async fn shutdown(mut self) {
-        if let Some((stop, task)) = self.wallet_rpc.take() {
-            let _ = stop.send(());
-            let _ = task.await;
-        }
-        if let Some(wallet) = self.wallet.take() {
-            wallet.shutdown().await;
-        }
         let _ = self.events.send(Event::Shutdown).await;
         self.stopped().await;
         self.tasks.shutdown().await;
@@ -690,23 +636,7 @@ impl Handle {
 /// # Errors
 /// Fails if the store or a socket cannot be opened or key generation fails.
 pub async fn spawn(config: Config) -> Result<Handle> {
-    spawn_inner(config, None, None).await
-}
-
-/// Starts a node with an open wallet and exposes its methods on local HTTP RPC only.
-///
-/// # Errors
-/// Returns a startup error, or an argument error if local HTTP RPC is disabled.
-pub(crate) async fn spawn_with_wallet(
-    config: Config,
-    wallet: wallet::wallet::Wallet,
-) -> Result<Handle> {
-    if config.rpc_http.is_none() {
-        return Err(Error::Argument(
-            "embedded wallet requires local HTTP RPC".into(),
-        ));
-    }
-    spawn_inner(config, None, Some(wallet)).await
+    spawn_inner(config, None).await
 }
 
 /// Starts a node using an already-created embedded Tor service.
@@ -718,13 +648,12 @@ pub async fn spawn_with_network(
     network: Arc<TorNetwork>,
     incoming: mpsc::Receiver<Incoming>,
 ) -> Result<Handle> {
-    spawn_inner(config, Some((network, incoming)), None).await
+    spawn_inner(config, Some((network, incoming))).await
 }
 
 async fn spawn_inner(
     config: Config,
     supplied: Option<(Arc<TorNetwork>, mpsc::Receiver<Incoming>)>,
-    wallet: Option<wallet::wallet::Wallet>,
 ) -> Result<Handle> {
     config.validate()?;
     let cleanup_datadir = config
@@ -781,13 +710,12 @@ async fn spawn_inner(
     let (peers_path, mut book) = saved_book(&config);
     let configured = starting_peers(&config, &mut book);
 
-    let (rpc_addr, http, rpc_token) = bind_rpc(&config, &events, &mut tasks).await?;
-    let rpc_http_addr = http.as_ref().map(|(_, addr)| *addr);
+    let (rpc_addr, rpc_token) = bind_rpc(&config, &events, &mut tasks).await?;
     let (tor, onion) = start_network(
         &config,
         !configured.is_empty(),
         supplied,
-        [rpc_addr, rpc_http_addr],
+        rpc_addr,
         rpc_token.clone(),
         &events,
         &mut tasks,
@@ -882,50 +810,14 @@ async fn spawn_inner(
         started_at: now(),
         block_notify: config.block_notify.clone(),
     };
-    let wallet = wallet.map(|wallet| {
-        crate::walletd::start(crate::walletd::ServiceConfig {
-            wallet,
-            network: config.network,
-            node: crate::rpc::Source::Embedded(events.clone()),
-            sync_interval: std::time::Duration::from_secs(crate::walletd::DEFAULT_SYNC_SECONDS),
-            light: false,
-        })
-    });
-    let mut wallet_rpc = None;
-    if let (Some((listener, _)), Some(token)) = (http, rpc_token.clone()) {
-        if let Some(service) = &wallet {
-            let (stop, stopped) = oneshot::channel();
-            let context = crate::jsonrpc::Context::new(events.clone(), config.network)
-                .with_local_wallet(service.daemon.clone());
-            let task = tokio::spawn(crate::jsonrpc::serve_until(
-                listener,
-                token,
-                context,
-                async {
-                    let _ = stopped.await;
-                },
-            ));
-            wallet_rpc = Some((stop, task));
-        } else {
-            tasks.spawn(crate::jsonrpc::serve(
-                listener,
-                events.clone(),
-                token,
-                config.network,
-            ));
-        }
-    }
     Ok(Handle {
         events,
         tip,
         onion_addr: onion,
         rpc_addr,
-        rpc_http_addr,
         rpc_token,
         task: Some(tokio::spawn(node.run(receiver))),
         tasks,
-        wallet,
-        wallet_rpc,
         tor_status: tor.as_ref().map(|tor| tor.status()),
         _tor: tor,
         _cleanup_datadir: cleanup_datadir,
@@ -936,20 +828,17 @@ fn start_network(
     config: &Config,
     has_peers: bool,
     supplied: Option<(Arc<TorNetwork>, mpsc::Receiver<Incoming>)>,
-    listeners: [Option<SocketAddr>; 2],
+    rpc_addr: Option<SocketAddr>,
     rpc_token: Option<Token>,
     events: &mpsc::Sender<Event>,
     tasks: &mut JoinSet<()>,
 ) -> Result<(Option<Arc<TorNetwork>>, Option<NetAddr>)> {
-    let [rpc_addr, rpc_http_addr] = listeners;
-    let needs_tor = !config.offline
-        && (config.p2p || has_peers || rpc_addr.is_some() || rpc_http_addr.is_some());
+    let needs_tor = !config.offline && (config.p2p || has_peers || rpc_addr.is_some());
     let mut ports = Vec::new();
     if config.p2p {
         ports.push(config.tor.p2p_port);
     }
     ports.extend(rpc_addr.map(|addr| addr.port()));
-    ports.extend(rpc_http_addr.map(|addr| addr.port()));
     ports.sort_unstable();
     if ports.windows(2).any(|pair| pair.first() == pair.get(1)) {
         return Err(Error::Argument(
@@ -997,12 +886,10 @@ fn start_network(
             OnionPorts {
                 p2p: config.p2p.then_some(config.tor.p2p_port),
                 rpc: rpc_addr.map(|addr| addr.port()),
-                http: rpc_http_addr.map(|addr| addr.port()),
                 max_inbound: config.max_inbound,
                 settings: config.tor.settings.clone(),
             },
             rpc_token,
-            config.network,
         ));
     }
     Ok((tor, onion))
@@ -1034,7 +921,6 @@ struct OnionPorts {
     settings: TorSettings,
     p2p: Option<u16>,
     rpc: Option<u16>,
-    http: Option<u16>,
     max_inbound: usize,
 }
 
@@ -1044,7 +930,6 @@ async fn serve_onion(
     events: mpsc::Sender<Event>,
     ports: OnionPorts,
     token: Option<Token>,
-    network: Network,
 ) {
     let mut connections = JoinSet::new();
     let rpc_slots = Arc::new(tokio::sync::Semaphore::new(16));
@@ -1053,13 +938,12 @@ async fn serve_onion(
             .max_inbound
             .saturating_add(crate::net::MAX_PENDING_INBOUND),
     ));
-    let context = crate::jsonrpc::Context::new(events.clone(), network);
     let mut next_id = 1u64 << 40;
     loop {
         tokio::select! {
             Some(_) = connections.join_next(), if !connections.is_empty() => {},
             incoming = incoming.recv() => {
-                let Some(Incoming { port, mut stream }) = incoming else { break; };
+                let Some(Incoming { port, stream }) = incoming else { break; };
                 if Some(port) == ports.p2p {
                     let Ok(permit) = Arc::clone(&p2p_slots).try_acquire_owned() else { continue; };
                     let Some(id) = next_id.checked_add(1) else { break; };
@@ -1070,19 +954,13 @@ async fn serve_onion(
                         let _permit = permit;
                         crate::net::accept(stream, events, id, settings).await;
                     });
-                } else if Some(port) == ports.rpc || Some(port) == ports.http {
+                } else if Some(port) == ports.rpc {
                     let Some(token) = token.clone() else { continue; };
                     let Ok(permit) = Arc::clone(&rpc_slots).try_acquire_owned() else { continue; };
                     let events = events.clone();
-                    let context = context.clone();
-                    let line_rpc = Some(port) == ports.rpc;
                     connections.spawn(async move {
                         let _permit = permit;
-                        if line_rpc {
-                            crate::rpc::serve_stream(stream, events, token).await;
-                        } else {
-                            let _ = crate::jsonrpc::serve_stream(&mut stream, &context, &token).await;
-                        }
+                        crate::rpc::serve_stream(stream, events, token).await;
                     });
                 }
             }
@@ -1091,19 +969,14 @@ async fn serve_onion(
     connections.shutdown().await;
 }
 
-/// Starts the local control server and binds the local HTTP listener, sharing
-/// one token persisted in the data directory.
+/// Starts the local control server with a token persisted in the data directory.
 async fn bind_rpc(
     config: &Config,
     events: &mpsc::Sender<Event>,
     tasks: &mut JoinSet<()>,
-) -> Result<(
-    Option<SocketAddr>,
-    Option<(tokio::net::TcpListener, SocketAddr)>,
-    Option<Token>,
-)> {
-    if config.rpc.is_none() && config.rpc_http.is_none() {
-        return Ok((None, None, None));
+) -> Result<(Option<SocketAddr>, Option<Token>)> {
+    if config.rpc.is_none() {
+        return Ok((None, None));
     }
     let token_path = config.datadir.join(TOKEN_FILE);
     let token = match config.rpc_token.clone() {
@@ -1124,7 +997,7 @@ async fn bind_rpc(
         }
         None => None,
     };
-    Ok((rpc_addr, bind(config.rpc_http).await?, Some(token)))
+    Ok((rpc_addr, Some(token)))
 }
 
 /// Opens the chain store and builds the verifying key.
@@ -2968,8 +2841,16 @@ impl Node {
                     "reorganized: reverted {}, applied {applied}",
                     reverted.len()
                 ));
-                self.mempool
-                    .readmit(&reverted, self.chain.store(), &self.params)?;
+                if let Err(error) =
+                    reverted.readmit_into(&mut self.mempool, self.chain.store(), &self.params)
+                {
+                    // The chain reorganization is already committed. Mempool
+                    // restoration is best-effort; finish tip and relay updates
+                    // even if a store read failed partway through readmission.
+                    logging::warn(&format!(
+                        "could not fully readmit transactions after reorganization: {error}"
+                    ));
+                }
                 self.evict_mined_since(applied)?;
                 self.announce_block(block, from);
                 self.tip_moved(hash);
@@ -3392,20 +3273,6 @@ impl Node {
             pending_compact_blocks: self.pending_blocks.len(),
             uptime_seconds: now().saturating_sub(self.started_at),
             mining_waits: self.mining_readiness()?,
-        })
-    }
-
-    fn mining_info(&mut self) -> Result<MiningInfo> {
-        let template = self.template()?;
-        let tip = self.chain.tip()?;
-        Ok(MiningInfo {
-            height: tip.height,
-            hash: tip.hash,
-            syncing: self.is_syncing(),
-            next_target: template.next_target()?.to_compact(),
-            subsidy: template.issuance()?.raw(),
-            mempool: self.mempool.len(),
-            work_per_second: work_per_second(&template.recent)?.to_string(),
         })
     }
 
@@ -3887,19 +3754,6 @@ impl Node {
             Request::BlockByHash(hash) => Ok(Response::Block(
                 self.chain.store().block(&hash)?.map(Box::new),
             )),
-            Request::Transaction(txid) => {
-                let found = match self.chain.store().transaction(&txid)? {
-                    Some((tx, height, index)) => Some(Located {
-                        tx: Box::new(tx),
-                        location: Some((height, index)),
-                    }),
-                    None => self.mempool.get(&txid).map(|tx| Located {
-                        tx: Box::new(tx.clone()),
-                        location: None,
-                    }),
-                };
-                Ok(Response::Transaction(found))
-            }
             Request::TransactionStatus(txid) => {
                 let status = if self.mempool.contains(&txid) {
                     TxStatus::Pooled
@@ -3911,9 +3765,6 @@ impl Node {
                 };
                 Ok(Response::TransactionStatus(status))
             }
-            Request::MempoolTxids => Ok(Response::Txids(
-                self.mempool.iter().map(Transaction::txid).collect(),
-            )),
             Request::Peers => Ok(Response::Peers(
                 self.peers
                     .iter()
@@ -3948,7 +3799,6 @@ impl Node {
                 }
                 Ok(Response::BlockSubmitted(self.on_block(None, &block)?))
             }
-            Request::MiningInfo => Ok(Response::MiningInfo(Box::new(self.mining_info()?))),
             Request::Block(height) => Ok(Response::Block(self.block_at(height)?.map(Box::new))),
             Request::Compact(height) => {
                 let Some(block) = self.block_at(height)? else {
@@ -3999,24 +3849,6 @@ impl Node {
             }
         }
     }
-}
-
-/// The work the headers after the first represent, divided by the
-/// seconds they span: how much work per second found them.
-fn work_per_second(recent: &[BlockHeader]) -> Result<U256> {
-    let (Some(first), Some(last)) = (recent.first(), recent.last()) else {
-        return Ok(U256::zero());
-    };
-    let seconds = last.timestamp.saturating_sub(first.timestamp).max(1);
-    let work = recent
-        .iter()
-        .skip(1)
-        .try_fold(U256::zero(), |acc, header| {
-            Ok::<_, Error>(
-                acc.saturating_add(Target::from_compact(header.target)?.work()?.as_u256()),
-            )
-        })?;
-    Ok(work.checked_div(U256::from(seconds)).unwrap_or_default())
 }
 
 /// Builds the block from a fully populated pending entry.
@@ -4228,11 +4060,10 @@ mod tests {
         let local = Some("127.0.0.1:0".parse().unwrap());
         let config = Config {
             rpc: local,
-            rpc_http: local,
             ..Config::test()
         };
         let node = spawn(config).await.unwrap();
-        let ports = [node.rpc_addr, node.rpc_http_addr];
+        let ports = [node.rpc_addr];
         node.shutdown().await;
         for addr in ports.into_iter().flatten() {
             assert!(

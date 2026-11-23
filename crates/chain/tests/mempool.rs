@@ -10,6 +10,7 @@
 
 mod common;
 
+use chain::chain::Import;
 use chain::mempool::{Mempool, Rejection};
 use chain::params::{ChainParams, Upgrade};
 use chain::Error;
@@ -259,15 +260,34 @@ fn readmit_restores_reverted_transactions_that_still_fit() {
     let block = h.extend(vec![tx.clone()]);
     pool.on_block_applied(&block, h.chain.store(), h.chain.params())
         .unwrap();
-    let params = *h.chain.params();
-    // Pretend the block was reverted: its nullifiers are spent on chain,
-    // so the transaction no longer fits and is dropped.
-    pool.readmit(std::slice::from_ref(&block), h.chain.store(), &params)
+
+    let parent = h
+        .chain
+        .store()
+        .block(&block.header().prev_hash)
+        .unwrap()
         .unwrap();
-    assert!(pool.is_empty());
-    // After a real revert it fits again.
-    h.chain.store().revert().unwrap();
-    pool.readmit(&[block], h.chain.store(), &params).unwrap();
+    let parent_tree = h
+        .chain
+        .store()
+        .tree_at(parent.header().height)
+        .unwrap()
+        .unwrap();
+    let (fork, fork_tree) = h.make_block_on(parent.header(), &parent_tree, Vec::new());
+    let reverted = match h.import(&fork).unwrap() {
+        Import::Reorganized { reverted, .. } => reverted,
+        Import::SideChain => {
+            let (winner, _) = h.make_block_on(fork.header(), &fork_tree, Vec::new());
+            match h.import(&winner).unwrap() {
+                Import::Reorganized { reverted, .. } => reverted,
+                other => panic!("expected the longer fork to reorganize, got {other:?}"),
+            }
+        }
+        other => panic!("expected a side chain or reorganization, got {other:?}"),
+    };
+    reverted
+        .readmit_into(&mut pool, h.chain.store(), h.chain.params())
+        .unwrap();
     assert!(pool.contains(&tx.txid()));
 }
 

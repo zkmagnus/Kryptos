@@ -19,16 +19,14 @@ The wallet stores the index of its current receive address. Asking for that
 address repeatedly returns the same value while it is unused. When a full or
 compact scan detects a payment to it, and automatic rotation is enabled, the
 scanner records the coins and allocates the next ML-KEM address in the same
-database transaction. After the scan, `getreceiveaddress` and `getwalletinfo`
-immediately return the new address; no extra RPC call is needed to trigger
-rotation.
+database transaction. The next `address` command returns the new selection.
 
 Set `auto_receive_rotation` to `false` to keep reusing the current address after
 receipts. The wallet still scans and records every payment and spend. The choice
 is stored in wallet metadata and included in version-1 plaintext wallet backups.
 Wallets or supported backups without the field default to enabled. Re-enabling
 the option keeps the current address until its next receipt, unless the user
-explicitly requests a fresh address with `getnewaddress`.
+explicitly requests a fresh address through the wallet library.
 
 Disabling rotation reduces address-index consumption and scan growth. Anyone
 you give the reused address to can recognize that same address in their own
@@ -47,9 +45,9 @@ A sender can continue paying an older address. Share the newly selected receive
 address for future payments when rotation is desired. Historical receipt records
 retain the actual address used; they are not relabeled to the latest selection.
 
-Manual `getnewaddress` allocation selects the new address as current, even when
-the previous current address has not been used. Existing address labels and old
-address encodings remain available.
+Manual allocation selects the new address as current, even when the previous
+current address has not been used. Existing address labels and old address
+encodings remain available.
 
 ## Send and change behavior
 
@@ -73,16 +71,12 @@ not rewind address allocation or reactivate an already invalidated receive
 selection. Replaying the chain must not recycle addresses that may have been
 published before the reorganization.
 
-## Wallet RPC and CLI
+## Wallet library and CLI
 
 | Entry point | Result |
 | --- | --- |
-| `getreceiveaddress` | `{ "index": <number or null>, "address": <string or null>, "exhausted": <bool> }`; obtains the persisted current selection; pending selections after sends allocate here. |
-| `getwalletinfo` | Adds `receive_address`, `receive_address_index`, `address_rotation_exhausted` and `auto_receive_rotation`; the existing `next_address_index` includes any allocation performed by this call. |
-| `setreceiveaddressrotation` | Takes a required boolean `enabled`, persists the per-wallet receipt-rotation preference, and returns `{ "auto_receive_rotation": <bool> }`. |
-| `getnewaddress` | Existing `{ "index", "address", "label" }` result; always requests a fresh allocation and makes it current. |
 | `Kryptos address --network <network> --wallet <path>` | Prints the current receive address and persists a fresh selection if needed; returns an explicit error at exhaustion. |
-| `Kryptos set-receive-rotation --network <network> --wallet <path> --enabled <bool>` | Sets the same persisted preference from the CLI. With a running wallet daemon, use the RPC method instead. |
+| `Kryptos set-receive-rotation --network <network> --wallet <path> --enabled <bool>` | Sets the persisted per-wallet receipt-rotation preference. |
 | `Kryptos create` | Prints `address_index` and `address` when available. A restore that reserves the entire range still succeeds and reports `address_rotation_exhausted: true`. |
 
 `keygen` has no wallet database or allocation state and still prints the historical
@@ -106,12 +100,10 @@ selection or the new change-allocation policy.
 All automatic allocation shares the existing finite range of **4096 indices,
 0 through 4095**. Receive addresses, manual addresses, change addresses and unused
 reservations all consume that range. If allocation is exhausted, the current
-selection may be absent. Receive/status RPC reports null address fields with an
-explicit exhaustion flag; manual allocation and change construction that require
+selection may be absent. Manual allocation and change construction that require
 another index return an error. The CLI `address` command likewise reports an
 error when no current or fresh address is available. An unused current address
-can remain available even when no additional index can be allocated, so the RPC
-exhaustion flag describes availability of the current selection. The wallet must
+can remain available even when no additional index can be allocated. The wallet must
 not silently reuse index zero or another old address.
 Scanning already allocated addresses and existing funds continues; exhaustion
 must not cause receipts to disappear or abort otherwise valid scanning. An exact

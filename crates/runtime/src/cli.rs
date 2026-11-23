@@ -28,9 +28,7 @@ use crate::tor::TorConfig;
 use crate::{Error, Result};
 
 /// Default control socket.
-const DEFAULT_RPC: &str = "127.0.0.1:18444";
-/// Default JSON-RPC HTTP listener.
-const DEFAULT_RPC_HTTP: &str = "127.0.0.1:18443";
+const DEFAULT_RPC: &str = "127.0.0.1:18440";
 /// Environment variable that supplies the control socket token.
 const TOKEN_ENV: &str = "RPC_TOKEN";
 /// Environment variable that supplies a seed phrase to restore from.
@@ -128,12 +126,9 @@ pub enum Command {
         #[arg(long, default_value = "main")]
         network: Network,
         /// Data directory holding `chain.redb` and `rpc.token`; defaults to
-        /// `<user data>/<network>/chain`, the same chain the desktop app uses.
+        /// `<user data>/<network>/chain`.
         #[arg(long)]
         datadir: Option<PathBuf>,
-        /// Open this existing wallet in the node and enable wallet methods on local HTTP RPC.
-        #[arg(long)]
-        wallet: Option<PathBuf>,
         /// Disable inbound P2P service streams.
         #[arg(long)]
         no_p2p: bool,
@@ -218,10 +213,6 @@ pub enum Command {
         /// Control socket address.
         #[arg(long, default_value = DEFAULT_RPC)]
         rpc: SocketAddr,
-        /// Serve JSON-RPC 2.0 over HTTP on this address, behind the same
-        /// token as the control socket (`Authorization: Bearer`).
-        #[arg(long, default_value = DEFAULT_RPC_HTTP)]
-        rpc_http: SocketAddr,
         /// Token the control socket demands; also read from
         /// `RPC_TOKEN`. Generated on first start and saved to `rpc.token`
         /// in the data directory when omitted; later starts reuse it.
@@ -373,7 +364,6 @@ pub async fn run(cli: Cli) -> Result<()> {
         Command::Run {
             network,
             datadir,
-            wallet,
             no_p2p,
             connect,
             seed,
@@ -402,7 +392,6 @@ pub async fn run(cli: Cli) -> Result<()> {
             mining_min_peers,
             mining_ready_secs,
             rpc,
-            rpc_http,
             rpc_token,
             blocknotify,
             log_level,
@@ -413,7 +402,6 @@ pub async fn run(cli: Cli) -> Result<()> {
             run_node(RunOptions {
                 network,
                 datadir: node_datadir(datadir, network)?,
-                wallet,
                 p2p: !no_p2p,
                 connect,
                 seed,
@@ -456,7 +444,6 @@ pub async fn run(cli: Cli) -> Result<()> {
                 mining_min_peers,
                 mining_ready_secs,
                 rpc,
-                rpc_http,
                 rpc_token: token,
                 blocknotify,
             })
@@ -584,7 +571,6 @@ fn node_datadir(datadir: Option<PathBuf>, network: Network) -> Result<PathBuf> {
 struct RunOptions {
     network: Network,
     datadir: PathBuf,
-    wallet: Option<PathBuf>,
     p2p: bool,
     connect: Vec<String>,
     seed: Vec<String>,
@@ -599,7 +585,6 @@ struct RunOptions {
     mining_min_peers: usize,
     mining_ready_secs: u64,
     rpc: SocketAddr,
-    rpc_http: SocketAddr,
     rpc_token: Option<Token>,
     blocknotify: Option<String>,
 }
@@ -608,7 +593,6 @@ async fn run_node(opts: RunOptions) -> Result<()> {
     let RunOptions {
         network,
         datadir,
-        wallet,
         p2p,
         connect,
         seed,
@@ -623,7 +607,6 @@ async fn run_node(opts: RunOptions) -> Result<()> {
         mining_min_peers,
         mining_ready_secs,
         rpc,
-        rpc_http,
         rpc_token,
         blocknotify,
     } = opts;
@@ -651,26 +634,12 @@ async fn run_node(opts: RunOptions) -> Result<()> {
         mining_min_peers,
         mining_ready_secs,
         rpc: Some(rpc),
-        rpc_http: Some(rpc_http),
         rpc_token,
         block_notify: blocknotify,
         max_inbound,
     };
     let shutdown = Shutdown::listen()?;
-    let mut handle = if let Some(path) = wallet {
-        if !path.try_exists()? {
-            return Err(Error::Argument(format!("no wallet at {}", path.display())));
-        }
-        let wallet = Wallet::open(&path, genesis(&network.params()).hash())?;
-        let handle = crate::node::spawn_with_wallet(config, wallet).await?;
-        crate::node::log(&format!(
-            "wallet     {} (local JSON-RPC only)",
-            path.display()
-        ));
-        handle
-    } else {
-        crate::node::spawn(config).await?
-    };
+    let mut handle = crate::node::spawn(config).await?;
     let log = crate::node::log;
     log(&format!("Kryptos up on the {network} network"));
     if bootstrap_mining {
@@ -688,10 +657,6 @@ async fn run_node(opts: RunOptions) -> Result<()> {
     match handle.rpc_addr {
         Some(addr) => log(&format!("control    {addr}")),
         None => log("control    disabled"),
-    }
-    match handle.rpc_http_addr {
-        Some(addr) => log(&format!("json-rpc   http://{addr}/")),
-        None => log("json-rpc   disabled"),
     }
     // Say where the token is, or that it was supplied by the operator.
     if token_given {

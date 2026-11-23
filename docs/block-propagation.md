@@ -30,17 +30,16 @@ Both nodes in that experiment run on one host, so it is still not a geographical
 
 The evaluator shows a simple Poisson arrival calculation for candidate intervals of 10, 30, and 60 seconds. That number is only the probability of at least one block arriving during the measured path delay under a constant-rate model. It is not an orphan-rate estimate, an attack-cost estimate, or a consensus recommendation. The current mainnet target is 120 seconds. The measurements below used the earlier 10-second target; a distributed campaign is still needed to measure p95 path delay and stale blocks while miners compete.
 
-For an existing node, obtain the same counters and histogram snapshots with its
-authenticated loopback JSON-RPC service (substitute the configured port):
-
-```sh
-curl --silent --show-error http://127.0.0.1:18443/ \
-  -H "Authorization: Bearer $RPC_TOKEN" \
-  -H 'Content-Type: application/json' \
-  --data '{"jsonrpc":"2.0","method":"getmetrics","params":[],"id":1}'
-```
-
-`getmetrics` exposes the retained local-block counts and timing histograms through authenticated JSON-RPC. The internal Prometheus renderer names the same stale count `blocks_mined{state="stale"}`. It counts valid local blocks outside the current main chain in a bounded process history. `block_first_seen_to_import_seconds` measures only this node's first local observation through valid import, so it excludes propagation before the first observation. `block_validation_seconds` measures valid block validation and storage time. Rejected blocks and results withheld while mining readiness is lost are separate counters. Histogram buckets are cumulative with seventeen finite millisecond boundaries and a final infinity bucket; `sum_nanos` preserves submillisecond time. Peer-controlled timestamps are never used for these durations.
+The runtime no longer exposes an HTTP metrics endpoint. The internal Prometheus
+renderer names the stale count `blocks_mined{state="stale"}`. It counts valid
+local blocks outside the current main chain in a bounded process history.
+`block_first_seen_to_import_seconds` measures only this node's first local
+observation through valid import, so it excludes propagation before the first
+observation. `block_validation_seconds` measures valid block validation and
+storage time. Rejected blocks and results withheld while mining readiness is lost
+are separate counters. Histogram buckets are cumulative with seventeen finite
+millisecond boundaries and a final infinity bucket; `sum_nanos` preserves
+submillisecond time. Peer-controlled timestamps are never used for these durations.
 
 ## Recorded local smoke run (November 16, 2026)
 

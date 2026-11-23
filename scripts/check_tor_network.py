@@ -154,9 +154,6 @@ def main():
                     errors.append(f'{path.relative_to(ROOT)}: forbidden direct dependency {package}')
     if (ROOT / 'crates/p2p/src/noise.rs').exists():
         errors.append('retired Noise implementation still exists')
-    explorer = (ROOT / 'crates/runtime/src/explorer.html').read_text()
-    if 'content="connect-src \'self\'"' not in explorer or "mode:'same-origin'" not in explorer:
-        errors.append('explorer RPC must retain same-origin fetch and CSP restrictions')
     if errors:
         print('\n'.join(errors), file=sys.stderr)
         return 1

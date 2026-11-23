@@ -59,7 +59,9 @@ impl RandomXPow {
     /// Initializes light-mode RandomX with the network's fixed key.
     ///
     /// The cache uses about 256 MiB per distinct network key and is shared
-    /// across VMs for that network.
+    /// across VMs for that network. Each cache remains allocated for the
+    /// process lifetime. The built-in network keys are fixed and do not rotate
+    /// by height; custom embedders should avoid creating many distinct keys.
     pub fn new(key: &'static [u8]) -> Result<Self> {
         let flags = RandomxFlags::default();
         let caches = CACHES.get_or_init(|| Mutex::new(HashMap::new()));

@@ -394,13 +394,7 @@ pub fn format(response: &Response) -> String {
         }
         Response::Failed(reason) => format!("err {reason}"),
         Response::Stopping => "ok stopping".into(),
-        // Reachable only over JSON-RPC; the line protocol has no request
-        // that yields them.
-        Response::Transaction(_)
-        | Response::Txids(_)
-        | Response::Peers(_)
-        | Response::BlockSubmitted(_)
-        | Response::MiningInfo(_) => "err unsupported".into(),
+        Response::Peers(_) | Response::BlockSubmitted(_) => "err unsupported".into(),
     }
 }
 

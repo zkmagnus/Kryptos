@@ -11,10 +11,6 @@ name = "kryptos"
 path = "src/main.rs"
 
 [[bin]]
-name = "wallet"
-path = "src/bin/wallet_rpc.rs"
-
-[[bin]]
 name = "kryptoscan"
 path = "src/bin/kryptoscan.rs"
 

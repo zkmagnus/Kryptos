@@ -125,9 +125,6 @@ pub struct Config {
     pub mining_ready_secs: u64,
     /// Local control socket, or `None` for none.
     pub rpc: Option<SocketAddr>,
-    /// JSON-RPC 2.0 over HTTP, or `None` for none. Shares the control
-    /// socket's token.
-    pub rpc_http: Option<SocketAddr>,
     /// Token the control socket demands; generated when `None`.
     pub rpc_token: Option<Token>,
     /// Shell command run with `%s` replaced by the hash of every new
@@ -144,12 +141,13 @@ impl Config {
     /// # Errors
     /// [`crate::Error::Argument`] describing the conflict.
     pub fn validate(&self) -> crate::Result<()> {
-        for (name, addr) in [("control RPC", self.rpc), ("HTTP RPC", self.rpc_http)] {
-            if addr.is_some_and(|addr| addr.ip() != IpAddr::V4(Ipv4Addr::LOCALHOST)) {
-                return Err(crate::Error::Argument(format!(
-                    "{name} must bind to 127.0.0.1"
-                )));
-            }
+        if self
+            .rpc
+            .is_some_and(|addr| addr.ip() != IpAddr::V4(Ipv4Addr::LOCALHOST))
+        {
+            return Err(crate::Error::Argument(
+                "control RPC must bind to 127.0.0.1".into(),
+            ));
         }
         self.tor.validate()?;
         if self.mining_min_peers == 0 {
@@ -206,7 +204,6 @@ impl Config {
             mining_min_peers: 1,
             mining_ready_secs: 5,
             rpc: None,
-            rpc_http: None,
             rpc_token: None,
             block_notify: None,
             max_inbound: DEFAULT_MAX_INBOUND,
@@ -248,7 +245,7 @@ mod tests {
     }
 
     #[test]
-    fn every_listener_must_bind_ipv4_loopback() {
+    fn control_listener_must_bind_ipv4_loopback() {
         for rejected in [
             "0.0.0.0:19000",
             "8.8.8.8:19000",
@@ -256,19 +253,13 @@ mod tests {
             "127.0.0.2:19000",
         ] {
             let addr = rejected.parse().unwrap();
-            for field in 0..2 {
-                let mut config = Config::test();
-                match field {
-                    0 => config.rpc = Some(addr),
-                    _ => config.rpc_http = Some(addr),
-                }
-                assert!(config.validate().is_err(), "{rejected}, field {field}");
-            }
+            let mut config = Config::test();
+            config.rpc = Some(addr);
+            assert!(config.validate().is_err(), "{rejected}");
         }
         let mut config = Config::test();
         let addr = "127.0.0.1:0".parse().unwrap();
         config.rpc = Some(addr);
-        config.rpc_http = Some(addr);
         assert!(config.validate().is_ok());
     }
 

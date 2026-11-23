@@ -1,6 +1,4 @@
-//! Working-directory storage locations shared by `kryptos`,
-//! `wallet`, and the desktop app, so all three find the same chain
-//! and wallet without being told where to look.
+//! Working-directory storage locations used by the node and wallet CLI.
 //!
 //! ```text
 //! <working directory>/kryptos-data/ see [`user_data_dir`]
@@ -9,11 +7,7 @@
 //!     chain/rpc.token          the node's control token
 //!     chain/peers.dat          the node's saved address book
 //!     wallet.redb              see [`wallet_file`]
-//!     wallet-rpc.token         wallet RPC token
 //! ```
-//!
-//! Each database is locked while open, so a `kryptos` and a desktop app
-//! using the same network directory cannot run at the same time.
 
 use std::fs::{self, File, OpenOptions};
 use std::io::Write;

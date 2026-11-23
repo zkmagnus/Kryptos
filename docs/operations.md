@@ -55,9 +55,8 @@ runtime and build-time measurements justify changing them. Panic strategy and
 symbol stripping remain at Cargo's defaults.
 
 Run commands from the repository root. The binaries are
-`target/release/kryptos` (node and wallet CLI), `target/release/wallet` (wallet
-RPC daemon), and `target/release/kryptoscan` (local database scanner). The `wallet` binary
-currently prints `Kryptos-wallet-rpc` in its help text.
+`target/release/kryptos` (node and wallet CLI) and
+`target/release/kryptoscan` (local database scanner).
 
 ## Test network over embedded Tor
 
@@ -87,7 +86,7 @@ payment address:
 ```sh
 KRYPTOS_TEST_ADDRESS="$(target/release/kryptos address --network test --wallet local-test/wallet.redb)"
 target/release/kryptos run --network test --datadir local-test/node-a \
-  --p2p-port 19000 --rpc 127.0.0.1:18444 --rpc-http 127.0.0.1:18443 \
+  --p2p-port 19000 --rpc 127.0.0.1:18444 \
   --mine "$KRYPTOS_TEST_ADDRESS" --mining-threads 1 --bootstrap-mining
 ```
 
@@ -113,13 +112,13 @@ After service readiness, copy node A's reported onion hostname into
 KRYPTOS_ONION_A='<node-a-v3-hostname>.onion'
 target/release/kryptos run --network test --datadir local-test/node-b \
   --p2p-port 19000 --addnode "$KRYPTOS_ONION_A:19000" \
-  --rpc 127.0.0.1:18544 --rpc-http 127.0.0.1:18543
+  --rpc 127.0.0.1:18544
 ```
 
 Virtual onion ports can be identical between nodes; they are not P2P socket
-bindings. Local RPC listeners on the same machine still require distinct local
-ports. The node exposes configured RPC ports on its onion service as well, with
-the same token authentication. Copy node B's reported onion hostname when needed.
+bindings. Control listeners on the same machine still require distinct local
+ports. The node exposes the control port on its onion service with token
+authentication. Copy node B's reported onion hostname when needed.
 
 A standalone CLI starts its own embedded Tor client and waits for that client's
 readiness independently of the node. Use a separate client datadir so it never
@@ -134,63 +133,12 @@ target/release/kryptos balance --wallet local-test/wallet.redb \
 ```
 
 Compare tip heights/hashes after allowing time for Tor bootstrap and block
-propagation. A continuously mining tip may move between requests. For the local
-explorer, open the logged JSON-RPC address and supply the node token. Its browser
-requests stay on the same origin. See [the explorer guide](explorer.md).
+propagation. A continuously mining tip may move between requests.
 
 Stop nodes with Ctrl-C or SIGTERM and wait for exit before copying databases or
 Arti state. Keep test/main wallet files separate; wallets are bound to their
 network's genesis. A service-ready log confirms Arti's reported readiness, not
 successful synchronization with an independent peer.
-
-## Wallet in the node process
-
-Add `--wallet <path>` to the usual `kryptos run` command to open an existing
-wallet and scan automatically. Only one process can open the wallet file; stop
-any desktop app or standalone wallet daemon using it before running:
-
-```sh
-target/release/kryptos run --network main --datadir local-main/node \
-  --wallet local-main/wallet.redb
-```
-
-Use the node's local HTTP JSON-RPC address (default `127.0.0.1:18443`) and node
-token. Wallet methods are available on this loopback listener only. The token
-can authorize spending locally, so keep it private. No standalone wallet daemon
-or wallet-specific token is needed in this mode.
-
-```sh
-wallet_rpc() {
-  curl -sS http://127.0.0.1:18443/ \
-    -H "Authorization: Bearer $(cat local-main/node/rpc.token)" \
-    -H 'Content-Type: application/json' --data "$1"
-}
-
-wallet_rpc '{"jsonrpc":"2.0","id":1,"method":"getwalletinfo","params":[]}'
-wallet_rpc '{"jsonrpc":"2.0","id":2,"method":"getbalance","params":[]}'
-wallet_rpc '{"jsonrpc":"2.0","id":3,"method":"send","params":[{"address":"RECIPIENT_ADDRESS","amount":"100000000"}]}'
-```
-
-Replace the recipient before sending. Amounts use the smallest unit (100,000,000
-per coin). `send` queues an operation; check it with `getoperationstatus`, passing
-the returned operation ID as the first parameter. Use `rescan` with a starting
-height only if you need to repeat a scan; normal synchronization is automatic.
-
-## Wallet daemon
-
-After the CLI releases the wallet database, run its daemon with independent Tor
-state:
-
-```sh
-target/release/wallet --network test --wallet local-test/wallet.redb \
-  --node "$KRYPTOS_ONION_A:18444" --datadir local-test/wallet-daemon \
-  --node-token-file local-test/node-a/rpc.token --listen 127.0.0.1:18447
-```
-
-The generated `wallet-rpc.token` lives beside the wallet and differs from the node
-token. Do not open the same wallet concurrently from another process. The local
-wallet HTTP server uses the allowed loopback RPC binder; outgoing node access uses
-embedded Tor.
 
 ## Joining an operator-managed test network
 
@@ -252,26 +200,17 @@ outgoing transaction. When receipt rotation is enabled, the scan immediately
 persists a fresh diversified address; a send retires the selection and the next
 receive-address request allocates its replacement. Previously shared addresses
 remain valid and scanned; another payment to an older address does not invalidate
-an unrelated unused current one.
-`getreceiveaddress` returns the current `{index, address, exhausted}` result.
-`getwalletinfo` also reports `receive_address`, `receive_address_index` and
-`address_rotation_exhausted`. With receipt rotation enabled, scans persist the
-next address.
-After a send retires the selection, these methods allocate its replacement;
-repeated calls reuse the persisted current value.
-`getnewaddress` explicitly allocates a new address and selects it as current.
-The CLI `address` command prints that same current selection.
+an unrelated unused current one. The CLI `address` command prints the current
+selection and allocates its replacement after rotation.
 
-Receipt rotation can be disabled per wallet without disabling scanning. Use
-`setreceiveaddressrotation` with a boolean `enabled` parameter through Wallet
-RPC, or use the CLI while the wallet daemon is stopped:
+Receipt rotation can be disabled per wallet without disabling scanning:
 
 ```sh
 kryptos set-receive-rotation --network main --wallet wallet.redb --enabled false
 ```
 
 The setting is saved in wallet metadata and version-1 plaintext backups.
-It defaults to enabled when the field is absent. Manual `getnewaddress` and the
+It defaults to enabled when the field is absent. Manual allocation and the
 existing send/change address behavior are unchanged.
 
 Sending uses the recipient address supplied by the caller. Change, when present,
@@ -281,8 +220,7 @@ broadcast transaction. Rebroadcasting saved transaction bytes does not allocate
 another address, and reorganization does not rewind the allocation counter.
 
 Receive, manual and change addresses share the 4096-index allocation limit.
-At exhaustion, receive/status RPC returns null address fields and an explicit
-flag, while manual allocation or change construction requiring another index
+At exhaustion, manual allocation or change construction requiring another index
 fails. Existing-address scanning continues. Keep the
 highest reserved index, including internal change keys and unused reservations,
 with recovery records. A miner continues using its configured payout address;
@@ -299,7 +237,7 @@ are separate from the embedded-network migration's workspace test run.
 
 Keep the seed phrase and account number offline. Wallet databases and JSON
 exports contain plaintext secrets even though Unix files are owner-only.
-Create an export with the wallet daemon stopped:
+Create an export while no other process is using the wallet file:
 
 ```sh
 target/release/kryptos backupwallet --network test \
@@ -362,8 +300,7 @@ target/release/kryptos create --network main --wallet local-main/wallet.redb \
 The wallet uses the previous block's commitment tree to start without replaying
 earlier blocks. If the node no longer retains that checkpoint or a reorganization
 replaces it, the wallet falls back to scanning from genesis. This requires a
-node that can serve the older blocks. In the wallet RPC, `rescan` with
-`from_height` set to zero also starts over from genesis.
+node that can serve the older blocks.
 
 A normal wallet keeps
 its durable range and extends it as new addresses are issued, up to 4096
@@ -374,7 +311,7 @@ and scanning are no longer supported. Wallets with missing address-scheme
 metadata or a legacy shared-key allocation range are rejected. Current addresses
 use separate ML-KEM keys; reusing one address remains linkable.
 
-The automatic wallet API only issues per-address indices `0..4095`, so every
+Wallet allocation only issues per-address indices `0..4095`, so every
 wallet-created address remains within the supported phrase-recovery bound.
 Low-level library callers that derive arbitrary
 indices must supply and preserve their own recovery range.
@@ -392,17 +329,10 @@ chain rollback does not make an already published address fresh again.
 Keep the original wallet and binary when testing restoration across revisions,
 and verify the pinned seed compatibility vectors before deploying an upgrade.
 
-The wallet daemon's `getwalletinfo` reports the persisted
-`address_scan_start`, `address_scan_end_exclusive`, `next_address_index`,
-`legacy_address_scanning`, and `max_separate_address_keys` values. Use these
-fields to confirm the recovery range before initiating a rescan. Scanning cost
+Wallet backups retain the scan range and address-scheme metadata. Scanning cost
 grows with the number of address keys times the number of outputs; an oversized
-range is rejected rather than silently truncated.
-`getaddressinfo` also reports `scan_covered`: an address may belong to the wallet
-while its new key lies outside the configured scan range. Receipt records keep
-the address scheme; legacy coin addresses cannot be reconstructed.
-Version-1 plaintext JSON backups include this metadata and the extended coin
-records.
+range is rejected rather than silently truncated. Receipt records keep the
+address scheme; legacy coin addresses cannot be reconstructed.
 
 An interrupted reorg has an automatic durable recovery path: restart with the
 same compatible updated binary and allow recovery to finish. See

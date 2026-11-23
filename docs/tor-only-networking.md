@@ -19,7 +19,7 @@ Arti's Rust 1.92 minimum. Dependency versions and sources are locked and vendore
 | `p2p::message`, `peer` | Version/genesis/nonce/services handshake includes an optional onion endpoint claim. An inbound claim remains unverified until dial-back. |
 | `p2p::addrbook` | Onion identity bans/scores, own-address exclusion, persisted retry state and verified anchors. |
 | `runtime::node`, `net`, `tor` | Virtual-port dispatch replaces P2P sockets. Arti status gates dialing and advertisement; failures suspend traffic and trigger backoff. |
-| `runtime::rpc`, `jsonrpc`, `walletd`, `cli` | Remote access shares the Tor transport. The explicit local RPC binder accepts only `127.0.0.1`. |
+| `runtime::rpc`, `cli` | The authenticated line-oriented control service is available over the node's onion service and an optional `127.0.0.1` listener. No HTTP/JSON-RPC or wallet daemon listener is provided. |
 | `wallet`, `crypto`, circuit/transaction crates, `protocol`, `chain`, `storage` | No application network access added; consensus, block encoding and cryptographic algorithms are unchanged. |
 
 Snow was already removed in the previous transport migration. It is not used

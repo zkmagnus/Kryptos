@@ -42,9 +42,9 @@ do not deploy incompatible rules under an existing revision.
   outputs; the wallet applies a local bound and needs an explicit recovery range.
 - Wallet files and JSON backups currently contain plaintext secrets. Unix
   owner-only permissions reduce exposure but do not encrypt copies of files.
-- RPC tokens grant privileged access. Keep node and wallet RPC on loopback or
-  inside an authenticated encrypted tunnel. The HTTP servers do not provide
-  TLS themselves; token authentication does not encrypt network traffic.
+- The node control token grants privileged access. Protect `rpc.token`; local
+  control binds only to loopback, and remote clients connect through the node's
+  onion service. The node does not expose an HTTP/JSON-RPC endpoint.
 - Network transport encryption and transaction relay do not guarantee anonymity
   against all traffic analysis. Review the documented scan-timing limitations
   in [the audit-fix notes](docs/crypto-audit-fixes.md).

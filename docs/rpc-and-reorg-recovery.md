@@ -48,14 +48,6 @@ The test now keeps its temporary Tor directories alive until runtime shutdown so
 background-task teardown can flush state. It is not a throughput or multi-location
 propagation benchmark.
 
-The shared node/wallet HTTP RPC server accepts at most 16 simultaneous
-connections. Excess connections are closed immediately. Request reads and
-response writes each have a 30-second deadline. Authorization is checked after
-the headers, before reading the body; an unauthenticated POST receives 401 without
-waiting for its declared body. Authorized bodies retain the existing 32 MiB
-limit. Proof generation and method dispatch are not cancelled by these I/O
-deadlines.
-
 Before a reorganization changes the canonical chain, storage commits the
 original tip and fork hashes together in the metadata table. Commitment-tree
 frontiers are not pruned while this journal exists. Completing a reorganization

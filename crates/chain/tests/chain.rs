@@ -28,6 +28,16 @@ use rand_chacha::ChaCha20Rng;
 use storage::store::{SnapshotInstallMode, Store};
 use storage::tree::CommitmentTree;
 
+fn assert_reorganized(import: Import, expected_reverted: &[Block], expected_applied: u32) {
+    match import {
+        Import::Reorganized { reverted, applied } => {
+            assert_eq!(reverted.as_slice(), expected_reverted);
+            assert_eq!(applied, expected_applied);
+        }
+        other => panic!("expected reorganization, got {other:?}"),
+    }
+}
+
 /// Exercise the reported mainnet coinbase path with an easy test PoW target.
 #[test]
 fn mainnet_mined_coinbase_proof_is_accepted() {
@@ -461,13 +471,7 @@ fn a_longer_side_chain_triggers_a_reorganization() {
     assert_eq!(h.chain.tip().unwrap().hash, main_3.hash());
 
     let (side_3, _) = h.make_block_on(side_2.header(), &side_2_tree, Vec::new());
-    assert_eq!(
-        h.import(&side_3).unwrap(),
-        Import::Reorganized {
-            reverted: vec![main_3.clone()],
-            applied: 2
-        }
-    );
+    assert_reorganized(h.import(&side_3).unwrap(), &[main_3.clone()], 2);
     assert_eq!(h.chain.tip().unwrap().hash, side_3.hash());
     assert_eq!(h.chain.store().hash_at(2).unwrap(), Some(side_2.hash()));
     assert_eq!(h.chain.store().hash_at(3).unwrap(), Some(side_3.hash()));
@@ -535,13 +539,7 @@ fn side_branch_can_reorganize_at_the_exact_depth_boundary() {
     let side_3 = mine_below_tip(&h, &side_3, main_3.hash());
     assert_eq!(h.import(&side_3).unwrap(), Import::SideChain);
     let (side_4, _) = h.make_block_on(side_3.header(), &tree_3, Vec::new());
-    assert_eq!(
-        h.import(&side_4).unwrap(),
-        Import::Reorganized {
-            reverted: vec![main_3, main_2],
-            applied: 3,
-        }
-    );
+    assert_reorganized(h.import(&side_4).unwrap(), &[main_3, main_2], 3);
     assert_eq!(h.chain.tip().unwrap().hash, side_4.hash());
     assert_eq!(h.chain.store().hash_at(2).unwrap(), Some(side_2.hash()));
     assert_eq!(h.chain.store().hash_at(3).unwrap(), Some(side_3.hash()));
@@ -577,13 +575,7 @@ fn boundary_reorg_retains_anchors_needed_before_the_fork() {
     let side = mine_below_tip(&h, &side, main.hash());
     assert_eq!(h.import(&side).unwrap(), Import::SideChain);
     let (winner, _) = h.make_block_on(side.header(), &side_tree, Vec::new());
-    assert_eq!(
-        h.import(&winner).unwrap(),
-        Import::Reorganized {
-            reverted: vec![main],
-            applied: 2,
-        }
-    );
+    assert_reorganized(h.import(&winner).unwrap(), &[main], 2);
     assert_eq!(h.chain.tip().unwrap().hash, winner.hash());
     assert!(
         h.chain.store().tree_at(1).unwrap().is_none(),
@@ -611,13 +603,7 @@ fn equal_work_fork_choice_is_independent_of_arrival_order() {
     assert_eq!(winner_first.import(&loser).unwrap(), Import::SideChain);
 
     assert_eq!(loser_first.import(&loser).unwrap(), Import::Extended);
-    assert_eq!(
-        loser_first.import(&winner).unwrap(),
-        Import::Reorganized {
-            reverted: vec![loser.clone()],
-            applied: 1,
-        }
-    );
+    assert_reorganized(loser_first.import(&winner).unwrap(), &[loser.clone()], 1);
 
     assert_eq!(
         winner_first.chain.chainwork(&winner.hash()).unwrap(),

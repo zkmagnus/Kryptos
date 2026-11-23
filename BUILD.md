@@ -129,10 +129,8 @@ the commands here also prepare an offline fuzzing environment.
 
 ## 4. Build release binaries
 
-One release build produces the node and wallet CLI (`Kryptos`), the wallet daemon
-(`wallet`), and the local scanner (`kryptoscan`). The commands below select all three
-with `-p runtime --bins`. The same `wallet` executable can run in a terminal or
-under a service manager; choose how to start it after building.
+One release build produces the node and wallet CLI (`Kryptos`) and the local
+scanner (`kryptoscan`). The commands below select both with `-p runtime --bins`.
 
 Choose one of the following CPU configurations. Two Cargo build jobs are a useful
 starting point for limiting simultaneous compiler processes; reduce this to one
@@ -187,7 +185,6 @@ job count.
 | Binary | Default release path | Purpose |
 | --- | --- | --- |
 | `Kryptos` | `target/release/Kryptos` | Node and wallet command-line interface |
-| `wallet` | `target/release/wallet` | Wallet RPC daemon |
 | `kryptoscan` | `target/release/kryptoscan` | Scan a local chain database into a wallet |
 
 Windows adds `.exe`. An explicit `--target` adds the target triple beneath
@@ -197,7 +194,6 @@ Check that the binaries start without opening a node or modifying a wallet:
 
 ```sh
 ./target/release/Kryptos --help
-./target/release/wallet --help
 ./target/release/kryptoscan --help
 ```
 
@@ -213,59 +209,6 @@ successful build alone does not connect a node to an existing Kryptos network.
 
 Keep production builds on the default features used above. `--all-features`
 enables P2P `test-support`, which is intended for fixtures.
-
-### Start the wallet daemon
-
-Start the wallet daemon separately from `Kryptos run`. For manual use, either
-run individual `Kryptos` wallet commands or start `wallet` in a terminal using
-the [wallet daemon example](docs/operations.md#wallet-daemon).
-
-For automatic startup on Linux with systemd, first verify that the foreground
-example works with your wallet and node, then stop it. Install the same binary
-to a stable path as your normal user:
-
-```sh
-install -Dm755 target/release/wallet "$HOME/.local/bin/Kryptos-wallet"
-mkdir -p "${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
-```
-
-Save the following as `Kryptos-wallet.service` in that `systemd/user` directory.
-This example uses testnet. Set `--network` to match your wallet and node, replace
-the example `.onion` hostname and port with the node's control RPC endpoint, and
-adjust the wallet and token file paths. `%h` expands to your home directory. Give
-the wallet daemon its own `--datadir` for Tor state.
-
-```ini
-[Unit]
-Description=Kryptos wallet daemon
-
-[Service]
-Type=exec
-ExecStart=%h/.local/bin/Kryptos-wallet --network test \
-    --wallet %h/Kryptos-data/wallet.redb \
-    --node REPLACE_WITH_V3_HOSTNAME.onion:18444 \
-    --node-token-file %h/Kryptos-data/node-a/rpc.token \
-    --datadir %h/Kryptos-data/wallet-daemon --listen 127.0.0.1:18447
-Restart=on-failure
-RestartSec=15s
-
-[Install]
-WantedBy=default.target
-```
-
-Enable the service to start now and on future logins through the
-[systemd user service manager](https://www.freedesktop.org/software/systemd/man/latest/systemd.special.html):
-
-```sh
-systemctl --user daemon-reload
-systemctl --user enable --now Kryptos-wallet.service
-systemctl --user status Kryptos-wallet.service
-```
-
-Use Wallet RPC for balance, addresses, and sends while the service owns the
-wallet database. To use a CLI command that opens the same `wallet.redb` directly,
-stop the service with `systemctl --user stop Kryptos-wallet.service` first, then
-start it again when done.
 
 ## 5. Development checks and tests
 

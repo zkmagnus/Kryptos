@@ -10,6 +10,7 @@ use storage::store::{SnapshotInstall, SnapshotInstallMode, Store, Tip};
 use transaction_proof::VerifyingKey;
 
 use crate::genesis::genesis_with_tree;
+use crate::mempool::RevertedBlocks;
 use crate::params::ChainParams;
 use crate::pow::RandomXPow;
 use crate::target::ChainWork;
@@ -29,7 +30,7 @@ pub enum Import {
     Reorganized {
         /// Blocks removed from the old best chain, tip first, so their
         /// transactions can be readmitted to the mempool.
-        reverted: Vec<Block>,
+        reverted: RevertedBlocks,
         /// Blocks applied from the new best chain.
         applied: u32,
     },
@@ -564,7 +565,10 @@ impl Chain {
             tip_height.saturating_sub(frontier_retention(&self.params)),
             &pinned_checkpoint_ranges(&self.params),
         )?;
-        Ok(Import::Reorganized { reverted, applied })
+        Ok(Import::Reorganized {
+            reverted: RevertedBlocks::new(reverted),
+            applied,
+        })
     }
 }
 

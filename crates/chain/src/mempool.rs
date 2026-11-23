@@ -62,6 +62,54 @@ pub struct Mempool {
     verified_for: Option<BranchId>,
 }
 
+/// Blocks removed from the canonical chain by a successful reorganization.
+///
+/// Its crate-private constructor means callers outside this crate can only
+/// obtain it from a successful chain reorganization. It carries the
+/// validation provenance needed to readmit transactions without checking
+/// their signatures and proofs again.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RevertedBlocks(Vec<Block>);
+
+impl RevertedBlocks {
+    pub(crate) fn new(blocks: Vec<Block>) -> Self {
+        Self(blocks)
+    }
+
+    /// Number of blocks removed from the old canonical chain.
+    pub fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    /// Whether the reorganization removed no blocks.
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    /// Readmits transactions from blocks validated during a successful reorganization
+    /// that remain eligible against the new chain state.
+    ///
+    /// The chain importer checked these blocks' authorization. This checks
+    /// only current anchor and nullifier state; it does not re-verify
+    /// signatures or proofs.
+    ///
+    /// # Errors
+    /// Returns storage errors encountered while checking current chain state.
+    pub fn readmit_into(
+        &self,
+        mempool: &mut Mempool,
+        store: &Store,
+        params: &ChainParams,
+    ) -> Result<()> {
+        mempool.readmit(self, store, params)
+    }
+
+    /// Read-only view of blocks removed by the reorganization.
+    pub fn as_slice(&self) -> &[Block] {
+        &self.0
+    }
+}
+
 impl Mempool {
     /// An empty pool holding at most `capacity` transactions.
     pub fn new(capacity: usize) -> Self {
@@ -141,22 +189,25 @@ impl Mempool {
         Ok(txid)
     }
 
-    /// Re-admits the non-coinbase transactions of reverted blocks without
-    /// re-verifying their signatures and proofs, which were valid when
-    /// mined. Blocks from another consensus branch than the next block's
-    /// are skipped: their signatures would not verify again.
+    /// Re-admits non-coinbase transactions from blocks returned by a
+    /// successful reorganization. Their signatures and proofs must already
+    /// have been validated by the chain importer; this method does not
+    /// re-verify them.
+    ///
+    /// Blocks on another consensus branch are skipped because their
+    /// signatures would not verify under the next block's branch.
     ///
     /// # Errors
-    /// Fails on a storage error. Transactions that no longer fit the state
-    /// are dropped silently.
-    pub fn readmit(
+    /// Returns storage errors encountered while checking current chain state.
+    pub(crate) fn readmit(
         &mut self,
-        reverted: &[Block],
+        reverted: &RevertedBlocks,
         store: &Store,
         params: &ChainParams,
     ) -> Result<()> {
         let branch = self.sync_branch(store, params)?;
         let txs = reverted
+            .0
             .iter()
             .filter(|b| params.branch_at(b.header().height) == branch)
             .flat_map(|b| b.transactions().iter().skip(1));
@@ -165,8 +216,10 @@ impl Mempool {
             if self.contains(&txid) || self.len() >= self.capacity {
                 continue;
             }
-            if self.check_state(tx, store, params).is_ok() {
-                self.admit(txid, tx.clone());
+            match self.check_state(tx, store, params) {
+                Ok(()) => self.admit(txid, tx.clone()),
+                Err(Error::Rejected(_)) => {}
+                Err(error) => return Err(error),
             }
         }
         Ok(())
