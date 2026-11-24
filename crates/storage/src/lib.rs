@@ -18,6 +18,7 @@
 
 mod error;
 pub mod nullifier;
+pub mod pruned_body;
 pub mod store;
 pub mod tree;
 

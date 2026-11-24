@@ -16,6 +16,9 @@ group.workspace = true
 thiserror.workspace = true
 rand_core.workspace = true
 
+[features]
+poseidon-transcript-prototype = []
+
 [dev-dependencies]
 halo2_gadgets = { workspace = true, features = ["test-dependencies"] }
 rand.workspace = true

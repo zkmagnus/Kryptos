@@ -27,8 +27,6 @@ use crate::shutdown::Shutdown;
 use crate::tor::TorConfig;
 use crate::{Error, Result};
 
-/// Default control socket.
-const DEFAULT_RPC: &str = "127.0.0.1:18440";
 /// Environment variable that supplies the control socket token.
 const TOKEN_ENV: &str = "RPC_TOKEN";
 /// Environment variable that supplies a seed phrase to restore from.
@@ -195,10 +193,14 @@ pub enum Command {
         /// Maximum inbound peers; Tor identities do not identify inbound dialers.
         #[arg(long, default_value_t = crate::config::DEFAULT_MAX_INBOUND)]
         max_inbound: usize,
-        /// Mine to this address.
+        /// Mine to this payout address instead of using a wallet.
         #[arg(long)]
         mine: Option<String>,
-        /// Miner worker threads; defaults to one. Ignored without --mine.
+        /// Wallet file for mining rewards. Defaults to ./wallet.dat when present.
+        /// The wallet's current receiving address is used unless --mine is given.
+        #[arg(long)]
+        wallet: Option<PathBuf>,
+        /// Miner worker threads; defaults to one. Ignored when mining is disabled.
         #[arg(long, default_value_t = 1)]
         mining_threads: usize,
         /// Allow mining without peers when creating the first node of a chain.
@@ -210,11 +212,11 @@ pub enum Command {
         /// Seconds readiness must remain stable before mining starts or resumes.
         #[arg(long, default_value_t = 5)]
         mining_ready_secs: u64,
-        /// Control socket address.
-        #[arg(long, default_value = DEFAULT_RPC)]
-        rpc: SocketAddr,
-        /// Token the control socket demands; also read from
-        /// `RPC_TOKEN`. Generated on first start and saved to `rpc.token`
+        /// Control socket address. Disabled unless explicitly set.
+        #[arg(long)]
+        rpc: Option<SocketAddr>,
+        /// Token the control socket demands; also read from `RPC_TOKEN`.
+        /// When `--rpc` is set, a token is generated and saved to `rpc.token`
         /// in the data directory when omitted; later starts reuse it.
         #[arg(long, env = TOKEN_ENV, hide_env_values = true)]
         rpc_token: Option<String>,
@@ -387,6 +389,7 @@ pub async fn run(cli: Cli) -> Result<()> {
             retry_max,
             max_inbound,
             mine,
+            wallet,
             mining_threads,
             bootstrap_mining,
             mining_min_peers,
@@ -439,6 +442,7 @@ pub async fn run(cli: Cli) -> Result<()> {
                 },
                 max_inbound,
                 mine,
+                wallet,
                 mining_threads,
                 bootstrap_mining,
                 mining_min_peers,
@@ -580,11 +584,12 @@ struct RunOptions {
     tor: TorConfig,
     max_inbound: usize,
     mine: Option<String>,
+    wallet: Option<PathBuf>,
     mining_threads: usize,
     bootstrap_mining: bool,
     mining_min_peers: usize,
     mining_ready_secs: u64,
-    rpc: SocketAddr,
+    rpc: Option<SocketAddr>,
     rpc_token: Option<Token>,
     blocknotify: Option<String>,
 }
@@ -602,6 +607,7 @@ async fn run_node(opts: RunOptions) -> Result<()> {
         tor,
         max_inbound,
         mine,
+        wallet,
         mining_threads,
         bootstrap_mining,
         mining_min_peers,
@@ -610,9 +616,26 @@ async fn run_node(opts: RunOptions) -> Result<()> {
         rpc_token,
         blocknotify,
     } = opts;
-    let mine_to = mine
-        .map(|a| KryptosAddress::decode(&a, network.address_network()))
-        .transpose()?;
+    let mine_to = if let Some(address) = mine {
+        Some(KryptosAddress::decode(&address, network.address_network())?)
+    } else {
+        let explicit_wallet = wallet.is_some();
+        let wallet_path = wallet.unwrap_or_else(|| PathBuf::from("wallet.dat"));
+        if wallet_path.is_file() {
+            Some(mining_address(&wallet_path, network)?)
+        } else if explicit_wallet {
+            return Err(Error::Argument(format!(
+                "mining wallet does not exist: {}",
+                wallet_path.display()
+            )));
+        } else {
+            None
+        }
+    };
+    let mining_enabled = mine_to.is_some();
+    let mining_payout = mine_to
+        .as_ref()
+        .map(|address| address.encode(network.address_network()));
     let token_file = datadir.join(TOKEN_FILE);
     let token_given = rpc_token.is_some();
     let mut targets = connect;
@@ -633,7 +656,7 @@ async fn run_node(opts: RunOptions) -> Result<()> {
         bootstrap_mining,
         mining_min_peers,
         mining_ready_secs,
-        rpc: Some(rpc),
+        rpc,
         rpc_token,
         block_notify: blocknotify,
         max_inbound,
@@ -642,12 +665,19 @@ async fn run_node(opts: RunOptions) -> Result<()> {
     let mut handle = crate::node::spawn(config).await?;
     let log = crate::node::log;
     log(&format!("Kryptos up on the {network} network"));
-    if bootstrap_mining {
-        crate::logging::warn("bootstrap mining enabled: may create a separate chain without peers");
-    } else {
-        log(&format!(
-            "mining requires {mining_min_peers} distinct authenticated peers and completed sync"
-        ));
+    if mining_enabled {
+        if let Some(address) = mining_payout {
+            log(&format!("mining payout {address}"));
+        }
+        if bootstrap_mining {
+            crate::logging::warn(
+                "bootstrap mining enabled: may create a separate chain without peers",
+            );
+        } else {
+            log(&format!(
+                "mining requires {mining_min_peers} distinct authenticated peers and completed sync"
+            ));
+        }
     }
     log(if p2p {
         "peers      embedded onion service enabled"
@@ -659,10 +689,12 @@ async fn run_node(opts: RunOptions) -> Result<()> {
         None => log("control    disabled"),
     }
     // Say where the token is, or that it was supplied by the operator.
-    if token_given {
-        log("token      as supplied");
-    } else {
-        log(&format!("token      {}", token_file.display()));
+    if handle.rpc_addr.is_some() {
+        if token_given {
+            log("token      as supplied");
+        } else {
+            log(&format!("token      {}", token_file.display()));
+        }
     }
     tokio::select! {
         () = shutdown.requested() => {},
@@ -670,6 +702,20 @@ async fn run_node(opts: RunOptions) -> Result<()> {
     }
     handle.shutdown().await;
     Ok(())
+}
+
+/// Opens the configured wallet and selects its current receiving address for
+/// mining payouts.
+fn mining_address(path: &Path, network: Network) -> Result<KryptosAddress> {
+    let wallet = Wallet::open(path, genesis(&network.params()).hash())?;
+    wallet
+        .current_receive_address()?
+        .map(|(_, address)| address)
+        .ok_or_else(|| {
+            Error::Argument(
+                "mining wallet has exhausted its receiving addresses; use another wallet".into(),
+            )
+        })
 }
 
 /// Builds and submits a payment, returning the transaction id.

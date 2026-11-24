@@ -39,6 +39,9 @@ pub enum Error {
     /// A block attempted to insert more nullifiers than protocol limits allow.
     #[error("nullifier batch exceeds block limits")]
     NullifierBatchTooLarge,
+    /// The transaction is indexed but its block's proof envelopes were pruned.
+    #[error("transaction proof data was pruned from local storage")]
+    ProofsPruned,
     /// A snapshot manifest, state root, checkpoint, or payload is inconsistent.
     #[error("snapshot verification failed: {0}")]
     Snapshot(&'static str),

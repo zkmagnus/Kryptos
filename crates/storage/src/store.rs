@@ -5,6 +5,7 @@
 //! | table | key | value |
 //! |---|---|---|
 //! | `blocks` | block hash | block bytes |
+//! | `compact_bodies` | block hash | transaction bytes without proof envelopes |
 //! | `chainwork` | block hash | cumulative work, 32-byte big-endian |
 //! | `heights` | height | block hash |
 //! | `nullifiers` | nullifier | height it was spent at |
@@ -32,6 +33,8 @@ use crate::tree::CommitmentTree;
 use crate::{Error, Result};
 
 const BLOCKS: TableDefinition<&[u8; 32], &[u8]> = TableDefinition::new("blocks");
+/// Non-proof transaction body bytes for locally pruned historical blocks.
+const COMPACT_BODIES: TableDefinition<&[u8; 32], &[u8]> = TableDefinition::new("compact_bodies");
 /// Header-only entries imported from a trusted snapshot. Full blocks remain
 /// in `BLOCKS`; this table is the authoritative header source when a body is
 /// intentionally absent.
@@ -69,10 +72,9 @@ const SNAPSHOT_BASE: &str = "snapshot_base";
 const RULES: &str = "rules";
 /// Meta key of the on-disk layout version.
 const SCHEMA: &str = "schema";
-/// The on-disk layout this code writes and reads. Bumped whenever a table
-/// is added or changed; an older store is refused rather than served with
-/// tables it never filled.
-pub const SCHEMA_VERSION: u32 = 1;
+/// The on-disk layout this code writes and reads. Additive schema v1 stores
+/// migrate by creating the new empty table; unknown older layouts are refused.
+pub const SCHEMA_VERSION: u32 = 2;
 
 /// A locally validated checkpoint used to bind an atomic snapshot install.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -139,6 +141,26 @@ pub struct Tip {
     pub hash: BlockHash,
 }
 
+/// Availability of a block's complete canonical transaction body.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BlockBodyAvailability {
+    /// Full body, including every proof envelope, is stored.
+    Full,
+    /// Transaction data remains stored, but proof envelopes were pruned.
+    ProofsPruned,
+    /// No body bytes are stored for this header.
+    Missing,
+}
+
+/// Result of locally pruning proof envelopes below the reorganization floor.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ProofPruneReport {
+    /// Number of block bodies compacted.
+    pub blocks: usize,
+    /// Bytes removed from the block body store, including envelope markers.
+    pub bytes: usize,
+}
+
 /// A block-state violation found against one consistent chain snapshot.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BlockStateViolation {
@@ -166,6 +188,7 @@ impl Store {
     fn init(db: Database) -> Result<Self> {
         let tx = db.begin_write()?;
         tx.open_table(BLOCKS)?;
+        tx.open_table(COMPACT_BODIES)?;
         tx.open_table(HEADERS)?;
         tx.open_table(CHAINWORK)?;
         tx.open_table(HEIGHTS)?;
@@ -184,6 +207,9 @@ impl Store {
             let fresh = meta.get(TIP)?.is_none();
             match recorded {
                 Some(v) if v == schema_bytes() => {}
+                Some(v) if v == schema_bytes_for(1) && SCHEMA_VERSION == 2 => {
+                    meta.insert(SCHEMA, &schema_bytes())?;
+                }
                 None if fresh => {
                     meta.insert(SCHEMA, &schema_bytes())?;
                 }
@@ -290,9 +316,13 @@ impl Store {
         let hash = self
             .hash_at(height)?
             .ok_or(Error::Corrupt("indexed height missing"))?;
-        let block = self
-            .block(&hash)?
-            .ok_or(Error::Corrupt("indexed block missing"))?;
+        let block = match self.block(&hash)? {
+            Some(block) => block,
+            None if self.block_body_availability(&hash)? == BlockBodyAvailability::ProofsPruned => {
+                return Err(Error::ProofsPruned);
+            }
+            None => return Err(Error::Corrupt("indexed block missing")),
+        };
         let tx = block
             .transactions()
             .get(usize::try_from(index).map_err(|_| Error::Corrupt("index"))?)
@@ -335,12 +365,14 @@ impl Store {
         let can_bind_genesis = {
             let read = self.db.begin_read()?;
             let blocks = read.open_table(BLOCKS)?;
+            let compact_bodies = read.open_table(COMPACT_BODIES)?;
             let nullifiers = read.open_table(NULLIFIERS)?;
             let no_nullifiers = nullifiers.is_empty()?;
             match tip {
-                None => blocks.is_empty()? && no_nullifiers,
+                None => blocks.is_empty()? && compact_bodies.is_empty()? && no_nullifiers,
                 Some(tip) if tip.height == 0 => {
                     blocks.len()? == 1
+                        && compact_bodies.is_empty()?
                         && blocks.get(tip.hash.as_bytes())?.is_some()
                         && no_nullifiers
                 }
@@ -383,8 +415,8 @@ impl Store {
         Ok(meta.get(CHAIN_ID)?.map_or([0; 32], |value| *value.value()))
     }
 
-    /// Encoded body size without decoding or allocating its transactions.
-    /// Used to reserve network capacity before loading a stored block.
+    /// Full encoded block size without decoding or allocating its transactions.
+    /// Returns `None` when only a proof-pruned body or header is retained.
     ///
     /// # Errors
     /// Fails on a database read error.
@@ -394,6 +426,142 @@ impl Store {
         Ok(blocks
             .get(hash.as_bytes())?
             .map(|bytes| bytes.value().len()))
+    }
+
+    /// Whether the complete canonical body is available for this header.
+    pub fn block_body_availability(&self, hash: &BlockHash) -> Result<BlockBodyAvailability> {
+        let tx = self.db.begin_read()?;
+        if tx.open_table(BLOCKS)?.get(hash.as_bytes())?.is_some() {
+            return Ok(BlockBodyAvailability::Full);
+        }
+        if tx
+            .open_table(COMPACT_BODIES)?
+            .get(hash.as_bytes())?
+            .is_some()
+        {
+            return Ok(BlockBodyAvailability::ProofsPruned);
+        }
+        Ok(BlockBodyAvailability::Missing)
+    }
+
+    /// Returns the storage-only body representation after proof pruning.
+    ///
+    /// These bytes retain transaction headers, action data, and signatures, but
+    /// omit proof envelopes. They are not a canonical block-body encoding and
+    /// cannot be served as a complete block.
+    pub fn proof_pruned_body(&self, hash: &BlockHash) -> Result<Option<Vec<u8>>> {
+        let tx = self.db.begin_read()?;
+        let body = tx
+            .open_table(COMPACT_BODIES)?
+            .get(hash.as_bytes())?
+            .map(|bytes| bytes.value().to_vec());
+        Ok(body)
+    }
+
+    /// Prunes proof envelopes older than the local reorganization horizon.
+    ///
+    /// The compact transaction bodies and authenticated headers remain stored.
+    /// This is a local storage policy; it does not alter consensus or make this
+    /// node able to serve complete historical blocks. Archival peers must retain
+    /// full bodies. The current tip and genesis are always retained in full.
+    /// `max_reorg_depth` is only an operator-supplied retention assumption here;
+    /// this method does not prove that fork choice can never reorganize deeper.
+    /// On a chain without a consensus finality/depth bound, pruning can leave this
+    /// node unable to validate a later heavier fork below the chosen floor.
+    ///
+    /// # Errors
+    /// Fails on corrupt stored blocks or a database error.
+    pub fn prune_proofs_below_reorg_floor(&self, max_reorg_depth: u32) -> Result<ProofPruneReport> {
+        let Some(tip) = self.tip()? else {
+            return Ok(ProofPruneReport::default());
+        };
+        let floor = tip.height.saturating_sub(max_reorg_depth);
+        if floor == 0 {
+            return Ok(ProofPruneReport::default());
+        }
+
+        // Only prune bodies on the active chain. Side branches remain fully
+        // available because cumulative-work fork choice can select them later.
+        let candidates = {
+            let read = self.db.begin_read()?;
+            let heights = read.open_table(HEIGHTS)?;
+            let mut candidates = Vec::new();
+            for height in 1..floor {
+                if let Some(hash) = heights.get(height)? {
+                    candidates.push((height, BlockHash::from_bytes(*hash.value())));
+                }
+            }
+            candidates
+        };
+
+        let mut report = ProofPruneReport::default();
+        for (height, hash) in candidates {
+            let Some(block) = self.block(&hash)? else {
+                continue;
+            };
+            block.check_body_root()?;
+            let complete_body = protocol::body_tree::body_bytes(block.transactions())?;
+            let (compact_body, proof_envelopes) = crate::pruned_body::split_proofs(&complete_body)?;
+            if proof_envelopes.is_empty() {
+                continue;
+            }
+
+            let full_block = block.to_vec();
+            let write = self.db.begin_write()?;
+            let current_matches = {
+                if write.open_table(META)?.get("reorg_original")?.is_some() {
+                    continue;
+                }
+                let current_tip = write
+                    .open_table(META)?
+                    .get(TIP)?
+                    .map(|value| BlockHash::from_bytes(*value.value()));
+                let Some(current_tip) = current_tip else {
+                    continue;
+                };
+                let blocks = write.open_table(BLOCKS)?;
+                let current_tip_header =
+                    if let Some(tip_bytes) = blocks.get(current_tip.as_bytes())? {
+                        decode_header(tip_bytes.value(), &current_tip)?
+                    } else {
+                        let headers = write.open_table(HEADERS)?;
+                        let tip_bytes = headers
+                            .get(current_tip.as_bytes())?
+                            .ok_or(Error::Corrupt("tip header missing during proof pruning"))?;
+                        decode_header(tip_bytes.value(), &current_tip)?
+                    };
+                let current_floor = current_tip_header.height.saturating_sub(max_reorg_depth);
+                let canonical = write
+                    .open_table(HEIGHTS)?
+                    .get(height)?
+                    .is_some_and(|canonical_hash| *canonical_hash.value() == *hash.as_bytes());
+                if !canonical || height >= current_floor {
+                    false
+                } else {
+                    blocks
+                        .get(hash.as_bytes())?
+                        .is_some_and(|current| current.value() == full_block.as_slice())
+                }
+            };
+            if !current_matches {
+                continue;
+            }
+            write
+                .open_table(COMPACT_BODIES)?
+                .insert(hash.as_bytes(), compact_body.as_slice())?;
+            write.open_table(BLOCKS)?.remove(hash.as_bytes())?;
+            write.commit()?;
+
+            report.blocks = report
+                .blocks
+                .checked_add(1)
+                .ok_or(Error::Corrupt("proof prune block count overflow"))?;
+            report.bytes = report
+                .bytes
+                .checked_add(proof_envelopes.len())
+                .ok_or(Error::Corrupt("proof prune byte count overflow"))?;
+        }
+        Ok(report)
     }
 
     /// The stored block header, without decoding or allocating transactions.
@@ -594,10 +762,11 @@ impl Store {
         Ok(self.header(hash)?.is_some())
     }
 
-    /// The block with the given hash.
+    /// The complete block with the given hash, if its proof bytes are retained.
     ///
     /// # Errors
-    /// Fails on a read error or undecodable bytes.
+    /// Returns `None` when the header is absent or only a proof-pruned body remains.
+    /// Fails on a read error or undecodable full-block bytes.
     pub fn block(&self, hash: &BlockHash) -> Result<Option<Block>> {
         let tx = self.db.begin_read()?;
         let blocks = tx.open_table(BLOCKS)?;
@@ -850,6 +1019,7 @@ impl Store {
         }
         if mode == SnapshotInstallMode::ReplaceExisting || replace_genesis {
             tx.open_table(BLOCKS)?.retain(|_, _| false)?;
+            tx.open_table(COMPACT_BODIES)?.retain(|_, _| false)?;
             tx.open_table(HEADERS)?.retain(|_, _| false)?;
             tx.open_table(CHAINWORK)?.retain(|_, _| false)?;
             tx.open_table(HEIGHTS)?.retain(|_, _| false)?;
@@ -1292,6 +1462,8 @@ impl Store {
         {
             let mut blocks = tx.open_table(BLOCKS)?;
             blocks.insert(block.hash().as_bytes(), block.to_vec().as_slice())?;
+            tx.open_table(COMPACT_BODIES)?
+                .remove(block.hash().as_bytes())?;
             tx.open_table(HEADERS)?
                 .insert(block.hash().as_bytes(), block.header().to_vec().as_slice())?;
             tx.open_table(CHAINWORK)?
@@ -1351,6 +1523,8 @@ impl Store {
         {
             let mut blocks = tx.open_table(BLOCKS)?;
             blocks.insert(block.hash().as_bytes(), block.to_vec().as_slice())?;
+            tx.open_table(COMPACT_BODIES)?
+                .remove(block.hash().as_bytes())?;
             tx.open_table(HEADERS)?
                 .insert(block.hash().as_bytes(), block.header().to_vec().as_slice())?;
             tx.open_table(CHAINWORK)?
@@ -1400,6 +1574,7 @@ impl Store {
         {
             let mut blocks = tx.open_table(BLOCKS)?;
             blocks.insert(hash.as_bytes(), block.to_vec().as_slice())?;
+            tx.open_table(COMPACT_BODIES)?.remove(hash.as_bytes())?;
             tx.open_table(HEADERS)?
                 .insert(hash.as_bytes(), header.to_vec().as_slice())?;
             tx.open_table(CHAINWORK)?
@@ -1444,9 +1619,15 @@ impl Store {
         if self.snapshot_base()? == Some(tip.hash) {
             return Err(Error::Corrupt("cannot revert below snapshot base"));
         }
-        let block = self
-            .block(&tip.hash)?
-            .ok_or(Error::Corrupt("tip block missing"))?;
+        let block = match self.block(&tip.hash)? {
+            Some(block) => block,
+            None if self.block_body_availability(&tip.hash)?
+                == BlockBodyAvailability::ProofsPruned =>
+            {
+                return Err(Error::ProofsPruned);
+            }
+            None => return Err(Error::Corrupt("tip block missing")),
+        };
         let tx = self.db.begin_write()?;
         {
             let mut heights = tx.open_table(HEIGHTS)?;
@@ -1683,6 +1864,7 @@ fn is_pristine_genesis(tx: &redb::WriteTransaction, chain_id: &[u8; 32]) -> Resu
     let heights = tx.open_table(HEIGHTS)?;
     let nullifiers = tx.open_table(NULLIFIERS)?;
     if blocks.len()? != 1
+        || !tx.open_table(COMPACT_BODIES)?.is_empty()?
         || headers.len()? != 1
         || heights.len()? != 1
         || !nullifiers.is_empty()?
@@ -1724,6 +1906,7 @@ fn is_pristine_genesis(tx: &redb::WriteTransaction, chain_id: &[u8; 32]) -> Resu
 
 fn is_empty_snapshot_target(tx: &redb::WriteTransaction) -> Result<bool> {
     if !tx.open_table(BLOCKS)?.is_empty()?
+        || !tx.open_table(COMPACT_BODIES)?.is_empty()?
         || !tx.open_table(HEADERS)?.is_empty()?
         || !tx.open_table(CHAINWORK)?.is_empty()?
         || !tx.open_table(HEIGHTS)?.is_empty()?
@@ -1877,12 +2060,16 @@ fn decode_header(bytes: &[u8], hash: &BlockHash) -> Result<BlockHeader> {
 }
 
 fn schema_bytes() -> [u8; 32] {
+    schema_bytes_for(SCHEMA_VERSION)
+}
+
+fn schema_bytes_for(version: u32) -> [u8; 32] {
     let mut out = [0u8; 32];
-    // The new namespace distinguishes this layout from pre-release stores
-    // that also used numeric schema version 1.
+    // The namespace distinguishes this layout from pre-release stores that
+    // used the same numeric version under an earlier schema.
     const SCHEMA_DOMAIN: &[u8] = b"KRYPTOS:STORE:V1-MERKLE:";
     out[..SCHEMA_DOMAIN.len()].copy_from_slice(SCHEMA_DOMAIN);
-    out[SCHEMA_DOMAIN.len()..][..4].copy_from_slice(&SCHEMA_VERSION.to_le_bytes());
+    out[SCHEMA_DOMAIN.len()..][..4].copy_from_slice(&version.to_le_bytes());
     out
 }
 
@@ -2316,6 +2503,34 @@ mod tests {
     }
 
     #[test]
+    fn current_v1_layout_migrates_by_adding_the_compact_body_table() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("v1.redb");
+        {
+            let db = Database::create(&path).unwrap();
+            let tx = db.begin_write().unwrap();
+            tx.open_table(META)
+                .unwrap()
+                .insert(SCHEMA, &schema_bytes_for(1))
+                .unwrap();
+            tx.open_table(BLOCKS).unwrap();
+            tx.commit().unwrap();
+        }
+
+        let store = Store::open(&path).unwrap();
+        let read = store.db.begin_read().unwrap();
+        assert_eq!(
+            read.open_table(META)
+                .unwrap()
+                .get(SCHEMA)
+                .unwrap()
+                .map(|value| *value.value()),
+            Some(schema_bytes())
+        );
+        assert!(read.open_table(COMPACT_BODIES).unwrap().is_empty().unwrap());
+    }
+
+    #[test]
     fn legacy_layouts_require_resync_even_if_the_version_matches() {
         let dir = tempfile::tempdir().unwrap();
         for version in [1u32, 2] {
@@ -2373,6 +2588,36 @@ mod tests {
         bind_header_history(store, &mut header);
         header.timestamp = u64::from(height);
         Block::new(header, Vec::new())
+    }
+
+    fn transaction_with_dummy_proof() -> Transaction {
+        let actions = 2usize;
+        let mut bytes = protocol::bytes::Writer::default();
+        bytes
+            .put_u8(protocol::consensus::TX_VERSION)
+            .put_u8(protocol::consensus::TRANSFER_KIND)
+            .put(&[0; 32])
+            .put_u64_le(0)
+            .put_u8(u8::try_from(actions).unwrap());
+        let randomized_key =
+            crypto::encoding::point_to_bytes(&crypto::curve::Generator::SpendAuth.point());
+        for index in 0..actions {
+            let mut nullifier = [0; 32];
+            nullifier[0] = u8::try_from(index + 1).unwrap();
+            bytes
+                .put(&nullifier)
+                .put(&randomized_key)
+                .put(&[0; 32])
+                .put(&crypto::commitment::ValueCommitment::identity().to_bytes())
+                .put_u8(protocol::encryption::ENCRYPTED_COIN_VERSION)
+                .put(&vec![0; protocol::encryption::ENCRYPTED_COIN_LEN - 1]);
+        }
+        bytes
+            .put(&vec![0; actions * crypto::signature::SIGNATURE_LEN])
+            .put(protocol::transaction::ACTION_PROOF_MAGIC)
+            .put(&vec![0; protocol::consensus::proof_len(actions).unwrap()])
+            .put(&[0; crypto::signature::SIGNATURE_LEN]);
+        Transaction::from_slice(&bytes.into_bytes()).unwrap()
     }
 
     #[test]
@@ -2607,6 +2852,89 @@ mod tests {
         ));
         assert!(store.contains_block(&hash).is_err());
         assert!(store.tip().is_err());
+    }
+
+    #[test]
+    fn proof_pruning_preserves_headers_compacts_old_bodies_and_respects_reorg_floor() {
+        let (_dir, store) = temp_store();
+        let empty_tree = CommitmentTree::empty();
+        let mut genesis_header = block(&store, 0, BlockHash::ZERO).header().clone();
+        genesis_header.commitment_root = empty_tree.root();
+        let genesis = Block::new(genesis_header, Vec::new());
+        store.apply(&genesis, &empty_tree, &[0; 32]).unwrap();
+
+        let mut side_header = block(&store, 1, genesis.hash()).header().clone();
+        side_header.commitment_root = empty_tree.root();
+        let side = Block::new(side_header, Vec::new());
+        store.put_block(&side, &[9; 32]).unwrap();
+
+        let transaction = transaction_with_dummy_proof();
+        let mut tree = empty_tree;
+        for action in transaction.actions() {
+            tree.append(action.body().cmx()).unwrap();
+        }
+        let mut header = block(&store, 1, genesis.hash()).header().clone();
+        header.tx_root = protocol::block::tx_root([transaction.txid()]);
+        header.body_root =
+            protocol::body_tree::body_root(std::slice::from_ref(&transaction)).unwrap();
+        header.commitment_root = tree.root();
+        let historical = Block::new(header, vec![transaction.clone()]);
+        let historical_header = historical.header().clone();
+        store.apply(&historical, &tree, &[1; 32]).unwrap();
+        let mut canonical = historical;
+
+        for height in 2..=3 {
+            let mut header = block(&store, height, canonical.hash()).header().clone();
+            header.commitment_root = tree.root();
+            canonical = Block::new(header, Vec::new());
+            store
+                .apply(&canonical, &tree, &[u8::try_from(height).unwrap(); 32])
+                .unwrap();
+        }
+
+        let report = store.prune_proofs_below_reorg_floor(1).unwrap();
+        assert_eq!(report.blocks, 1);
+        assert_eq!(
+            report.bytes,
+            protocol::transaction::ACTION_PROOF_MAGIC.len()
+                + protocol::consensus::proof_len(2).unwrap()
+        );
+        assert_eq!(
+            store
+                .block_body_availability(&store.hash_at(1).unwrap().unwrap())
+                .unwrap(),
+            BlockBodyAvailability::ProofsPruned
+        );
+        let pruned_hash = store.hash_at(1).unwrap().unwrap();
+        assert!(store.block(&pruned_hash).unwrap().is_none());
+        assert!(store.block_encoded_len(&pruned_hash).unwrap().is_none());
+        assert_eq!(store.header(&pruned_hash).unwrap(), Some(historical_header));
+        assert!(store.contains_block(&pruned_hash).unwrap());
+        let full_body =
+            protocol::body_tree::body_bytes(std::slice::from_ref(&transaction)).unwrap();
+        let (expected_compact_body, _) = crate::pruned_body::split_proofs(&full_body).unwrap();
+        assert_eq!(
+            store.proof_pruned_body(&pruned_hash).unwrap(),
+            Some(expected_compact_body)
+        );
+        assert!(matches!(
+            store.transaction(&transaction.txid()),
+            Err(Error::ProofsPruned)
+        ));
+
+        let recent = store.hash_at(2).unwrap().unwrap();
+        assert_eq!(
+            store.block_body_availability(&recent).unwrap(),
+            BlockBodyAvailability::Full
+        );
+        assert_eq!(
+            store.block_body_availability(&side.hash()).unwrap(),
+            BlockBodyAvailability::Full
+        );
+
+        store.revert().unwrap();
+        store.revert().unwrap();
+        assert!(matches!(store.revert(), Err(Error::ProofsPruned)));
     }
 
     fn replace_block_bytes(store: &Store, hash: BlockHash, bytes: &[u8]) {

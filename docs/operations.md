@@ -80,18 +80,20 @@ chmod 700 local-test
 target/release/kryptos create --network test --wallet local-test/wallet.redb
 ```
 
-In the first terminal, start a mining node. The address command prints its public
-payment address:
+In the first terminal, start a mining node. `run` uses `./wallet.dat` when it
+exists; pass `--wallet` to select another wallet file. The wallet's current
+receiving address receives mining rewards:
 
 ```sh
-KRYPTOS_TEST_ADDRESS="$(target/release/kryptos address --network test --wallet local-test/wallet.redb)"
 target/release/kryptos run --network test --datadir local-test/node-a \
   --p2p-port 19000 --rpc 127.0.0.1:18444 \
-  --mine "$KRYPTOS_TEST_ADDRESS" --mining-threads 1 --bootstrap-mining
+  --wallet local-test/wallet.redb --mining-threads 1 --bootstrap-mining
 ```
 
-With `--mine`, the online node waits for both its embedded Tor client and onion
-service to become ready before issuing mining work. If Tor loses readiness, the
+The control RPC listener is disabled by default; set `--rpc <IP:PORT>` to enable
+it on a local address. When mining is enabled from a wallet, the online node
+waits for its embedded Tor client and onion service to become ready before
+issuing mining work. If Tor loses readiness, the
 node pauses active local mining and rejects local miner results while blocked.
 Normal online mining also requires at least one authenticated outbound peer,
 initial header/body synchronization, and a stable ready period before work

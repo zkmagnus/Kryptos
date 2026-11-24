@@ -24,6 +24,8 @@ pub mod action;
 pub mod constants;
 mod error;
 pub mod gadgets;
+#[cfg(feature = "poseidon-transcript-prototype")]
+pub mod poseidon_transcript;
 pub mod proof;
 
 pub use error::Error;
