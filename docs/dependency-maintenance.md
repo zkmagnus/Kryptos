@@ -13,7 +13,7 @@ and Rust to 1.100.0. Selected Arti features are `tokio`, `native-tls`, `compress
 is also selected at runtime. No daemon/SOCKS, bridge/PT or experimental PoW feature
 is enabled. The former `tokio-socks` dependency and strict-authentication patch
 have been removed from the active dependency graph, and the unused
-`vendor/tokio-socks` directory has been deleted.
+`dependency/tokio-socks` directory has been deleted.
 
 The Arti packages, `futures-util`, `fs-mistrust` and `safelog` use permissive
 `MIT OR Apache-2.0` licenses. The resolved workspace graph contains 589 packages including ten workspace crates.
@@ -145,7 +145,7 @@ The feature-only update passed `cargo check -p crypto -p chain --all-targets
 output; differences are formatting/trailing commas and a stale generated doc
 comment, not types or function signatures. The regression test
 `pow::tests::native_bindings_match_the_published_randomx_vectors` uses upstream
-`test_a` and `test_b` from `vendor/randomx-bindings-sys/randomx/src/tests/tests.cpp`.
+`test_a` and `test_b` from `dependency/randomx-bindings-sys/randomx/src/tests/tests.cpp`.
 
 A fresh `cargo audit --deny warnings` fetched 1,509 RustSec advisories and
 checked 214 locked packages successfully, including yanked-release checking.

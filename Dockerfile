@@ -6,7 +6,7 @@ WORKDIR /src
 COPY Cargo.toml Cargo.lock rust-toolchain.toml ./
 COPY .cargo/config.toml .cargo/config.toml
 COPY crates ./crates
-COPY vendor ./vendor
+COPY dependency ./dependency
 ENV RUSTFLAGS=""
 RUN cargo build --release --locked --offline -p runtime --bin kryptos
 

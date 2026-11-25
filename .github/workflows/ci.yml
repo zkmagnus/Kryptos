@@ -30,7 +30,10 @@ jobs:
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
+          submodules: false
           persist-credentials: false
+      - name: Initialize pinned dependencies
+        run: git submodule update --init --recursive dependency
       - name: Install pinned Rust toolchain
         run: rustup show active-toolchain
       - run: cargo fmt --all -- --check
@@ -44,7 +47,10 @@ jobs:
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
+          submodules: false
           persist-credentials: false
+      - name: Initialize pinned dependencies
+        run: git submodule update --init --recursive dependency
       - name: Install RandomX build dependencies
         run: |
           sudo apt-get update
@@ -84,7 +90,10 @@ jobs:
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
+          submodules: false
           persist-credentials: false
+      - name: Initialize pinned dependencies
+        run: git submodule update --init --recursive dependency
       - name: Install Linux native dependencies
         if: runner.os == 'Linux'
         run: |
@@ -125,7 +134,10 @@ jobs:
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
+          submodules: false
           persist-credentials: false
+      - name: Initialize pinned dependencies
+        run: git submodule update --init --recursive dependency
       - name: Install pinned Rust toolchain
         run: rustup show active-toolchain
       - name: Install pinned cargo-audit

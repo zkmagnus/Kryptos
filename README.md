@@ -23,6 +23,20 @@ and the limits of the 120-second mainnet target.
 See [BUILD.md](BUILD.md) for step-by-step prerequisites, offline builds,
 portable binaries, tests, Docker packaging, and troubleshooting.
 
+Cargo sources come from [kryptos-dependency](https://github.com/zkmagnus/kryptos-dependency),
+pinned as the `dependency/` Git submodule. For a fresh checkout:
+
+```sh
+git clone --recurse-submodules https://github.com/zkmagnus/Kryptos.git
+cd Kryptos
+```
+
+For an existing checkout, fetch the dependency commit recorded by this repository:
+
+```sh
+git submodule update --init --recursive dependency
+```
+
 Install Rust through rustup; `rust-toolchain.toml` pins Rust 1.100.0, the
 workspace's minimum version. Native build prerequisites are:
 
@@ -43,7 +57,7 @@ artifact, override the local flags explicitly, for example
 `CARGO_ENCODED_RUSTFLAGS` takes precedence over these settings; clear it first.
 See [Build From Source](docs/operations.md#build-from-source) for installation
 details, cross-builds, and the release profile trade-offs. The lockfile is
-committed and Cargo uses the vendored dependencies offline.
+committed and Cargo uses the pinned `dependency/` submodule offline.
 
 Follow the [operations guide](docs/operations.md) for a two-node test network
 over Tor, wallet recovery, and public-network readiness requirements.

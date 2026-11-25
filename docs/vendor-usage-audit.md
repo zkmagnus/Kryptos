@@ -22,21 +22,21 @@ versions are listed explicitly; duplicate names alone do not imply unused code.
 
 | Directory | Unused version | Active versions of the same package | MiB |
 | --- | --- | --- | ---: |
-| `vendor/windows-sys-0.52.0` | `0.52.0` | `0.61.2`, `0.59.0` | 20.56 |
-| `vendor/ring` | `0.17.14` | None | 7.43 |
-| `vendor/fiat-crypto` | `0.2.9` | `0.3.0` | 3.54 |
-| `vendor/syn` | `3.0.9` | `1.0.109`, `2.0.119`, `3.0.10` | 2.26 |
-| `vendor/winnow` | `1.0.4` | `0.7.15`, `1.0.5` | 1.29 |
-| `vendor/curve25519-dalek` | `4.1.3` | `5.0.0` | 1.24 |
-| `vendor/cc` | `1.10.0` | `1.11.2` | 0.55 |
-| `vendor/mio` | `1.2.4` | `1.2.5` | 0.49 |
-| `vendor/rand` | `0.10.3` | `0.10.4`, `0.8.8` | 0.42 |
-| `vendor/toml_edit` | `0.25.17+spec-1.1.0` | `0.22.27`, `0.25.19+spec-1.1.0` | 0.35 |
-| `vendor/blake2` | `0.10.6` | None | 0.15 |
-| `vendor/toml_datetime` | `1.1.2+spec-1.1.0` | `0.6.11`, `1.1.3+spec-1.1.0` | 0.07 |
-| `vendor/itoa` | `1.0.18` | `1.0.19` | 0.05 |
-| `vendor/untrusted` | `0.9.0` | None | 0.04 |
-| `vendor/errno` | `0.3.14` | `0.3.15` | 0.04 |
+| `dependency/windows-sys-0.52.0` | `0.52.0` | `0.61.2`, `0.59.0` | 20.56 |
+| `dependency/ring` | `0.17.14` | None | 7.43 |
+| `dependency/fiat-crypto` | `0.2.9` | `0.3.0` | 3.54 |
+| `dependency/syn` | `3.0.9` | `1.0.109`, `2.0.119`, `3.0.10` | 2.26 |
+| `dependency/winnow` | `1.0.4` | `0.7.15`, `1.0.5` | 1.29 |
+| `dependency/curve25519-dalek` | `4.1.3` | `5.0.0` | 1.24 |
+| `dependency/cc` | `1.10.0` | `1.11.2` | 0.55 |
+| `dependency/mio` | `1.2.4` | `1.2.5` | 0.49 |
+| `dependency/rand` | `0.10.3` | `0.10.4`, `0.8.8` | 0.42 |
+| `dependency/toml_edit` | `0.25.17+spec-1.1.0` | `0.22.27`, `0.25.19+spec-1.1.0` | 0.35 |
+| `dependency/blake2` | `0.10.6` | None | 0.15 |
+| `dependency/toml_datetime` | `1.1.2+spec-1.1.0` | `0.6.11`, `1.1.3+spec-1.1.0` | 0.07 |
+| `dependency/itoa` | `1.0.18` | `1.0.19` | 0.05 |
+| `dependency/untrusted` | `0.9.0` | None | 0.04 |
+| `dependency/errno` | `0.3.14` | `0.3.15` | 0.04 |
 
 ## Validation and limits
 

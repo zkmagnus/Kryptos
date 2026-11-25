@@ -2,7 +2,7 @@
 
 This guide covers building the node, wallet tools, and tests from this repository.
 Run commands from the repository root, the directory containing `Cargo.toml`,
-`Cargo.lock`, `rust-toolchain.toml`, `.cargo/`, `crates/`, and `vendor/`.
+`Cargo.lock`, `rust-toolchain.toml`, `.cargo/`, `crates/`, and `dependency/`.
 
 The project uses Rust **1.100.0**, edition **2021**, and vendored Cargo dependencies.
 Tor is embedded through Arti. Building does not require a Tor daemon, Tor Browser,
@@ -101,8 +101,23 @@ rust-analyzer --version
 
 ## 3. Verify the offline dependency setup
 
-Keep the entire `vendor/` directory and `.cargo/config.toml` with the source tree.
-Cargo replaces crates.io with these local sources and defaults to offline mode.
+Cargo sources come from [kryptos-dependency](https://github.com/zkmagnus/kryptos-dependency)
+through the `dependency/` Git submodule. For a fresh checkout:
+
+```sh
+git clone --recurse-submodules https://github.com/zkmagnus/Kryptos.git
+cd Kryptos
+```
+
+For an existing checkout:
+
+```sh
+git submodule update --init --recursive dependency
+```
+
+The dependency revision is pinned to the commit recorded by the Kryptos checkout.
+Keep the complete `dependency/` submodule and `.cargo/config.toml` with the source
+tree. Cargo replaces crates.io with these local sources and defaults to offline mode.
 
 ```sh
 cargo metadata --locked --offline --format-version 1 > /dev/null
@@ -119,8 +134,8 @@ cargo metadata --locked --offline --format-version 1 | Out-Null
 Rust and native system packages before disconnecting: vendoring does not include
 the compiler, OS packages, or Docker base images.
 
-The vendor tree contains local RandomX and bindgen fixes. Preserve it instead of
-replacing it with an unreviewed `cargo vendor` run. Dependency maintenance is
+The dependency snapshot contains local RandomX and bindgen fixes. Preserve it
+instead of replacing it with an unreviewed `cargo vendor` run. Dependency maintenance is
 covered in [dependency-maintenance.md](docs/dependency-maintenance.md).
 
 The excluded `fuzz/` project has a separate dependency gap: `libfuzzer-sys` is not

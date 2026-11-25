@@ -9,10 +9,14 @@
 !.cargo/config.toml
 !crates
 !crates/**
-!vendor
-!vendor/**
+!dependency
+!dependency/**
+# Exclude build output without dropping vendored source directories such as
+# dependency/cc-1.11.2/src/target.
+target
+crates/**/target
+dependency/target
 # Exclude runtime state even when nested beneath a source directory.
-**/target
 **/.git
 **/tor
 **/*.redb
