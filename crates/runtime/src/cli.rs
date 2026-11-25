@@ -14,15 +14,18 @@ use protocol::block::{Block, BlockHash, BlockHeader, HEADER_LEN};
 use protocol::bytes::Encodable;
 use protocol::compact::CompactBlock;
 use protocol::consensus::{next_height, BranchId};
+use protocol::transaction::Transaction;
 use transaction_proof::ProvingKey;
 use wallet::keys::WalletKeys;
+use wallet::operations::{Operation, OperationStatus};
 use wallet::seed::SeedPhrase;
-use wallet::spend::{build_payment, Payment};
+use wallet::spend::{build_payment_with_options, prepare_payment_operation, Payment};
 use wallet::wallet::Wallet;
 
 use crate::config::{Config, Network};
+use crate::node::TxStatus;
 use crate::paths;
-use crate::rpc::{Client, Control, Endpoint, Token, TOKEN_FILE};
+use crate::rpc::{transaction_status, Client, Control, Endpoint, Token, TOKEN_FILE};
 use crate::shutdown::Shutdown;
 use crate::tor::TorConfig;
 use crate::{Error, Result};
@@ -348,12 +351,28 @@ pub enum Command {
         /// Kryptos in smallest units.
         #[arg(long)]
         amount: u64,
+        /// Intentionally make another payment, even if recipient and amount match a saved send.
+        #[arg(long)]
+        new_payment: bool,
         /// The node.
         #[command(flatten)]
         rpc: RpcArgs,
         /// Scan compact blocks instead of full ones.
         #[arg(long)]
         light: bool,
+    },
+    /// Check a saved send and, if unknown, resubmit its exact signed transaction.
+    #[command(name = "retry-send")]
+    RetrySend {
+        /// The wallet containing the saved payment.
+        #[command(flatten)]
+        wallet: WalletArgs,
+        /// Saved payment operation id, printed before the first submission.
+        #[arg(long)]
+        operation: u64,
+        /// The node.
+        #[command(flatten)]
+        rpc: RpcArgs,
     },
 }
 
@@ -499,9 +518,15 @@ pub async fn run(cli: Cli) -> Result<()> {
             wallet,
             to,
             amount,
+            new_payment,
             rpc,
             light,
-        } => send(&wallet, &to, amount, &rpc, light).await,
+        } => send(&wallet, &to, amount, new_payment, &rpc, light).await,
+        Command::RetrySend {
+            wallet,
+            operation,
+            rpc,
+        } => retry_send(&wallet, operation, &rpc).await,
     }
 }
 
@@ -528,6 +553,7 @@ async fn send(
     wallet: &WalletArgs,
     to: &str,
     amount: u64,
+    new_payment: bool,
     rpc: &RpcArgs,
     light: bool,
 ) -> Result<()> {
@@ -542,19 +568,50 @@ async fn send(
     let scanned = sync_wallet(&mut client, &wallet, light).await?;
     drop(client);
     let branch = params.branch_at(next_height(scanned)?);
-    let pk = tokio::task::spawn_blocking(ProvingKey::build)
-        .await
-        .map_err(|_| Error::Stopped)??;
     let payment = Payment { recipient, amount };
-    let transaction = build_payment(&wallet, payment, &pk, branch, &mut rand::rngs::OsRng)?;
-    let actual_fee = transaction.fee().raw();
+    let operation = prepare_payment_operation(
+        &wallet,
+        payment.clone(),
+        new_payment,
+        crate::now(),
+        |excluded| {
+            let pk = ProvingKey::build().map_err(protocol::Error::from)?;
+            build_payment_with_options(
+                &wallet,
+                payment,
+                &pk,
+                branch,
+                excluded,
+                u32::MAX,
+                &mut rand::rngs::OsRng,
+            )
+        },
+    )?;
+    let transaction = saved_payment_transaction(&operation)?;
+    println!(
+        "saved payment operation {} transaction {} (fee {} raw units)",
+        operation.id,
+        transaction.txid(),
+        transaction.fee().raw()
+    );
     // Download closes its session before private scanning; proof generation
     // can also exceed the server's idle deadline. Submit on a fresh connection.
-    let mut client = endpoint.connect().await?;
-    let txid = client
-        .call(&format!("submit {}", to_hex(&transaction.to_vec())))
-        .await?;
-    println!("submitted {txid} (fee {actual_fee} raw units)");
+    let mut client = endpoint
+        .connect()
+        .await
+        .map_err(|error| payment_error(&operation, error))?;
+    let txid = submit_saved_payment(&mut client, &wallet, operation).await?;
+    println!("payment transaction {txid}");
+    Ok(())
+}
+
+async fn retry_send(wallet: &WalletArgs, id: u64, rpc: &RpcArgs) -> Result<()> {
+    let mut client = rpc.connect().await?;
+    let genesis = fetch_genesis(&mut client).await?;
+    let wallet = open_wallet(wallet, genesis)?;
+    let operation = wallet.operation(id)?;
+    let txid = submit_saved_payment(&mut client, &wallet, operation).await?;
+    println!("payment operation {id} transaction {txid}");
     Ok(())
 }
 
@@ -718,7 +775,9 @@ fn mining_address(path: &Path, network: Network) -> Result<KryptosAddress> {
         })
 }
 
-/// Builds and submits a payment, returning the transaction id.
+/// Durably prepares and submits a payment, returning its local transaction id.
+/// Repeating the recipient and amount resumes the latest matching operation,
+/// including a confirmed one. Use [`pay_new`] for an intentional repeat payment.
 ///
 /// # Errors
 /// Fails on insufficient funds, a building error, or a refused submit.
@@ -730,11 +789,178 @@ pub async fn pay(
     amount: RawCoin,
     branch: BranchId,
 ) -> Result<String> {
+    pay_with_options(client, wallet, pk, recipient, amount, branch, false).await
+}
+
+/// Intentionally makes an additional payment even if an identical one is saved.
+/// Pending operations keep their input reservations; they are never rebuilt.
+///
+/// # Errors
+/// Returns the same wallet, building and submission errors as [`pay`].
+pub async fn pay_new(
+    client: &mut Client,
+    wallet: &Wallet,
+    pk: &ProvingKey,
+    recipient: KryptosAddress,
+    amount: RawCoin,
+    branch: BranchId,
+) -> Result<String> {
+    pay_with_options(client, wallet, pk, recipient, amount, branch, true).await
+}
+
+async fn pay_with_options(
+    client: &mut impl Control,
+    wallet: &Wallet,
+    pk: &ProvingKey,
+    recipient: KryptosAddress,
+    amount: RawCoin,
+    branch: BranchId,
+    new_payment: bool,
+) -> Result<String> {
     let payment = Payment { recipient, amount };
-    let transaction = build_payment(wallet, payment, pk, branch, &mut rand::rngs::OsRng)?;
-    client
-        .call(&format!("submit {}", to_hex(&transaction.to_vec())))
+    let operation = prepare_payment_operation(
+        wallet,
+        payment.clone(),
+        new_payment,
+        crate::now(),
+        |excluded| {
+            build_payment_with_options(
+                wallet,
+                payment,
+                pk,
+                branch,
+                excluded,
+                u32::MAX,
+                &mut rand::rngs::OsRng,
+            )
+        },
+    )?;
+    submit_saved_payment(client, wallet, operation).await
+}
+
+fn payment_error(operation: &Operation, error: Error) -> Error {
+    let txid = operation
+        .status
+        .txid()
+        .map_or_else(|| "unavailable".into(), |id| id.to_string());
+    let message = format!(
+        "payment operation {} transaction {txid}: {error}; retained in the wallet; \
+         recover with retry-send --operation {} and the same --wallet/RPC options",
+        operation.id, operation.id,
+    );
+    match error {
+        Error::Io(error) => Error::Io(std::io::Error::new(error.kind(), message)),
+        _ => Error::Argument(message),
+    }
+}
+
+fn saved_payment_transaction(operation: &Operation) -> Result<Transaction> {
+    let bytes = operation.transaction.as_deref().ok_or_else(|| {
+        Error::Argument(
+            "no recorded signed payment; rerun the original send to finish building".into(),
+        )
+    })?;
+    let transaction = Transaction::from_slice(bytes)?;
+    if operation.status.txid() != Some(transaction.txid())
+        || transaction.kind() != protocol::consensus::TRANSFER_KIND
+    {
+        return Err(Error::Argument(
+            "saved payment transaction/status mismatch; reconcile manually".into(),
+        ));
+    }
+    Ok(transaction)
+}
+
+// Every request uses a transaction already committed together with its input
+// reservations. An unknown status, expired anchor or rejected submit never
+// authorizes building another payment or releasing its reservations.
+async fn submit_saved_payment(
+    client: &mut impl Control,
+    wallet: &Wallet,
+    operation: Operation,
+) -> Result<String> {
+    submit_saved_payment_inner(client, wallet, &operation)
         .await
+        .map_err(|error| payment_error(&operation, error))
+}
+
+async fn submit_saved_payment_inner(
+    client: &mut impl Control,
+    wallet: &Wallet,
+    operation: &Operation,
+) -> Result<String> {
+    let active = saved_payment_transaction(operation)?;
+    let built_at = match operation.status {
+        OperationStatus::Submitted { built_at, .. } => built_at,
+        OperationStatus::Confirmed { height, .. } => height,
+        _ => {
+            return Err(Error::Argument(
+                "payment is not recorded for broadcast".into(),
+            ))
+        }
+    };
+    let mut known = None;
+    let mut confirmed = false;
+    for bytes in operation.transactions() {
+        let transaction = Transaction::from_slice(bytes)?;
+        let status = transaction_status(client, transaction.txid()).await?;
+        if matches!(status, TxStatus::Confirmed { .. }) {
+            if confirmed {
+                return Err(Error::Argument(
+                    "multiple payment attempts confirmed; reconcile manually".into(),
+                ));
+            }
+            confirmed = true;
+            known = Some((transaction, status));
+        } else if matches!(status, TxStatus::Pooled) && known.is_none() {
+            known = Some((transaction, status));
+        }
+    }
+    let mut updated = operation.clone();
+    if let Some((transaction, status)) = known {
+        let txid = transaction.txid();
+        updated.record_transaction(transaction.to_vec());
+        updated.status = match status {
+            TxStatus::Confirmed { height, .. }
+                if wallet
+                    .scanned_height()?
+                    .is_some_and(|scanned| scanned >= height) =>
+            {
+                // Keep raw bytes and locked positions for rollback to Submitted.
+                OperationStatus::Confirmed { txid, height }
+            }
+            _ => OperationStatus::Submitted { txid, built_at },
+        };
+        store_payment_update(wallet, operation, &updated)?;
+        return Ok(txid.to_string());
+    }
+    if !operation.previous_transactions.is_empty() {
+        return Err(Error::Argument(
+            "earlier payment attempts have unknown status; reconcile manually before broadcasting"
+                .into(),
+        ));
+    }
+    let txid = active.txid();
+    updated.status = OperationStatus::Submitted { txid, built_at };
+    store_payment_update(wallet, operation, &updated)?;
+    let reply = client
+        .call(&format!("submit {}", to_hex(&active.to_vec())))
+        .await?;
+    if reply != txid.to_string() {
+        return Err(Error::Argument(
+            "node acknowledged a different or malformed transaction id".into(),
+        ));
+    }
+    Ok(txid.to_string())
+}
+
+fn store_payment_update(wallet: &Wallet, previous: &Operation, updated: &Operation) -> Result<()> {
+    if !wallet.compare_and_swap_operation(previous, updated)? {
+        return Err(Error::Argument(
+            "payment changed during reconciliation; retry its operation id".into(),
+        ));
+    }
+    Ok(())
 }
 
 fn sk_from_hex(sk: &str) -> Result<SpendingKey> {
@@ -1126,8 +1352,8 @@ async fn fetch_hash(client: &mut impl Control, height: u32) -> Result<Option<Blo
     }
 }
 
-// The control client's 128 MiB reply limit holds at most 64 MiB of hex data.
-const MAX_WALLET_BLOCK_BYTES: usize = 64 * 1024 * 1024;
+// Wallet scans accept the same encoded block-size bound as consensus.
+const MAX_WALLET_BLOCK_BYTES: usize = protocol::consensus::MAX_BLOCK_SIZE;
 
 async fn download_wallet_snapshot(
     client: &mut impl Control,
@@ -1187,6 +1413,372 @@ pub async fn fetch_block(client: &mut impl Control, height: u32) -> Result<Block
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn journal_transaction() -> Transaction {
+        use crypto::encoding::ENCODED_LEN;
+        use protocol::action::{ACTION_BODY_LEN, ACTION_LEN};
+        use protocol::consensus::{TRANSFER_KIND, TX_VERSION};
+        use protocol::encryption::ENCRYPTED_COIN_VERSION;
+        use protocol::transaction::{ACTION_PROOF_MAGIC, TRANSACTION_HEADER_LEN};
+        // Dummy authorization, only for journal/transport recovery tests.
+        let mut bytes = vec![0; Transaction::encoded_len_for_actions(2).unwrap()];
+        bytes[0] = TX_VERSION;
+        bytes[1] = TRANSFER_KIND;
+        bytes[TRANSACTION_HEADER_LEN - 1] = 2;
+        for index in 0..2 {
+            bytes[TRANSACTION_HEADER_LEN + index * ACTION_BODY_LEN + 4 * ENCODED_LEN] =
+                ENCRYPTED_COIN_VERSION;
+        }
+        let proof = TRANSACTION_HEADER_LEN + 2 * ACTION_LEN;
+        bytes[proof..proof + ACTION_PROOF_MAGIC.len()].copy_from_slice(ACTION_PROOF_MAGIC);
+        Transaction::from_slice(&bytes).unwrap()
+    }
+
+    fn journal_fixture(path: &Path) -> (Wallet, Operation) {
+        let wallet = Wallet::create(
+            path,
+            &SpendingKey::from_bytes([81; 32]),
+            BlockHash::ZERO,
+            &mut rand::rngs::OsRng,
+        )
+        .unwrap();
+        let payment = Payment {
+            recipient: wallet.keys().default_address().unwrap(),
+            amount: RawCoin::from_raw(123).unwrap(),
+        };
+        let operation = prepare_payment_operation(&wallet, payment, false, 1, |_| {
+            Ok(wallet::spend::Built {
+                transaction: journal_transaction(),
+                spent: vec![7],
+            })
+        })
+        .unwrap();
+        (wallet, operation)
+    }
+
+    struct PaymentSource<'a> {
+        wallet: &'a Wallet,
+        operation: u64,
+        status: &'static str,
+        reply: Option<&'static str>,
+        submissions: Vec<String>,
+        requests: usize,
+    }
+
+    impl Control for PaymentSource<'_> {
+        async fn call(&mut self, line: &str) -> Result<String> {
+            self.requests += 1;
+            let saved = self.wallet.operation(self.operation).unwrap();
+            let transaction = saved_payment_transaction(&saved).unwrap();
+            assert_eq!(
+                transaction.to_vec(),
+                journal_transaction().to_vec(),
+                "signed bytes must already be durable before any network request"
+            );
+            if line == format!("txstatus {}", transaction.txid()) {
+                return Ok(self.status.into());
+            }
+            let raw = line
+                .strip_prefix("submit ")
+                .expect("only status or exact resubmission");
+            assert_eq!(raw, to_hex(saved.transaction.as_deref().unwrap()));
+            assert_eq!(self.wallet.locked_positions().unwrap(), vec![7]);
+            self.submissions.push(raw.into());
+            match self.reply {
+                Some("accepted") => Ok(transaction.txid().to_string()),
+                Some("rejected") => Err(Error::Argument("transaction not accepted".into())),
+                Some(reply) => Ok(reply.into()),
+                None => Err(Error::Io(std::io::Error::new(
+                    std::io::ErrorKind::UnexpectedEof,
+                    "accepted but reply lost",
+                ))),
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn payment_reply_loss_survives_reopen_and_unknown_retry_resubmits_identical_bytes() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("wallet.redb");
+        let (wallet, operation) = journal_fixture(&path);
+        let txid = saved_payment_transaction(&operation).unwrap().txid();
+        let mut source = PaymentSource {
+            wallet: &wallet,
+            operation: operation.id,
+            status: "unknown",
+            reply: None,
+            submissions: vec![],
+            requests: 0,
+        };
+        let error = submit_saved_payment(&mut source, &wallet, operation.clone())
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains(&txid.to_string()));
+        assert!(error.contains(&format!("retry-send --operation {}", operation.id)));
+        assert_eq!(source.submissions.len(), 1);
+        let sent = source.submissions.pop().unwrap();
+        drop(source);
+        drop(wallet);
+
+        let wallet = Wallet::open(&path, BlockHash::ZERO).unwrap();
+        let recovered = prepare_payment_operation(
+            &wallet,
+            operation.recipients[0].clone(),
+            false,
+            99_999,
+            |_| panic!("an unknown/expired saved transaction must not be rebuilt"),
+        )
+        .unwrap();
+        assert_eq!(recovered, operation);
+        let mut source = PaymentSource {
+            wallet: &wallet,
+            operation: recovered.id,
+            status: "unknown",
+            reply: Some("accepted"),
+            submissions: vec![],
+            requests: 0,
+        };
+        assert_eq!(
+            submit_saved_payment(&mut source, &wallet, recovered)
+                .await
+                .unwrap(),
+            txid.to_string()
+        );
+        assert_eq!(source.submissions, vec![sent]);
+        assert_eq!(wallet.operations().unwrap().len(), 1);
+        assert_eq!(wallet.locked_positions().unwrap(), vec![7]);
+    }
+
+    #[tokio::test]
+    async fn payment_pooled_or_confirmed_recovery_does_not_broadcast_again() {
+        for status in ["pooled", "confirmed 0 0"] {
+            let directory = tempfile::tempdir().unwrap();
+            let (wallet, operation) = journal_fixture(&directory.path().join("wallet.redb"));
+            wallet
+                .scan_compact(&CompactBlock {
+                    height: 0,
+                    hash: BlockHash::ZERO,
+                    actions: vec![],
+                })
+                .unwrap();
+            let mut source = PaymentSource {
+                wallet: &wallet,
+                operation: operation.id,
+                status,
+                reply: None,
+                submissions: vec![],
+                requests: 0,
+            };
+            let txid = saved_payment_transaction(&operation).unwrap().txid();
+            assert_eq!(
+                submit_saved_payment(&mut source, &wallet, operation.clone())
+                    .await
+                    .unwrap(),
+                txid.to_string()
+            );
+            assert!(source.submissions.is_empty());
+            let recorded = wallet.operation(operation.id).unwrap();
+            assert_eq!(recorded.transaction, operation.transaction);
+            assert_eq!(recorded.locked, vec![7]);
+            if status.starts_with("confirmed") {
+                assert!(matches!(recorded.status, OperationStatus::Confirmed { .. }));
+                assert!(wallet.locked_positions().unwrap().is_empty());
+            }
+            let reused = prepare_payment_operation(
+                &wallet,
+                operation.recipients[0].clone(),
+                false,
+                100,
+                |_| panic!("matching confirmed payments are retries too"),
+            )
+            .unwrap();
+            assert_eq!(reused.id, operation.id);
+        }
+    }
+
+    #[tokio::test]
+    async fn payment_bad_acknowledgements_and_rejection_keep_the_signed_record_and_locks() {
+        for reply in [Some("wrong-txid"), Some("rejected"), None] {
+            let directory = tempfile::tempdir().unwrap();
+            let (wallet, operation) = journal_fixture(&directory.path().join("wallet.redb"));
+            let mut source = PaymentSource {
+                wallet: &wallet,
+                operation: operation.id,
+                status: "unknown",
+                reply,
+                submissions: vec![],
+                requests: 0,
+            };
+            let error = submit_saved_payment(&mut source, &wallet, operation.clone())
+                .await
+                .unwrap_err()
+                .to_string();
+            assert!(error.contains(
+                &saved_payment_transaction(&operation)
+                    .unwrap()
+                    .txid()
+                    .to_string()
+            ));
+            assert_eq!(wallet.operation(operation.id).unwrap(), operation);
+            assert_eq!(wallet.locked_positions().unwrap(), vec![7]);
+        }
+    }
+
+    #[tokio::test]
+    async fn payment_missing_malformed_or_mismatched_signed_record_never_reaches_rpc() {
+        let directory = tempfile::tempdir().unwrap();
+        let (wallet, operation) = journal_fixture(&directory.path().join("wallet.redb"));
+        for raw in [
+            None,
+            Some(vec![1, 2]),
+            Some({
+                let mut bytes = journal_transaction().to_vec();
+                bytes[2] = 1;
+                bytes
+            }),
+        ] {
+            let mut corrupt = operation.clone();
+            corrupt.transaction = raw;
+            wallet.put_operation(&corrupt).unwrap();
+            let mut source = PaymentSource {
+                wallet: &wallet,
+                operation: operation.id,
+                status: "unknown",
+                reply: Some("accepted"),
+                submissions: vec![],
+                requests: 0,
+            };
+            assert!(submit_saved_payment(&mut source, &wallet, corrupt.clone())
+                .await
+                .is_err());
+            assert_eq!(source.requests, 0);
+            assert_eq!(wallet.operation(operation.id).unwrap(), corrupt);
+            assert_eq!(wallet.locked_positions().unwrap(), vec![7]);
+        }
+    }
+
+    #[tokio::test]
+    async fn payment_confirmation_rollback_reactivates_saved_reservations_for_exact_retry() {
+        let directory = tempfile::tempdir().unwrap();
+        let (wallet, mut operation) = journal_fixture(&directory.path().join("wallet.redb"));
+        for height in 0..=1 {
+            wallet
+                .scan_compact(&CompactBlock {
+                    height,
+                    hash: BlockHash::ZERO,
+                    actions: vec![],
+                })
+                .unwrap();
+        }
+        operation.status = OperationStatus::Confirmed {
+            txid: journal_transaction().txid(),
+            height: 1,
+        };
+        wallet.put_operation(&operation).unwrap();
+        assert!(wallet.locked_positions().unwrap().is_empty());
+        wallet.rollback_to(0).unwrap();
+        let reopened = wallet.operation(operation.id).unwrap();
+        assert_eq!(reopened.transaction, operation.transaction);
+        assert_eq!(wallet.locked_positions().unwrap(), vec![7]);
+        let mut source = PaymentSource {
+            wallet: &wallet,
+            operation: operation.id,
+            status: "unknown",
+            reply: Some("accepted"),
+            submissions: vec![],
+            requests: 0,
+        };
+        assert_eq!(
+            submit_saved_payment(&mut source, &wallet, reopened)
+                .await
+                .unwrap(),
+            journal_transaction().txid().to_string()
+        );
+        assert_eq!(
+            source.submissions,
+            vec![to_hex(operation.transaction.as_deref().unwrap())]
+        );
+    }
+
+    #[tokio::test]
+    async fn payment_status_change_during_reconciliation_prevents_broadcast() {
+        struct CancelDuringStatus<'a> {
+            wallet: &'a Wallet,
+            operation: u64,
+            submissions: usize,
+        }
+        impl Control for CancelDuringStatus<'_> {
+            async fn call(&mut self, line: &str) -> Result<String> {
+                if line.starts_with("txstatus ") {
+                    let mut changed = self.wallet.operation(self.operation)?;
+                    changed.status = OperationStatus::Cancelled;
+                    self.wallet.put_operation(&changed)?;
+                    Ok("unknown".into())
+                } else {
+                    self.submissions += 1;
+                    Err(Error::Stopped)
+                }
+            }
+        }
+        let directory = tempfile::tempdir().unwrap();
+        let (wallet, operation) = journal_fixture(&directory.path().join("wallet.redb"));
+        let mut source = CancelDuringStatus {
+            wallet: &wallet,
+            operation: operation.id,
+            submissions: 0,
+        };
+        assert!(
+            submit_saved_payment(&mut source, &wallet, operation.clone())
+                .await
+                .is_err()
+        );
+        assert_eq!(source.submissions, 0);
+        assert!(matches!(
+            wallet.operation(operation.id).unwrap().status,
+            OperationStatus::Cancelled
+        ));
+    }
+
+    #[test]
+    fn payment_recovery_and_intentional_repeat_have_explicit_cli_options() {
+        let command = Cli::try_parse_from([
+            "kryptos",
+            "send",
+            "--wallet",
+            "wallet.redb",
+            "--to",
+            "address",
+            "--amount",
+            "123",
+            "--rpc",
+            "node.onion:1",
+            "--new-payment",
+        ])
+        .unwrap();
+        assert!(matches!(
+            command.command,
+            Command::Send {
+                new_payment: true,
+                ..
+            }
+        ));
+        let command = Cli::try_parse_from([
+            "kryptos",
+            "retry-send",
+            "--wallet",
+            "wallet.redb",
+            "--operation",
+            "1",
+            "--rpc",
+            "node.onion:1",
+        ])
+        .unwrap();
+        assert!(matches!(
+            command.command,
+            Command::RetrySend { operation: 1, .. }
+        ));
+    }
 
     #[test]
     fn restore_requires_an_explicit_bounded_address_range() {

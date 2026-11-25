@@ -8,9 +8,7 @@
 use crypto::hash::{blake2b_short, BLOCK_BODY, SHORT_OUTPUT_LEN};
 
 use crate::bytes::{Encodable, Reader, Writer};
-use crate::consensus::{
-    proof_len, COINBASE_KIND, MAX_ACTIONS, MAX_BLOCK_TRANSACTIONS, TRANSFER_KIND, TX_VERSION,
-};
+use crate::consensus::{proof_len, COINBASE_KIND, TRANSFER_KIND, TX_VERSION};
 use crate::transaction::Transaction;
 use crate::{Error, Result};
 
@@ -28,14 +26,13 @@ const COUNT_LEN: usize = core::mem::size_of::<u32>();
 
 type Digest = [u8; SHORT_OUTPUT_LEN];
 
-/// Largest body encoding permitted by the transaction-count and action limits.
+/// Largest body encoding permitted by the serialized block-size limit.
 ///
 /// # Errors
 /// Returns an error if those configured limits cannot be represented.
 pub fn max_body_len() -> Result<usize> {
-    MAX_BLOCK_TRANSACTIONS
-        .checked_mul(Transaction::encoded_len_for_actions(MAX_ACTIONS)?)
-        .and_then(|len| len.checked_add(COUNT_LEN))
+    crate::consensus::MAX_BLOCK_SIZE
+        .checked_sub(crate::block::HEADER_LEN)
         .ok_or(Error::Malformed("body size overflow"))
 }
 
@@ -46,13 +43,11 @@ pub fn max_body_len() -> Result<usize> {
 /// A zero-transaction body is encodable for genesis compatibility.
 ///
 /// # Errors
-/// Rejects excessive counts and non-canonical transaction encoding shapes.
+/// Rejects an oversized body and non-canonical transaction encoding shapes.
 pub fn body_bytes(transactions: &[Transaction]) -> Result<Vec<u8>> {
-    if transactions.len() > MAX_BLOCK_TRANSACTIONS {
-        return Err(Error::InvalidBlock("too many transactions"));
-    }
     let count = u32::try_from(transactions.len())
         .map_err(|_| Error::Malformed("body transaction count"))?;
+    let max_len = max_body_len()?;
     let mut len = COUNT_LEN;
     for transaction in transactions {
         if transaction.version() != TX_VERSION
@@ -66,9 +61,9 @@ pub fn body_bytes(transactions: &[Transaction]) -> Result<Vec<u8>> {
                 transaction.actions().len(),
             )?)
             .ok_or(Error::Malformed("body size overflow"))?;
-    }
-    if len > max_body_len()? {
-        return Err(Error::InvalidBlock("body too large"));
+        if len > max_len {
+            return Err(Error::InvalidBlock("body too large"));
+        }
     }
     let mut writer = Writer::with_capacity(len);
     writer.put(&count.to_le_bytes());
@@ -389,6 +384,19 @@ mod tests {
         assert!(path.siblings().is_empty());
         assert!(path.verify(&bytes, &root));
         assert!(!path.verify(&[0; COUNT_LEN - 1], &root));
+    }
+
+    #[test]
+    fn body_byte_limit_is_derived_from_the_five_mib_block_limit() {
+        assert_eq!(
+            max_body_len().unwrap(),
+            crate::consensus::MAX_BLOCK_SIZE - crate::block::HEADER_LEN
+        );
+        let oversized = vec![0; max_body_len().unwrap() + 1];
+        assert!(matches!(
+            body_root_from_bytes(&oversized),
+            Err(Error::Malformed("body byte length"))
+        ));
     }
 
     #[test]

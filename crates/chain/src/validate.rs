@@ -18,7 +18,7 @@ use std::collections::BTreeSet;
 use crypto::signature::BatchVerifier;
 use protocol::amount::RawCoin;
 use protocol::block::{Block, BlockHeader};
-use protocol::consensus::{next_height, BranchId, BLOCK_VERSION, MAX_BLOCK_TRANSACTIONS};
+use protocol::consensus::{next_height, BranchId, BLOCK_VERSION};
 use protocol::fee::block_mint;
 use protocol::nullifier::Nullifier;
 use protocol::transaction::Transaction;
@@ -458,7 +458,7 @@ fn block_plan(block: &Block) -> Result<(&Transaction, &[Transaction], RawCoin)> 
 /// Checks bounded transaction shapes without fees, signatures or proofs.
 fn block_shape(block: &Block) -> Result<(&Transaction, &[Transaction])> {
     let txs = block.transactions();
-    if txs.is_empty() || txs.len() > MAX_BLOCK_TRANSACTIONS {
+    if txs.is_empty() {
         return Err(Error::InvalidBlock("transaction count out of range"));
     }
     let coinbase = txs.first().ok_or(Error::InvalidBlock("missing coinbase"))?;

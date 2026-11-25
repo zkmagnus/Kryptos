@@ -39,7 +39,11 @@ impl BranchId {
 /// Byte length of the RandomX proof-of-work hash stored in a block header.
 pub const POW_SOLUTION_LEN: usize = 32;
 
-/// Most transactions a block may carry. Provisional.
+/// Maximum canonical serialized block size, including its header and body.
+pub const MAX_BLOCK_SIZE: usize = 5 * 1024 * 1024;
+
+/// Defensive parser bound on transaction-list allocations. Valid blocks are
+/// constrained by [`MAX_BLOCK_SIZE`], which is tighter for the current format.
 pub const MAX_BLOCK_TRANSACTIONS: usize = 512;
 
 /// Initial block reward: 25 coins.

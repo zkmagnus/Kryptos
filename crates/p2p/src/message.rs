@@ -4,16 +4,16 @@
 //! layout and message set.
 
 use crate::address::{NetAddr, PeerKey};
-use protocol::block::{Block, BlockHash, BlockHeader};
+use protocol::block::{Block, BlockHash, BlockHeader, HEADER_LEN};
 use protocol::bytes::{Encodable, Reader, Writer};
-use protocol::consensus::{ACTION_CLASSES, MAX_BLOCK_TRANSACTIONS};
-use protocol::transaction::{Transaction, TxId};
+use protocol::consensus::{ACTION_CLASSES, MAX_BLOCK_SIZE, MAX_BLOCK_TRANSACTIONS};
+use protocol::transaction::{Transaction, TxId, TRANSACTION_HEADER_LEN};
 
 use crate::{Error, Result};
 
 /// The only protocol version.
 pub const PROTOCOL_VERSION: u32 = 1;
-/// Upper bound on one encoded message, large enough for a maximum-size block.
+/// General upper bound on one encoded message. Blocks have a stricter size cap.
 pub const MAX_MESSAGE_LEN: usize = 50 * 1024 * 1024;
 /// Most inventory items in one message.
 pub const MAX_INVENTORY: usize = 50_000;
@@ -310,8 +310,184 @@ mod tag {
     pub const SNAPSHOT_CHUNK: u8 = 22;
 }
 
-pub(crate) fn is_transaction_tag(tag: u8) -> bool {
-    matches!(tag, tag::TX | tag::STEM_TX)
+/// Largest stack-only prefix needed to admit a frame's heap allocation.
+pub(crate) const MAX_FRAME_HEADER_LEN: usize = 1 + HEADER_LEN + TRANSACTION_HEADER_LEN;
+
+const VERSION_FRAME_LEN: usize = 1 + 4 + 8 + 4 + 32 + 8 + 8 + 1;
+const PEER_ADDR_LEN: usize = crate::address::TOR_V3_ADDRESS_LEN + 2 + 8;
+const SNAPSHOT_MANIFEST_HEADER_LEN: usize = 1 + 32 + 4 + 4;
+const SNAPSHOT_MANIFEST_SUFFIX_LEN: usize = 8 + 4 + 4 + 32;
+const SNAPSHOT_CHUNK_HEADER_LEN: usize = 1 + 32 + 4 + 4 + 32 + 4;
+
+/// Checks the tag's possible sizes, returning the prefix to read on the stack.
+/// In particular, neither unknown tags nor block-sized control frames get a
+/// heap buffer while a sender withholds the remainder of its declared payload.
+pub(crate) fn precheck_frame_len(tag: u8, len: usize) -> Result<usize> {
+    if len > MAX_MESSAGE_LEN {
+        return Err(Error::TooLarge(len));
+    }
+    let max_transaction = Transaction::encoded_len_for_actions(protocol::consensus::MAX_ACTIONS)?;
+    let (minimum, maximum, header_len) = match tag {
+        tag::VERSION => (VERSION_FRAME_LEN, VERSION_FRAME_LEN + 36, VERSION_FRAME_LEN),
+        tag::VERACK | tag::GET_ADDR => (1, 1, 1),
+        tag::PING | tag::PONG | tag::CONNECTION_LINK => (9, 9, 1),
+        tag::ADDR => (5, 5 + MAX_ADDRESSES * PEER_ADDR_LEN, 5),
+        tag::GET_HEADERS => (37, 37 + MAX_LOCATOR * 32, 5),
+        tag::HEADERS => (5, 5 + MAX_HEADERS * HEADER_LEN, 5),
+        tag::INV | tag::GET_DATA | tag::NOT_FOUND => (5, 5 + MAX_INVENTORY * 33, 5),
+        tag::BLOCK => (1 + HEADER_LEN + 4, 1 + MAX_BLOCK_SIZE, 1 + HEADER_LEN + 4),
+        tag::TX | tag::STEM_TX => {
+            precheck_transaction_frame_len(len)?;
+            return Ok(1 + TRANSACTION_HEADER_LEN);
+        }
+        tag::COMPACT_BLOCK => (
+            1 + HEADER_LEN + Transaction::encoded_len_for_actions(2)? + 4,
+            1 + HEADER_LEN + max_transaction + 4 + MAX_BLOCK_TRANSACTIONS * 32,
+            1 + HEADER_LEN + TRANSACTION_HEADER_LEN,
+        ),
+        tag::GET_BLOCK_TXN => (37, 37 + MAX_BLOCK_TRANSACTIONS * 4, 37),
+        tag::BLOCK_TXN => (37, 37 + MAX_BLOCK_SIZE - HEADER_LEN - 4, 37),
+        tag::GET_SNAPSHOT_MANIFEST => (5, 5, 1),
+        tag::SNAPSHOT_MANIFEST => (
+            SNAPSHOT_MANIFEST_HEADER_LEN + SNAPSHOT_MANIFEST_SUFFIX_LEN + 1,
+            SNAPSHOT_MANIFEST_HEADER_LEN + SNAPSHOT_MANIFEST_SUFFIX_LEN + MAX_SNAPSHOT_MANIFEST_LEN,
+            SNAPSHOT_MANIFEST_HEADER_LEN,
+        ),
+        tag::GET_SNAPSHOT_CHUNK => (37, 37, 1),
+        tag::SNAPSHOT_CHUNK => (
+            SNAPSHOT_CHUNK_HEADER_LEN + 1,
+            SNAPSHOT_CHUNK_HEADER_LEN + MAX_SNAPSHOT_CHUNK_LEN,
+            SNAPSHOT_CHUNK_HEADER_LEN,
+        ),
+        other => return Err(Error::UnknownTag(other)),
+    };
+    check_frame_range(len, minimum, maximum)?;
+    Ok(header_len)
+}
+
+/// Checks counts and transaction headers before allocating the declared body.
+pub(crate) fn precheck_frame_header(len: usize, prefix: &[u8]) -> Result<()> {
+    let mut reader = Reader::new(prefix);
+    let tag = reader.take_u8()?;
+    match tag {
+        tag::VERSION => {
+            reader.take(VERSION_FRAME_LEN - 2)?;
+            let expected = match reader.take_u8()? {
+                0 => VERSION_FRAME_LEN,
+                1 => VERSION_FRAME_LEN + 36,
+                _ => return Err(Error::BadAddress("invalid onion claim flag")),
+            };
+            check_frame_range(len, expected, expected)
+        }
+        tag::ADDR => check_fixed_list(
+            &mut reader,
+            len,
+            MAX_ADDRESSES,
+            "addresses",
+            5,
+            PEER_ADDR_LEN,
+        ),
+        tag::GET_HEADERS => check_fixed_list(&mut reader, len, MAX_LOCATOR, "locator", 37, 32),
+        tag::HEADERS => check_fixed_list(&mut reader, len, MAX_HEADERS, "headers", 5, HEADER_LEN),
+        tag::INV | tag::GET_DATA | tag::NOT_FOUND => {
+            check_fixed_list(&mut reader, len, MAX_INVENTORY, "inventory", 5, 33)
+        }
+        tag::BLOCK => {
+            BlockHeader::read(&mut reader)?;
+            check_transaction_list(&mut reader, len, 1 + HEADER_LEN + 4, 1 + MAX_BLOCK_SIZE)
+        }
+        tag::BLOCK_TXN => {
+            reader.take(32)?;
+            check_transaction_list(&mut reader, len, 37, 37 + MAX_BLOCK_SIZE - HEADER_LEN - 4)
+        }
+        tag::TX | tag::STEM_TX => {
+            let expected = Transaction::precheck_header(reader.take(TRANSACTION_HEADER_LEN)?)? + 1;
+            if len != expected {
+                return Err(protocol::Error::Malformed(
+                    "transaction length does not match action count",
+                )
+                .into());
+            }
+            Ok(())
+        }
+        tag::COMPACT_BLOCK => {
+            BlockHeader::read(&mut reader)?;
+            let transaction_len =
+                Transaction::precheck_header(reader.take(TRANSACTION_HEADER_LEN)?)?;
+            let minimum = 1 + HEADER_LEN + transaction_len + 4;
+            check_frame_range(len, minimum, minimum + MAX_BLOCK_TRANSACTIONS * 32)?;
+            if (len - minimum) % 32 != 0 {
+                return Err(protocol::Error::Malformed("message length does not match tag").into());
+            }
+            Ok(())
+        }
+        tag::GET_BLOCK_TXN => {
+            reader.take(32)?;
+            check_fixed_list(&mut reader, len, MAX_BLOCK_TRANSACTIONS, "indices", 37, 4)
+        }
+        tag::SNAPSHOT_MANIFEST => {
+            reader.take(32 + 4)?;
+            let count = take_count(&mut reader, MAX_SNAPSHOT_MANIFEST_LEN, "snapshot manifest")?;
+            if count == 0 {
+                return Err(Error::BadSnapshot("manifest length"));
+            }
+            let expected = SNAPSHOT_MANIFEST_HEADER_LEN + count + SNAPSHOT_MANIFEST_SUFFIX_LEN;
+            check_frame_range(len, expected, expected)
+        }
+        tag::SNAPSHOT_CHUNK => {
+            reader.take(32)?;
+            let index = u32::from_le_bytes(reader.take_array()?);
+            let count = u32::from_le_bytes(reader.take_array()?);
+            reader.take(32)?;
+            let size = take_count(&mut reader, MAX_SNAPSHOT_CHUNK_LEN, "snapshot chunk")?;
+            if count == 0 || count > MAX_SNAPSHOT_CHUNKS || index >= count {
+                return Err(Error::BadSnapshot("chunk index or count"));
+            }
+            if size == 0 {
+                return Err(Error::BadSnapshot("empty chunk"));
+            }
+            let expected = SNAPSHOT_CHUNK_HEADER_LEN + size;
+            check_frame_range(len, expected, expected)
+        }
+        // Fixed-width control messages have already been checked using their tag.
+        _ => Ok(()),
+    }
+}
+
+fn check_frame_range(len: usize, minimum: usize, maximum: usize) -> Result<()> {
+    if len > maximum {
+        return Err(Error::TooLarge(len));
+    }
+    if len < minimum {
+        return Err(protocol::Error::Malformed("message length does not match tag").into());
+    }
+    Ok(())
+}
+
+fn check_fixed_list(
+    reader: &mut Reader<'_>,
+    len: usize,
+    maximum: usize,
+    name: &'static str,
+    fixed_len: usize,
+    item_len: usize,
+) -> Result<()> {
+    let count = take_count(reader, maximum, name)?;
+    let expected = fixed_len + count * item_len;
+    check_frame_range(len, expected, expected)
+}
+
+fn check_transaction_list(
+    reader: &mut Reader<'_>,
+    len: usize,
+    fixed_len: usize,
+    max_frame_len: usize,
+) -> Result<()> {
+    let count = take_count(reader, MAX_BLOCK_TRANSACTIONS, "transactions")?;
+    let minimum = fixed_len + count * Transaction::encoded_len_for_actions(2)?;
+    let maximum =
+        fixed_len + count * Transaction::encoded_len_for_actions(protocol::consensus::MAX_ACTIONS)?;
+    check_frame_range(len, minimum, maximum.min(max_frame_len))
 }
 
 /// Rejects an impossible standalone transaction frame before its body is read.
@@ -468,6 +644,15 @@ impl Message {
     /// # Errors
     /// Fails on an unknown tag, an over-long list, or malformed payload.
     pub fn decode(bytes: &[u8]) -> Result<Self> {
+        if bytes.len() > MAX_MESSAGE_LEN {
+            return Err(Error::TooLarge(bytes.len()));
+        }
+        let tag = *bytes.first().ok_or(protocol::Error::Malformed(
+            "message length does not match tag",
+        ))?;
+        if matches!(tag, tag::BLOCK | tag::BLOCK_TXN) {
+            precheck_frame_len(tag, bytes.len())?;
+        }
         let mut r = Reader::new(bytes);
         let tag = r.take_u8()?;
         let message = match tag {
@@ -672,7 +857,7 @@ pub(crate) mod tests {
         Transaction::from_slice(&bytes).unwrap()
     }
 
-    fn samples() -> Vec<Message> {
+    pub(crate) fn samples() -> Vec<Message> {
         let header = empty_header(
             3,
             BlockHash::from_bytes([1; 32]),
@@ -764,6 +949,137 @@ pub(crate) mod tests {
                 message.tag()
             );
         }
+    }
+
+    #[test]
+    fn frame_admission_accepts_every_canonical_message_prefix() {
+        for message in samples() {
+            let bytes = message.encode();
+            let header_len = precheck_frame_len(message.tag(), bytes.len()).unwrap();
+            assert!(header_len <= MAX_FRAME_HEADER_LEN);
+            assert!(header_len <= bytes.len());
+            precheck_frame_header(bytes.len(), &bytes[..header_len]).unwrap();
+        }
+        let version = Message::Version(VersionInfo {
+            version: PROTOCOL_VERSION,
+            nonce: 1,
+            best_height: 0,
+            genesis: BlockHash::ZERO,
+            timestamp: 0,
+            services: 0,
+            onion: None,
+        });
+        let bytes = version.encode();
+        let header_len = precheck_frame_len(version.tag(), bytes.len()).unwrap();
+        precheck_frame_header(bytes.len(), &bytes[..header_len]).unwrap();
+    }
+
+    #[test]
+    fn frame_admission_preserves_maximum_valid_lists_blocks_and_snapshots() {
+        let min_transaction = Transaction::encoded_len_for_actions(2).unwrap();
+        let block_count = (MAX_BLOCK_SIZE - HEADER_LEN - 4) / min_transaction;
+        let header = empty_header(0, BlockHash::ZERO, Anchor::from_base(pallas::Base::zero()));
+        for (tag, fixed, count, item_len, mut prefix) in [
+            (tag::ADDR, 5, MAX_ADDRESSES, PEER_ADDR_LEN, vec![tag::ADDR]),
+            (
+                tag::GET_HEADERS,
+                37,
+                MAX_LOCATOR,
+                32,
+                vec![tag::GET_HEADERS],
+            ),
+            (tag::HEADERS, 5, MAX_HEADERS, HEADER_LEN, vec![tag::HEADERS]),
+            (tag::INV, 5, MAX_INVENTORY, 33, vec![tag::INV]),
+            (tag::GET_DATA, 5, MAX_INVENTORY, 33, vec![tag::GET_DATA]),
+            (tag::NOT_FOUND, 5, MAX_INVENTORY, 33, vec![tag::NOT_FOUND]),
+            (tag::GET_BLOCK_TXN, 37, MAX_BLOCK_TRANSACTIONS, 4, {
+                let mut prefix = vec![tag::GET_BLOCK_TXN];
+                prefix.extend_from_slice(&[0; 32]);
+                prefix
+            }),
+            (tag::BLOCK_TXN, 37, block_count, min_transaction, {
+                let mut prefix = vec![tag::BLOCK_TXN];
+                prefix.extend_from_slice(&[0; 32]);
+                prefix
+            }),
+            (
+                tag::BLOCK,
+                1 + HEADER_LEN + 4,
+                block_count,
+                min_transaction,
+                {
+                    let mut prefix = vec![tag::BLOCK];
+                    prefix.extend_from_slice(&header.to_vec());
+                    prefix
+                },
+            ),
+        ] {
+            let mut empty_prefix = prefix.clone();
+            empty_prefix.extend_from_slice(&0u32.to_le_bytes());
+            assert_eq!(precheck_frame_len(tag, fixed).unwrap(), empty_prefix.len());
+            precheck_frame_header(fixed, &empty_prefix).unwrap();
+            prefix.extend_from_slice(&u32::try_from(count).unwrap().to_le_bytes());
+            let len = fixed + count * item_len;
+            assert!(len <= MAX_MESSAGE_LEN);
+            assert_eq!(precheck_frame_len(tag, len).unwrap(), prefix.len());
+            precheck_frame_header(len, &prefix).unwrap();
+        }
+        for message in [
+            Message::SnapshotManifest(SnapshotManifestInfo {
+                snapshot_id: [0; 32],
+                height: 0,
+                manifest: vec![0; MAX_SNAPSHOT_MANIFEST_LEN],
+                total_len: MAX_SNAPSHOT_TOTAL_LEN,
+                chunk_size: MAX_SNAPSHOT_CHUNK_LEN as u32,
+                chunk_count: MAX_SNAPSHOT_CHUNKS,
+                payload_hash: [0; 32],
+            }),
+            Message::SnapshotChunk {
+                snapshot_id: [0; 32],
+                index: MAX_SNAPSHOT_CHUNKS - 1,
+                chunk_count: MAX_SNAPSHOT_CHUNKS,
+                chunk_hash: [0; 32],
+                bytes: vec![0; MAX_SNAPSHOT_CHUNK_LEN],
+            },
+            Message::CompactBlock(Box::new(CompactBlock {
+                header,
+                coinbase: sample_transaction(16),
+                txids: vec![TxId::from_bytes([0; 32]); MAX_BLOCK_TRANSACTIONS],
+            })),
+        ] {
+            let bytes = message.encode();
+            let header_len = precheck_frame_len(message.tag(), bytes.len()).unwrap();
+            precheck_frame_header(bytes.len(), &bytes[..header_len]).unwrap();
+            assert_eq!(Message::decode(&bytes).unwrap(), message);
+        }
+    }
+
+    #[test]
+    fn frame_admission_rejects_count_and_length_mismatches_before_payloads() {
+        for tag in [
+            tag::ADDR,
+            tag::GET_HEADERS,
+            tag::HEADERS,
+            tag::INV,
+            tag::GET_DATA,
+            tag::NOT_FOUND,
+        ] {
+            let mut prefix = vec![tag];
+            prefix.extend_from_slice(&u32::MAX.to_le_bytes());
+            assert!(matches!(
+                precheck_frame_header(37, &prefix),
+                Err(Error::ListTooLong(_))
+            ));
+        }
+        let mut prefix = vec![tag::INV];
+        prefix.extend_from_slice(&0u32.to_le_bytes());
+        assert!(precheck_frame_header(38, &prefix).is_err());
+        let mut prefix = vec![tag::BLOCK];
+        prefix.extend_from_slice(
+            &empty_header(0, BlockHash::ZERO, Anchor::from_base(pallas::Base::zero())).to_vec(),
+        );
+        prefix.extend_from_slice(&0u32.to_le_bytes());
+        assert!(precheck_frame_header(MAX_MESSAGE_LEN, &prefix).is_err());
     }
 
     #[test]

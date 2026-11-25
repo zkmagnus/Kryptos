@@ -5,17 +5,16 @@
 
 use std::path::Path;
 use std::pin::Pin;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::task::{Context, Poll};
 use std::time::{Duration, Instant};
 
 use arti_client::config::{BoolOrAuto, TorClientConfigBuilder};
 use arti_client::{BootstrapBehavior, DataStream, StreamPrefs, TorClient};
 use futures_util::StreamExt;
-use protocol::transaction::{Transaction, TRANSACTION_HEADER_LEN};
 use rand_core::{OsRng, RngCore};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, ReadBuf};
-use tokio::sync::{mpsc, watch, Semaphore};
+use tokio::sync::{mpsc, watch, OwnedSemaphorePermit, Semaphore};
 use tokio::task::{JoinHandle, JoinSet};
 use tor_cell::relaycell::msg::Connected;
 use tor_hsservice::{OnionServiceConfig, RunningOnionService};
@@ -25,7 +24,7 @@ use tor_rtcompat::PreferredRuntime;
 use crate::address::NetAddr;
 use crate::codec::frame;
 use crate::message::{
-    is_transaction_tag, precheck_transaction_frame_len, Message, MAX_MESSAGE_LEN,
+    precheck_frame_header, precheck_frame_len, Message, MAX_FRAME_HEADER_LEN, MAX_MESSAGE_LEN,
 };
 use crate::{Error, Result};
 
@@ -42,6 +41,13 @@ const INCOMING_CAPACITY: usize = 32;
 const MAX_RENDEZVOUS: usize = 32;
 const MAX_ACCEPTING: usize = 8;
 const SERVICE_NICKNAME: &str = "kryptos";
+// Bound simultaneous raw receive buffers across every application connection.
+// The permit remains held through decoding, when raw and decoded bytes coexist.
+// Queued decoded messages and Arti's own buffers have separate ownership/limits;
+// this is not a total-process memory limit.
+const MAX_INBOUND_FRAME_BYTES: usize = 128 * 1024 * 1024;
+const INBOUND_CHUNK_LEN: usize = 64 * 1024;
+static INBOUND_FRAME_BUDGET: OnceLock<Arc<Semaphore>> = OnceLock::new();
 
 /// Fixed node settings for Tor and the application stream. No setting changes
 /// path length or permits non-anonymous onion services.
@@ -757,6 +763,7 @@ pub struct ConnectionWriter {
 pub struct ConnectionReader {
     stream: tokio::io::ReadHalf<Stream>,
     received_bytes: u64,
+    inbound_budget: Arc<Semaphore>,
 }
 
 /// Splits a Tor stream into bounded framed application halves.
@@ -770,6 +777,10 @@ pub fn split(stream: impl Into<Stream>) -> (ConnectionWriter, ConnectionReader) 
         ConnectionReader {
             stream: reader,
             received_bytes: 0,
+            inbound_budget: Arc::clone(
+                INBOUND_FRAME_BUDGET
+                    .get_or_init(|| Arc::new(Semaphore::new(MAX_INBOUND_FRAME_BYTES))),
+            ),
         },
     )
 }
@@ -847,35 +858,66 @@ impl ConnectionReader {
             return Err(protocol::Error::Malformed("unexpected end of input").into());
         }
         let tag = self.stream.read_u8().await?;
-        // Transaction frames have one exact size per allowed action count.
-        // Keep the tag/header on the stack until that pair is checked, rather
-        // than allocating the general block-sized message limit for a TX.
-        let mut header = [0u8; TRANSACTION_HEADER_LEN];
-        let header_len = if is_transaction_tag(tag) {
-            precheck_transaction_frame_len(len)?;
-            self.stream.read_exact(&mut header).await?;
-            let transaction_len = Transaction::precheck_header(&header)?;
-            if transaction_len.checked_add(1) != Some(len) {
-                return Err(protocol::Error::Malformed(
-                    "transaction length does not match action count",
-                )
-                .into());
-            }
-            TRANSACTION_HEADER_LEN
-        } else {
-            0
-        };
-        let mut bytes = vec![0u8; len];
-        let (message_tag, payload) = bytes.split_at_mut(1);
-        message_tag.copy_from_slice(&[tag]);
-        let (received_header, remaining) = payload.split_at_mut(header_len);
-        received_header.copy_from_slice(&header[..header_len]);
-        self.stream.read_exact(remaining).await?;
-        let message = Message::decode(&bytes)?;
+        let header_len = precheck_frame_len(tag, len)?;
+        let mut header = [0u8; MAX_FRAME_HEADER_LEN];
+        header[0] = tag;
+        self.stream.read_exact(&mut header[1..header_len]).await?;
+        precheck_frame_header(len, &header[..header_len])?;
+        let (bytes, permit) = self.read_frame_bytes(len, &header[..header_len]).await?;
+        let decoded = Message::decode(&bytes);
+        drop(bytes);
+        drop(permit);
+        let message = decoded?;
         self.received_bytes = self
             .received_bytes
             .saturating_add(u64::try_from(len.saturating_add(4)).unwrap_or(u64::MAX));
         Ok(message)
+    }
+
+    async fn read_frame_bytes(
+        &mut self,
+        len: usize,
+        header: &[u8],
+    ) -> Result<(Vec<u8>, OwnedSemaphorePermit)> {
+        let mut permit = self.reserve_frame_bytes(0)?;
+        let mut chunks = Vec::new();
+        let mut unread = len;
+        while unread > 0 {
+            let chunk_len = unread.min(INBOUND_CHUNK_LEN);
+            // Incremental admission prevents an otherwise plausible large
+            // BLOCK prefix from reserving/allocating its whole declared body.
+            permit.merge(self.reserve_frame_bytes(chunk_len)?);
+            let mut chunk = vec![0u8; chunk_len];
+            let copied = if chunks.is_empty() { header.len() } else { 0 };
+            chunk[..copied].copy_from_slice(&header[..copied]);
+            self.stream.read_exact(&mut chunk[copied..]).await?;
+            chunks.push(chunk);
+            unread -= chunk_len;
+        }
+        if chunks.len() == 1 {
+            let bytes = chunks.pop().ok_or(Error::Closed)?;
+            return Ok((bytes, permit));
+        }
+
+        // The decoder needs contiguous bytes. Account for both allocations
+        // while joining, then release the chunks before decoding the message.
+        let contiguous_permit = self.reserve_frame_bytes(len)?;
+        let mut bytes = Vec::with_capacity(len);
+        for chunk in &chunks {
+            bytes.extend_from_slice(chunk);
+        }
+        drop(chunks);
+        drop(permit);
+        Ok((bytes, contiguous_permit))
+    }
+
+    fn reserve_frame_bytes(&self, len: usize) -> Result<OwnedSemaphorePermit> {
+        // Fail immediately on local saturation: do not queue unbounded waiters
+        // or extend the partial-frame deadline while waiting for RAM.
+        let charge = u32::try_from(len).map_err(|_| Error::TooLarge(len))?;
+        Arc::clone(&self.inbound_budget)
+            .try_acquire_many_owned(charge)
+            .map_err(|_| Error::InboundCapacity)
     }
 }
 
@@ -978,6 +1020,7 @@ pub mod test_support {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use protocol::transaction::TRANSACTION_HEADER_LEN;
 
     #[test]
     fn retry_backoff_is_jittered_capped_and_never_aggressive() {
@@ -1147,6 +1190,180 @@ mod tests {
         let (_, mut reader) = split(server);
         client.write_all(&u32::MAX.to_le_bytes()).await.unwrap();
         assert!(matches!(reader.recv().await, Err(Error::TooLarge(_))));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn control_and_unknown_tags_are_rejected_without_waiting_for_payloads() {
+        for tag in 0..=u8::MAX {
+            let (mut client, server) = tokio::io::duplex(64);
+            let (_, mut reader) = split(server);
+            let budget = Arc::new(Semaphore::new(INBOUND_CHUNK_LEN));
+            reader.inbound_budget = Arc::clone(&budget);
+            client
+                .write_all(&(MAX_MESSAGE_LEN as u32).to_le_bytes())
+                .await
+                .unwrap();
+            client.write_all(&[tag]).await.unwrap();
+            let result = tokio::time::timeout(Duration::from_secs(1), reader.recv())
+                .await
+                .expect("an impossible tag/size must fail immediately");
+            assert!(result.is_err(), "tag {tag}");
+            if tag == 0 || tag > 22 {
+                assert!(matches!(result, Err(Error::UnknownTag(other)) if other == tag));
+            }
+            assert_eq!(budget.available_permits(), INBOUND_CHUNK_LEN);
+        }
+    }
+
+    async fn stalled_block_reader(
+        budget: Arc<Semaphore>,
+    ) -> (
+        tokio::io::DuplexStream,
+        tokio::task::JoinHandle<Result<Message>>,
+    ) {
+        use protocol::block::{empty_header, BlockHash};
+        use protocol::bytes::Encodable;
+        use protocol::consensus::MAX_BLOCK_SIZE;
+        use protocol::transaction::Anchor;
+
+        let header = empty_header(
+            0,
+            BlockHash::ZERO,
+            Anchor::from_base(crypto::pallas::Base::zero()),
+        );
+        let transaction_count = 100u32;
+        let len = MAX_BLOCK_SIZE + 1;
+        let (mut client, server) = tokio::io::duplex(1024);
+        let (_, mut reader) = split(server);
+        reader.inbound_budget = Arc::clone(&budget);
+        client.write_all(&(len as u32).to_le_bytes()).await.unwrap();
+        client.write_all(&[12]).await.unwrap();
+        client.write_all(&header.to_vec()).await.unwrap();
+        client
+            .write_all(&transaction_count.to_le_bytes())
+            .await
+            .unwrap();
+        let available = budget.available_permits();
+        let reading = tokio::spawn(async move { reader.recv().await });
+        tokio::time::timeout(Duration::from_secs(1), async {
+            while budget.available_permits() == available && !reading.is_finished() {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("reader must either reserve its first chunk or fail admission");
+        (client, reading)
+    }
+
+    #[tokio::test]
+    async fn stalled_valid_large_block_prefixes_allocate_one_chunk_with_a_shared_cap() {
+        let budget = Arc::new(Semaphore::new(2 * INBOUND_CHUNK_LEN));
+        let (first, first_read) = stalled_block_reader(Arc::clone(&budget)).await;
+        assert_eq!(budget.available_permits(), INBOUND_CHUNK_LEN);
+        let (second, second_read) = stalled_block_reader(Arc::clone(&budget)).await;
+        assert_eq!(budget.available_permits(), 0);
+        let (_third, third_read) = stalled_block_reader(Arc::clone(&budget)).await;
+        assert!(matches!(
+            third_read.await.unwrap(),
+            Err(Error::InboundCapacity)
+        ));
+        first_read.abort();
+        let _ = first_read.await;
+        assert_eq!(budget.available_permits(), INBOUND_CHUNK_LEN);
+        drop(first);
+        drop(second);
+        assert!(second_read.await.unwrap().is_err());
+        assert_eq!(budget.available_permits(), 2 * INBOUND_CHUNK_LEN);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn partial_frame_message_timeout_releases_receive_capacity() {
+        let budget = Arc::new(Semaphore::new(9));
+        let (mut client, server) = tokio::io::duplex(64);
+        let (_, mut reader) = split(server);
+        reader.inbound_budget = Arc::clone(&budget);
+        client.write_all(&9u32.to_le_bytes()).await.unwrap();
+        client.write_all(&[Message::Ping(1).tag()]).await.unwrap();
+        let result = reader
+            .recv_with_timeouts(Duration::from_secs(10), Duration::from_secs(2))
+            .await;
+        assert!(matches!(result, Err(Error::Tor(message)) if message == "peer message timeout"));
+        assert_eq!(budget.available_permits(), 9);
+    }
+
+    #[tokio::test]
+    async fn receive_capacity_is_released_after_decode_errors_and_complete_multichunk_frames() {
+        let bad = [6u8]
+            .into_iter()
+            .chain(1u32.to_le_bytes())
+            .chain([0; 44])
+            .collect::<Vec<_>>();
+        let budget = Arc::new(Semaphore::new(1024));
+        let (mut client, server) = tokio::io::duplex(128);
+        let (_, mut reader) = split(server);
+        reader.inbound_budget = Arc::clone(&budget);
+        client
+            .write_all(&(bad.len() as u32).to_le_bytes())
+            .await
+            .unwrap();
+        client.write_all(&bad).await.unwrap();
+        assert!(matches!(reader.recv().await, Err(Error::BadAddress(_))));
+        assert_eq!(budget.available_permits(), 1024);
+
+        let message = Message::SnapshotChunk {
+            snapshot_id: [1; 32],
+            index: 0,
+            chunk_count: 1,
+            chunk_hash: [2; 32],
+            bytes: vec![3; crate::message::MAX_SNAPSHOT_CHUNK_LEN],
+        };
+        let wire = frame(&message);
+        let total = 2 * message.encode().len();
+        let budget = Arc::new(Semaphore::new(total));
+        let (mut client, server) = tokio::io::duplex(1024);
+        let (_, mut reader) = split(server);
+        reader.inbound_budget = Arc::clone(&budget);
+        let sending = tokio::spawn(async move { client.write_all(&wire).await.unwrap() });
+        assert_eq!(reader.recv().await.unwrap(), message);
+        sending.await.unwrap();
+        assert_eq!(budget.available_permits(), total);
+    }
+
+    #[tokio::test]
+    async fn receive_capacity_is_released_when_the_contiguous_decode_buffer_does_not_fit() {
+        let message = Message::SnapshotChunk {
+            snapshot_id: [1; 32],
+            index: 0,
+            chunk_count: 1,
+            chunk_hash: [2; 32],
+            bytes: vec![3; crate::message::MAX_SNAPSHOT_CHUNK_LEN],
+        };
+        let wire = frame(&message);
+        // Enough to receive every chunk, but not to hold a second raw copy.
+        let total = message.encode().len();
+        let budget = Arc::new(Semaphore::new(total));
+        let (mut client, server) = tokio::io::duplex(1024);
+        let (_, mut reader) = split(server);
+        reader.inbound_budget = Arc::clone(&budget);
+        let sending = tokio::spawn(async move { client.write_all(&wire).await.unwrap() });
+        assert!(matches!(reader.recv().await, Err(Error::InboundCapacity)));
+        sending.await.unwrap();
+        assert_eq!(budget.available_permits(), total);
+    }
+
+    #[tokio::test]
+    async fn all_message_prechecks_preserve_stream_boundaries() {
+        let messages = crate::message::tests::samples();
+        let wire: Vec<u8> = messages.iter().flat_map(frame).collect();
+        let expected = wire.len() as u64;
+        let (mut client, server) = tokio::io::duplex(1024);
+        let sending = tokio::spawn(async move { client.write_all(&wire).await.unwrap() });
+        let (_, mut reader) = split(server);
+        for message in messages {
+            assert_eq!(reader.recv().await.unwrap(), message);
+        }
+        sending.await.unwrap();
+        assert_eq!(reader.received_bytes(), expected);
     }
 
     #[tokio::test(start_paused = true)]

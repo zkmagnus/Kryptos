@@ -1,14 +1,18 @@
 //! Selecting coins and building a payment.
 
+use std::collections::BTreeSet;
+
 use protocol::address::KryptosAddress;
 use protocol::amount::RawCoin;
 use protocol::builder::{Builder, OutputInfo, SpendInfo};
+use protocol::bytes::Encodable;
 use protocol::consensus::action_class_for;
 use protocol::consensus::BranchId;
 use protocol::transaction::Transaction;
 use rand_core::{CryptoRng, RngCore};
 use transaction_proof::ProvingKey;
 
+use crate::operations::{Operation, OperationStatus};
 use crate::scan::OwnedCoin;
 use crate::wallet::Wallet;
 use crate::{Error, Result};
@@ -109,6 +113,140 @@ pub struct Built {
     pub spent: Vec<u64>,
 }
 
+/// Reuses the latest matching payment, or durably prepares one for broadcast.
+///
+/// An identical recipient and amount identify a retry, even after confirmation.
+/// Set `new_payment` only for an intentional additional payment. The build
+/// callback must honor the excluded coin positions and must never broadcast.
+/// Coin selection, proving and recording are serialized for this wallet; the
+/// lock is released before this function returns, before any network operation.
+/// A recorded transaction is always returned unchanged, including after expiry.
+///
+/// # Errors
+/// Fails on wallet/build errors, an unsafe legacy operation, conflicting input
+/// reservations, or a concurrent operation update. No transaction is broadcast.
+pub fn prepare_payment_operation(
+    wallet: &Wallet,
+    payment: Payment,
+    new_payment: bool,
+    created_at: u64,
+    build: impl FnOnce(&[u64]) -> Result<Built>,
+) -> Result<Operation> {
+    let _guard = wallet
+        .payment_lock
+        .lock()
+        .map_err(|_| Error::Corrupt("payment preparation lock poisoned"))?;
+    let existing = if new_payment {
+        None
+    } else {
+        wallet
+            .operations()?
+            .into_iter()
+            .rev()
+            .find(|operation| operation.recipients.as_slice() == std::slice::from_ref(&payment))
+    };
+    let previous = match existing {
+        Some(operation) => operation,
+        None => wallet.add_operation(Some(payment), 0, created_at)?,
+    };
+    if previous.transaction.is_some() {
+        let transaction =
+            Transaction::from_slice(previous.transaction.as_deref().unwrap_or_default())?;
+        if previous.status.txid() != Some(transaction.txid())
+            || transaction.kind() != protocol::consensus::TRANSFER_KIND
+        {
+            return Err(Error::Corrupt("saved payment transaction/status mismatch"));
+        }
+        return Ok(previous);
+    }
+    if previous.status.txid().is_some()
+        || !previous.previous_transactions.is_empty()
+        || matches!(
+            previous.status,
+            OperationStatus::Proving | OperationStatus::Cancelled
+        )
+    {
+        return Err(Error::Corrupt(
+            "payment has no safely recoverable transaction; reconcile the operation before retrying",
+        ));
+    }
+    // Building without signed bytes is safe to retry: broadcast is permitted
+    // only after the Submitted record below commits. Legacy Proving is refused.
+    let mut building = previous.clone();
+    building.status = OperationStatus::Building;
+    building.locked.clear();
+    building.attempts = building
+        .attempts
+        .checked_add(1)
+        .ok_or(Error::Corrupt("payment attempt counter exhausted"))?;
+    if !wallet.compare_and_swap_operation(&previous, &building)? {
+        return Err(Error::Corrupt("payment operation changed before building"));
+    }
+    let excluded = reserved_payment_positions(wallet)?;
+    let built = match build(&excluded) {
+        Ok(built)
+            if !built
+                .spent
+                .iter()
+                .any(|position| excluded.contains(position)) =>
+        {
+            built
+        }
+        result => {
+            let error = result
+                .err()
+                .unwrap_or(Error::Corrupt("payment inputs already reserved"));
+            let mut failed = building.clone();
+            failed.status = OperationStatus::Failed(error.to_string());
+            wallet.compare_and_swap_operation(&building, &failed)?;
+            return Err(error);
+        }
+    };
+    let mut submitted = building.clone();
+    submitted.status = OperationStatus::Submitted {
+        txid: built.transaction.txid(),
+        built_at: wallet.scanned_height()?.unwrap_or(0),
+    };
+    submitted.locked = built.spent;
+    submitted.record_transaction(built.transaction.to_vec());
+    if !wallet.compare_and_swap_operation(&building, &submitted)? {
+        return Err(Error::Corrupt("payment operation changed before recording"));
+    }
+    Ok(submitted)
+}
+
+fn reserved_payment_positions(wallet: &Wallet) -> Result<Vec<u64>> {
+    let coins = wallet.coins()?;
+    let mut positions: BTreeSet<_> = wallet.locked_positions()?.into_iter().collect();
+    for operation in wallet
+        .operations()?
+        .into_iter()
+        .filter(|op| op.status.is_pending())
+    {
+        if matches!(operation.status, OperationStatus::Proving) && operation.transaction.is_none() {
+            return Err(Error::Corrupt(
+                "legacy payment outcome requires manual reconciliation",
+            ));
+        }
+        for bytes in operation.transactions() {
+            let transaction = Transaction::from_slice(bytes)?;
+            if operation.transaction.as_ref() == Some(bytes)
+                && operation.status.txid() != Some(transaction.txid())
+            {
+                return Err(Error::Corrupt("saved payment transaction/status mismatch"));
+            }
+            // A reorganization may move an input coin to another tree position.
+            // Nullifiers remain stable; keep both old and reconstructed locks.
+            for coin in &coins {
+                if transaction.nullifiers().any(|nf| nf == &coin.nullifier) {
+                    positions.insert(coin.position);
+                }
+            }
+        }
+    }
+    Ok(positions.into_iter().collect())
+}
+
 /// Builds `payment` from the wallet's unspent coins, returning change to
 /// a newly reserved diversified address. The anchor is the wallet's current tree root, so
 /// the wallet must be scanned up to a recent block first.
@@ -189,9 +327,311 @@ mod tests {
     use protocol::nullifier::Nullifier;
     use rand::SeedableRng;
     use rand_chacha::ChaCha20Rng;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Barrier;
 
     use super::*;
     use crate::keys::WalletKeys;
+
+    // Canonical transport encoding with dummy authorization. These tests cover
+    // durable payment state and reservations, not proof validity.
+    fn recorded_transaction(marker: u8) -> Transaction {
+        use crypto::encoding::ENCODED_LEN;
+        use protocol::action::{ACTION_BODY_LEN, ACTION_LEN};
+        use protocol::consensus::{TRANSFER_KIND, TX_VERSION};
+        use protocol::encryption::ENCRYPTED_COIN_VERSION;
+        use protocol::transaction::{ACTION_PROOF_MAGIC, TRANSACTION_HEADER_LEN};
+
+        let actions = 2;
+        let mut bytes = vec![0; Transaction::encoded_len_for_actions(actions).unwrap()];
+        bytes[0] = TX_VERSION;
+        bytes[1] = TRANSFER_KIND;
+        bytes[2] = marker;
+        bytes[TRANSACTION_HEADER_LEN - 1] = u8::try_from(actions).unwrap();
+        for index in 0..actions {
+            bytes[TRANSACTION_HEADER_LEN + index * ACTION_BODY_LEN + 4 * ENCODED_LEN] =
+                ENCRYPTED_COIN_VERSION;
+        }
+        let proof = TRANSACTION_HEADER_LEN + actions * ACTION_LEN;
+        bytes[proof..proof + ACTION_PROOF_MAGIC.len()].copy_from_slice(ACTION_PROOF_MAGIC);
+        Transaction::from_slice(&bytes).unwrap()
+    }
+
+    fn payment_wallet(path: &std::path::Path) -> Wallet {
+        Wallet::create(
+            path,
+            &SpendingKey::from_bytes([91; 32]),
+            protocol::block::BlockHash::ZERO,
+            &mut rand::rngs::OsRng,
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn payment_reservations_follow_stable_nullifiers_when_reorg_moves_coin_positions() {
+        use protocol::compact::{CompactAction, CompactBlock};
+        use protocol::encryption::{encrypt_coin, COMPACT_COIN_LEAD};
+        use protocol::transaction::TRANSACTION_HEADER_LEN;
+
+        fn received_action(address: &KryptosAddress, marker: u64) -> CompactAction {
+            let mut rng = ChaCha20Rng::seed_from_u64(marker);
+            let nullifier = Nullifier::from_base(&pallas::Base::from(marker));
+            let coin = Coin::new(
+                *address.diversifier(),
+                *address.pk_d(),
+                RawCoin::from_raw(1_000_000).unwrap(),
+                Rho::from_nullifier(&nullifier).unwrap(),
+                RandomSeed::random(&mut rng),
+            );
+            let encrypted = encrypt_coin(&coin, address.kem_key(), &mut rng).unwrap();
+            let mut enc_lead = [0; COMPACT_COIN_LEAD];
+            enc_lead.copy_from_slice(&encrypted.enc_ciphertext()[..COMPACT_COIN_LEAD]);
+            CompactAction {
+                nullifier,
+                cmx: coin.cmx().unwrap(),
+                kem_ciphertext: encrypted.kem_ciphertext().clone(),
+                enc_lead,
+            }
+        }
+
+        let directory = tempfile::tempdir().unwrap();
+        let wallet = payment_wallet(&directory.path().join("wallet.redb"));
+        let own = received_action(&wallet.keys().default_address().unwrap(), 555);
+        wallet
+            .scan_compact(&CompactBlock {
+                height: 0,
+                hash: protocol::block::BlockHash::ZERO,
+                actions: vec![own.clone()],
+            })
+            .unwrap();
+        let input = wallet.unspent().unwrap().remove(0);
+        assert_eq!(input.position, 0);
+        let mut raw = recorded_transaction(5).to_vec();
+        raw[TRANSACTION_HEADER_LEN..TRANSACTION_HEADER_LEN + 32]
+            .copy_from_slice(&input.nullifier.to_bytes());
+        let transaction = Transaction::from_slice(&raw).unwrap();
+        let payment = pay(wallet.keys(), 333);
+        prepare_payment_operation(&wallet, payment, false, 1, |_| {
+            Ok(Built {
+                transaction,
+                spent: vec![0],
+            })
+        })
+        .unwrap();
+
+        wallet.reset_scan_to_genesis().unwrap();
+        let foreign = WalletKeys::from_spending_key(SpendingKey::from_bytes([92; 32])).unwrap();
+        wallet
+            .scan_compact(&CompactBlock {
+                height: 0,
+                hash: protocol::block::BlockHash::from_bytes([1; 32]),
+                actions: vec![
+                    received_action(&foreign.default_address().unwrap(), 556),
+                    own,
+                ],
+            })
+            .unwrap();
+        let moved = wallet.unspent().unwrap().remove(0);
+        assert_eq!(moved.nullifier, input.nullifier);
+        assert_eq!(moved.position, 1);
+        assert_eq!(reserved_payment_positions(&wallet).unwrap(), vec![0, 1]);
+    }
+
+    #[test]
+    fn payment_journal_survives_restart_and_explicit_repeat_excludes_reserved_inputs() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("wallet.redb");
+        let wallet = payment_wallet(&path);
+        let payment = pay(wallet.keys(), 123);
+        let transaction = recorded_transaction(1);
+        let original = prepare_payment_operation(&wallet, payment.clone(), false, 1, |excluded| {
+            assert!(excluded.is_empty());
+            Ok(Built {
+                transaction: transaction.clone(),
+                spent: vec![7],
+            })
+        })
+        .unwrap();
+        assert_eq!(wallet.operation(original.id).unwrap(), original);
+        assert_eq!(wallet.locked_positions().unwrap(), vec![7]);
+        drop(wallet);
+
+        let wallet = Wallet::open(&path, protocol::block::BlockHash::ZERO).unwrap();
+        let retry = prepare_payment_operation(&wallet, payment.clone(), false, 10_000, |_| {
+            panic!("a recorded transaction must never be rebuilt, even after expiry")
+        })
+        .unwrap();
+        assert_eq!(retry, original);
+        let additional = prepare_payment_operation(&wallet, payment, true, 10_001, |excluded| {
+            assert_eq!(excluded, [7]);
+            Ok(Built {
+                transaction: recorded_transaction(2),
+                spent: vec![8],
+            })
+        })
+        .unwrap();
+        assert_ne!(additional.id, original.id);
+        assert_eq!(wallet.operations().unwrap().len(), 2);
+        assert_eq!(wallet.locked_positions().unwrap(), vec![7, 8]);
+    }
+
+    #[test]
+    fn interrupted_unbroadcast_build_resumes_the_same_operation() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("wallet.redb");
+        let wallet = payment_wallet(&path);
+        let payment = pay(wallet.keys(), 321);
+        let mut interrupted = wallet.add_operation(Some(payment.clone()), 0, 1).unwrap();
+        interrupted.status = OperationStatus::Building;
+        interrupted.attempts = 1;
+        interrupted.locked = vec![3];
+        wallet.put_operation(&interrupted).unwrap();
+        drop(wallet);
+        let wallet = Wallet::open(&path, protocol::block::BlockHash::ZERO).unwrap();
+        let resumed = prepare_payment_operation(&wallet, payment, false, 2, |excluded| {
+            assert!(
+                excluded.is_empty(),
+                "unsigned interrupted reservations can be reused"
+            );
+            Ok(Built {
+                transaction: recorded_transaction(3),
+                spent: vec![3],
+            })
+        })
+        .unwrap();
+        assert_eq!(resumed.id, interrupted.id);
+        assert_eq!(resumed.attempts, 2);
+        assert_eq!(wallet.operations().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn concurrent_payment_preparation_builds_a_matching_payment_only_once() {
+        let directory = tempfile::tempdir().unwrap();
+        let wallet = payment_wallet(&directory.path().join("wallet.redb"));
+        let payment = pay(wallet.keys(), 456);
+        let start = Barrier::new(2);
+        let builds = AtomicUsize::new(0);
+        let ids = std::thread::scope(|scope| {
+            let spawn = || {
+                scope.spawn(|| {
+                    start.wait();
+                    prepare_payment_operation(&wallet, payment.clone(), false, 1, |_| {
+                        builds.fetch_add(1, Ordering::SeqCst);
+                        Ok(Built {
+                            transaction: recorded_transaction(4),
+                            spent: vec![4],
+                        })
+                    })
+                    .unwrap()
+                    .id
+                })
+            };
+            let first = spawn();
+            let second = spawn();
+            [first.join().unwrap(), second.join().unwrap()]
+        });
+        assert_eq!(ids[0], ids[1]);
+        assert_eq!(builds.load(Ordering::SeqCst), 1);
+        assert_eq!(wallet.operations().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn concurrent_additional_payments_observe_durable_coin_reservations() {
+        let directory = tempfile::tempdir().unwrap();
+        let wallet = payment_wallet(&directory.path().join("wallet.redb"));
+        let payment = pay(wallet.keys(), 789);
+        let start = Barrier::new(2);
+        let builds = AtomicUsize::new(0);
+        std::thread::scope(|scope| {
+            let spawn = || {
+                scope.spawn(|| {
+                    start.wait();
+                    prepare_payment_operation(&wallet, payment.clone(), true, 1, |excluded| {
+                        let index = builds.fetch_add(1, Ordering::SeqCst);
+                        if index == 0 {
+                            assert!(excluded.is_empty());
+                        } else {
+                            assert_eq!(excluded, [0]);
+                        }
+                        Ok(Built {
+                            transaction: recorded_transaction(u8::try_from(index + 1).unwrap()),
+                            spent: vec![u64::try_from(index).unwrap()],
+                        })
+                    })
+                    .unwrap();
+                })
+            };
+            let first = spawn();
+            let second = spawn();
+            first.join().unwrap();
+            second.join().unwrap();
+        });
+        assert_eq!(wallet.locked_positions().unwrap(), vec![0, 1]);
+    }
+
+    #[test]
+    fn recorded_missing_malformed_or_mismatched_payments_fail_closed() {
+        let directory = tempfile::tempdir().unwrap();
+        let wallet = payment_wallet(&directory.path().join("wallet.redb"));
+        let payment = pay(wallet.keys(), 987);
+        let mut operation = wallet.add_operation(Some(payment.clone()), 0, 1).unwrap();
+        operation.status = OperationStatus::Submitted {
+            txid: recorded_transaction(1).txid(),
+            built_at: 0,
+        };
+        for raw in [
+            None,
+            Some(vec![1, 2]),
+            Some(recorded_transaction(2).to_vec()),
+        ] {
+            operation.transaction = raw;
+            wallet.put_operation(&operation).unwrap();
+            assert!(
+                prepare_payment_operation(&wallet, payment.clone(), false, 2, |_| {
+                    panic!("a corrupt recorded payment must not be rebuilt")
+                })
+                .is_err()
+            );
+            assert_eq!(wallet.operation(operation.id).unwrap(), operation);
+        }
+    }
+
+    #[test]
+    fn conflicting_inputs_and_changed_operations_are_not_recorded_for_broadcast() {
+        let directory = tempfile::tempdir().unwrap();
+        let wallet = payment_wallet(&directory.path().join("wallet.redb"));
+        let payment = pay(wallet.keys(), 987);
+        prepare_payment_operation(&wallet, payment.clone(), false, 1, |_| {
+            Ok(Built {
+                transaction: recorded_transaction(1),
+                spent: vec![1],
+            })
+        })
+        .unwrap();
+        assert!(
+            prepare_payment_operation(&wallet, payment.clone(), true, 2, |_| {
+                Ok(Built {
+                    transaction: recorded_transaction(2),
+                    spent: vec![1],
+                })
+            })
+            .is_err()
+        );
+        assert!(prepare_payment_operation(&wallet, payment, true, 3, |_| {
+            let mut changed = wallet.operations().unwrap().pop().unwrap();
+            changed.status = OperationStatus::Cancelled;
+            wallet.put_operation(&changed).unwrap();
+            Ok(Built {
+                transaction: recorded_transaction(3),
+                spent: vec![3],
+            })
+        })
+        .is_err());
+        let operations = wallet.operations().unwrap();
+        assert!(operations[1].transaction.is_none());
+        assert!(operations[2].transaction.is_none());
+        assert_eq!(wallet.locked_positions().unwrap(), vec![1]);
+    }
 
     fn owned(rng: &mut ChaCha20Rng, keys: &WalletKeys, value: u64, position: u32) -> OwnedCoin {
         let coin = Coin::new(

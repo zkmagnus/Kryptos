@@ -7,8 +7,8 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
-use protocol::block::Block;
-use protocol::consensus::{next_height, BranchId};
+use protocol::block::{Block, HEADER_LEN};
+use protocol::consensus::{next_height, BranchId, MAX_BLOCK_SIZE};
 use protocol::nullifier::Nullifier;
 use protocol::transaction::{Transaction, TxId};
 use rand_core::{CryptoRng, RngCore};
@@ -296,6 +296,16 @@ impl Mempool {
         });
         let mut stale = Vec::new();
         let mut chosen = Vec::new();
+        let mut encoded_block_len = HEADER_LEN
+            .checked_add(core::mem::size_of::<u32>())
+            .and_then(|len| {
+                Transaction::encoded_len_for_actions(2)
+                    .ok()
+                    .and_then(|coinbase_len| len.checked_add(coinbase_len))
+            })
+            .ok_or(Error::Protocol(protocol::Error::Malformed(
+                "block size overflow",
+            )))?;
         for (_, tx) in ordered {
             if chosen.len() >= max {
                 break;
@@ -306,7 +316,13 @@ impl Mempool {
             {
                 stale.push(tx.txid());
             } else {
-                chosen.push(tx.clone());
+                let transaction_len = Transaction::encoded_len_for_actions(tx.actions().len())?;
+                if let Some(next_len) = encoded_block_len.checked_add(transaction_len) {
+                    if next_len <= MAX_BLOCK_SIZE {
+                        encoded_block_len = next_len;
+                        chosen.push(tx.clone());
+                    }
+                }
             }
         }
         for txid in &stale {

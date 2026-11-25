@@ -4,7 +4,7 @@
 use protocol::{
     action::ACTION_BODY_LEN,
     bytes::{Reader, Writer},
-    consensus::{proof_len, MAX_BLOCK_TRANSACTIONS},
+    consensus::proof_len,
     transaction::{Transaction, ACTION_PROOF_MAGIC, TRANSACTION_HEADER_LEN},
 };
 
@@ -19,10 +19,14 @@ use crate::Result;
 /// # Errors
 /// Rejects malformed transaction counts, headers, envelopes, and byte lengths.
 pub fn split_proofs(body: &[u8]) -> Result<(Vec<u8>, Vec<u8>)> {
+    if body.len() > protocol::body_tree::max_body_len()? {
+        return Err(protocol::Error::InvalidBlock("body too large").into());
+    }
     let mut reader = Reader::new(body);
     let count = usize::try_from(u32::from_le_bytes(reader.take_array()?))
         .map_err(|_| protocol::Error::Malformed("body transaction count"))?;
-    if count > MAX_BLOCK_TRANSACTIONS {
+    let min_transaction_len = Transaction::encoded_len_for_actions(2)?;
+    if count > reader.remaining() / min_transaction_len {
         return Err(protocol::Error::InvalidBlock("too many transactions").into());
     }
 
@@ -78,11 +82,22 @@ pub fn split_proofs(body: &[u8]) -> Result<(Vec<u8>, Vec<u8>)> {
 /// # Errors
 /// Rejects malformed compact bytes, proof envelopes, and trailing data.
 pub fn restore_proofs(compact_body: &[u8], proof_envelopes: &[u8]) -> Result<Vec<u8>> {
+    let restored_len = compact_body
+        .len()
+        .checked_add(proof_envelopes.len())
+        .ok_or(protocol::Error::Malformed("body size overflow"))?;
+    if restored_len > protocol::body_tree::max_body_len()? {
+        return Err(protocol::Error::InvalidBlock("body too large").into());
+    }
     let mut compact = Reader::new(compact_body);
     let mut proofs = Reader::new(proof_envelopes);
     let count = usize::try_from(u32::from_le_bytes(compact.take_array()?))
         .map_err(|_| protocol::Error::Malformed("body transaction count"))?;
-    if count > MAX_BLOCK_TRANSACTIONS {
+    let min_compact_transaction_len = TRANSACTION_HEADER_LEN
+        .checked_add(2 * (ACTION_BODY_LEN + crypto::signature::SIGNATURE_LEN))
+        .and_then(|len| len.checked_add(crypto::signature::SIGNATURE_LEN))
+        .ok_or(protocol::Error::Malformed("transaction size overflow"))?;
+    if count > compact.remaining() / min_compact_transaction_len {
         return Err(protocol::Error::InvalidBlock("too many transactions").into());
     }
 

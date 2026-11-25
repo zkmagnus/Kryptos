@@ -1,6 +1,6 @@
 //! Length-prefixed framing: `u32 LE length || message bytes`.
 
-use crate::message::{Message, MAX_MESSAGE_LEN};
+use crate::message::{precheck_frame_header, precheck_frame_len, Message, MAX_MESSAGE_LEN};
 use crate::{Error, Result};
 
 /// Bytes of the length prefix.
@@ -51,6 +51,17 @@ impl Framer {
         if len > MAX_MESSAGE_LEN {
             return Err(Error::TooLarge(len));
         }
+        if len == 0 {
+            return Err(protocol::Error::Malformed("unexpected end of input").into());
+        }
+        let Some(&tag) = self.buffer.get(PREFIX_LEN) else {
+            return Ok(None);
+        };
+        let header_len = precheck_frame_len(tag, len)?;
+        let Some(header) = self.buffer.get(PREFIX_LEN..PREFIX_LEN + header_len) else {
+            return Ok(None);
+        };
+        precheck_frame_header(len, header)?;
         let end = PREFIX_LEN.saturating_add(len);
         let Some(body) = self.buffer.get(PREFIX_LEN..end) else {
             return Ok(None);
@@ -97,6 +108,25 @@ mod tests {
         let mut framer = Framer::new();
         framer.push(&1u32.to_le_bytes());
         framer.push(&[250]);
+        assert!(framer.next_message().is_err());
+    }
+
+    #[test]
+    fn impossible_control_and_unknown_frames_fail_after_the_tag() {
+        for tag in [Message::Ping(0).tag(), Message::Verack.tag(), 250] {
+            let mut framer = Framer::new();
+            framer.push(&(MAX_MESSAGE_LEN as u32).to_le_bytes());
+            framer.push(&[tag]);
+            assert!(framer.next_message().is_err());
+        }
+    }
+
+    #[test]
+    fn inconsistent_inventory_count_fails_before_its_body_arrives() {
+        let mut framer = Framer::new();
+        framer.push(&38u32.to_le_bytes());
+        framer.push(&[Message::Inv(Vec::new()).tag()]);
+        framer.push(&0u32.to_le_bytes());
         assert!(framer.next_message().is_err());
     }
 }

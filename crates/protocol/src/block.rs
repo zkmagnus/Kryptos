@@ -19,7 +19,7 @@ use crypto::hash::{blake2b_short, BLOCK_HASH, BLOCK_TRANSITION, SHORT_OUTPUT_LEN
 use ff::Field;
 
 use crate::bytes::{Encodable, Reader, Writer};
-use crate::consensus::{BLOCK_VERSION, MAX_BLOCK_TRANSACTIONS, POW_SOLUTION_LEN};
+use crate::consensus::{BLOCK_VERSION, MAX_BLOCK_SIZE, POW_SOLUTION_LEN};
 use crate::transaction::{Anchor, Transaction};
 use crate::{Error, Result};
 
@@ -312,12 +312,14 @@ impl Block {
         let mut reader = Reader::new(body);
         let count = usize::try_from(u32::from_le_bytes(reader.take_array()?))
             .map_err(|_| Error::Malformed("transaction count"))?;
-        if count > MAX_BLOCK_TRANSACTIONS {
+        let min_transaction_len = Transaction::encoded_len_for_actions(2)?;
+        if count > reader.remaining() / min_transaction_len {
             return Err(Error::InvalidBlock("too many transactions"));
         }
-        let transactions = (0..count)
-            .map(|_| Transaction::read(&mut reader))
-            .collect::<Result<Vec<_>>>()?;
+        let mut transactions = Vec::with_capacity(count);
+        for _ in 0..count {
+            transactions.push(Transaction::read(&mut reader)?);
+        }
         reader.finish()?;
         let block = Self::new(header, transactions);
         block.check_tx_root()?;
@@ -331,7 +333,7 @@ pub use crate::tx_tree::{tx_merkle_path, tx_root, TxMerklePath};
 impl Encodable for Block {
     fn write(&self, w: &mut Writer) {
         self.header.write(w);
-        // Bounded by MAX_BLOCK_TRANSACTIONS in valid blocks.
+        // Canonical block bodies are bounded by MAX_BLOCK_SIZE.
         let count = u32::try_from(self.transactions.len()).unwrap_or(u32::MAX);
         w.put(&count.to_le_bytes());
         for tx in &self.transactions {
@@ -340,15 +342,34 @@ impl Encodable for Block {
     }
 
     fn read(r: &mut Reader<'_>) -> Result<Self> {
+        if r.remaining() > MAX_BLOCK_SIZE {
+            return Err(Error::InvalidBlock("block too large"));
+        }
         let header = BlockHeader::read(r)?;
         let count = usize::try_from(u32::from_le_bytes(r.take_array()?))
             .map_err(|_| Error::Malformed("transaction count"))?;
-        if count > MAX_BLOCK_TRANSACTIONS {
+        let min_transaction_len = Transaction::encoded_len_for_actions(2)?;
+        if count > r.remaining() / min_transaction_len {
             return Err(Error::InvalidBlock("too many transactions"));
         }
-        let transactions = (0..count)
-            .map(|_| Transaction::read(r))
-            .collect::<Result<Vec<_>>>()?;
+        let mut encoded_len = HEADER_LEN
+            .checked_add(core::mem::size_of::<u32>())
+            .ok_or(Error::Malformed("block size overflow"))?;
+        let mut transactions = Vec::with_capacity(count);
+        for _ in 0..count {
+            let mut header_reader = r.clone();
+            let transaction_header =
+                header_reader.take(crate::transaction::TRANSACTION_HEADER_LEN)?;
+            let transaction_len = Transaction::precheck_header(transaction_header)?;
+            encoded_len = encoded_len
+                .checked_add(transaction_len)
+                .ok_or(Error::Malformed("block size overflow"))?;
+            if encoded_len > MAX_BLOCK_SIZE {
+                return Err(Error::InvalidBlock("block too large"));
+            }
+            let transaction = Transaction::read(r)?;
+            transactions.push(transaction);
+        }
         Ok(Self {
             header,
             transactions,
@@ -511,6 +532,17 @@ mod tests {
             Block::from_slice(&bytes),
             Err(Error::InvalidBlock("too many transactions"))
         ));
+    }
+
+    #[test]
+    fn serialized_blocks_over_five_mib_are_rejected_before_transaction_parsing() {
+        let mut bytes = empty_header(0, BlockHash::ZERO, anchor(0)).to_vec();
+        bytes.extend_from_slice(&0u32.to_le_bytes());
+        bytes.resize(crate::consensus::MAX_BLOCK_SIZE + 1, 0);
+        assert_eq!(
+            Block::from_slice(&bytes),
+            Err(Error::InvalidBlock("block too large"))
+        );
     }
 
     #[test]

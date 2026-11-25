@@ -27,6 +27,36 @@ reuses the same embedded Tor instance for download and submission, but opens a
 fresh authenticated stream after proof generation. This avoids holding two Arti
 instances on the same client state directory.
 
+The CLI durably records each signed payment, its locally computed transaction
+id and its reserved input positions in the wallet before submission. It prints
+the operation id and transaction id before opening the submission session.
+Connection failures, ambiguous replies and node rejection retain this recovery
+record and its input reservations. Recovery checks `txstatus` first: a pooled or
+confirmed transaction is reported using its original id; an unknown transaction
+can only be resubmitted using the exact saved bytes. An unknown status is not
+evidence that a different transaction is safe, and recovery never automatically
+rebuilds an expired payment.
+
+Repeating `send` with the same recipient and amount resumes the latest matching
+saved payment, including a confirmed payment. Use `send --new-payment` only when
+intentionally making an additional payment to the same recipient for that amount.
+After an uncertain result, use recovery rather than repeating `--new-payment`.
+To recover a particular operation without re-entering the payment details, run:
+
+```sh
+kryptos retry-send --wallet wallet.redb --operation 1 \
+  --rpc "$KRYPTOS_ONION_A:18444" --datadir local-test/wallet-client \
+  --rpc-token-file local-test/node-a/rpc.token
+```
+
+Use the operation id printed by the original command. Keep the wallet database
+or a full wallet backup: a seed-only restore cannot recover the local operation
+journal. Input reservations remain attached to saved transactions so a confirmed
+payment can be reopened safely after a reorganization.
+Legacy proving records without safely recorded bytes, or multiple older attempts
+whose statuses are all unknown, require manual reconciliation; recovery refuses
+to guess which payment is safe to broadcast.
+
 The embedded transport samples current bootstrap status when an Arti event wakes
 it, instead of treating a queued earlier event as a new readiness loss. An onion
 rendezvous request listener remains present while any accepted application stream

@@ -223,7 +223,7 @@ fn encoded_len(block: &Block) -> Result<usize> {
     if block.transactions().len() > protocol::consensus::MAX_BLOCK_TRANSACTIONS {
         return Err(Error::Argument("too many staged block transactions".into()));
     }
-    block.transactions().iter().try_fold(
+    let encoded_len = block.transactions().iter().try_fold(
         block
             .header()
             .encoded_len()
@@ -242,7 +242,11 @@ fn encoded_len(block: &Block) -> Result<usize> {
             )?)
             .ok_or_else(|| Error::Argument("block encoding length overflow".into()))
         },
-    )
+    )?;
+    if encoded_len > protocol::consensus::MAX_BLOCK_SIZE {
+        return Err(Error::Argument("staged block exceeds 5 MiB".into()));
+    }
+    Ok(encoded_len)
 }
 
 #[cfg(test)]

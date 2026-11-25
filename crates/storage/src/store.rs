@@ -2954,8 +2954,8 @@ mod tests {
         const SAMPLES: u32 = 20;
 
         let (_dir, store) = temp_store();
-        // A syntactically decodable maximum-shape body with dummy proofs and
-        // signatures. This is not consensus-valid or a throughput benchmark.
+        // A near-limit body of maximum-action transactions with dummy proofs
+        // and signatures. This is not consensus-valid or a throughput benchmark.
         let count = protocol::consensus::MAX_ACTIONS;
         let mut bytes = protocol::bytes::Writer::default();
         bytes
@@ -2980,7 +2980,13 @@ mod tests {
             .put(&vec![0; protocol::consensus::proof_len(count).unwrap()])
             .put(&[0; crypto::signature::SIGNATURE_LEN]);
         let tx = Transaction::from_slice(&bytes.into_bytes()).unwrap();
-        let transactions = vec![tx; protocol::consensus::MAX_BLOCK_TRANSACTIONS];
+        let transaction_len = Transaction::encoded_len_for_actions(count).unwrap();
+        let transaction_count = protocol::consensus::MAX_BLOCK_SIZE
+            .checked_sub(protocol::block::HEADER_LEN)
+            .and_then(|len| len.checked_sub(core::mem::size_of::<u32>()))
+            .and_then(|len| len.checked_div(transaction_len))
+            .unwrap();
+        let transactions = vec![tx; transaction_count];
         let mut header = block(&store, 1, BlockHash::ZERO).header().clone();
         header.tx_root = protocol::block::tx_root(transactions.iter().map(Transaction::txid));
         header.body_root = protocol::body_tree::body_root(&transactions).unwrap();

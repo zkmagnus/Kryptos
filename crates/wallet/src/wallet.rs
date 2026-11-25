@@ -169,6 +169,9 @@ pub struct Wallet {
     keys: WalletKeys,
     file_key: FileKey,
     scan_keys: Mutex<Option<(AddressScanRange, Vec<u32>, Arc<ScanKeys>)>>,
+    // Serialize coin selection, proving and durable send reservations. Never
+    // hold this guard across a network await.
+    pub(crate) payment_lock: Mutex<()>,
 }
 
 impl core::fmt::Debug for Wallet {
@@ -443,6 +446,7 @@ impl Wallet {
             keys,
             file_key,
             scan_keys: Mutex::new(None),
+            payment_lock: Mutex::new(()),
         })
     }
 
@@ -491,6 +495,7 @@ impl Wallet {
             keys,
             file_key,
             scan_keys: Mutex::new(None),
+            payment_lock: Mutex::new(()),
         })
     }
 

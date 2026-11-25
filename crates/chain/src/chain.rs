@@ -576,8 +576,9 @@ impl Chain {
 pub const CONSENSUS_REVISION: u32 = 1;
 
 /// Digest of block validity and fork-choice rules:
-/// [`CONSENSUS_REVISION`], every consensus parameter, the genesis branch,
-/// the upgrade schedule, the checkpoints and the verifying key.
+/// [`CONSENSUS_REVISION`], the canonical block byte limit, every consensus
+/// parameter, the genesis branch, the upgrade schedule, the checkpoints and
+/// the verifying key.
 pub fn rules_digest(params: &ChainParams, vk: &VerifyingKey) -> [u8; 32] {
     rules_digest_for_revision(params, vk, CONSENSUS_REVISION)
 }
@@ -591,6 +592,22 @@ fn rules_digest_with_tail_fee_offset(
     vk: &VerifyingKey,
     revision: u32,
     tail_fee_offset: bool,
+) -> [u8; 32] {
+    rules_digest_with_block_size_limit(
+        params,
+        vk,
+        revision,
+        tail_fee_offset,
+        Some(protocol::consensus::MAX_BLOCK_SIZE),
+    )
+}
+
+fn rules_digest_with_block_size_limit(
+    params: &ChainParams,
+    vk: &VerifyingKey,
+    revision: u32,
+    tail_fee_offset: bool,
+    max_block_size: Option<usize>,
 ) -> [u8; 32] {
     let mut w = Writer::default();
     w.put(&revision.to_le_bytes());
@@ -614,6 +631,12 @@ fn rules_digest_with_tail_fee_offset(
         protocol::consensus::COINBASE_KIND,
     ]);
     w.put(&[protocol::consensus::BLOCK_VERSION]);
+    // Count-only history was validated under a different block acceptance
+    // rule. Bind the byte limit so old stores and snapshots cannot reuse it.
+    if let Some(limit) = max_block_size {
+        w.put(b"kryptos-canonical-block-byte-limit");
+        w.put(&u64::try_from(limit).unwrap_or(u64::MAX).to_le_bytes());
+    }
     w.put(&[protocol::encryption::ENCRYPTED_COIN_VERSION]);
     w.put(protocol::transaction::ACTION_PROOF_MAGIC);
     w.put(&protocol::amount::DECIMAL.to_le_bytes());
@@ -936,6 +959,83 @@ mod tests {
     }
 
     #[test]
+    fn rules_digest_binds_the_block_byte_limit_while_revision_stays_one() {
+        assert_eq!(CONSENSUS_REVISION, 1);
+        let params = ChainParams::test();
+        let vk = VerifyingKey::build().unwrap();
+        let current = rules_digest(&params, &vk);
+        assert_eq!(
+            current,
+            rules_digest_with_block_size_limit(
+                &params,
+                &vk,
+                1,
+                true,
+                Some(protocol::consensus::MAX_BLOCK_SIZE),
+            )
+        );
+        assert_ne!(
+            current,
+            rules_digest_with_block_size_limit(&params, &vk, 1, true, None),
+            "count-only validation must not share the byte-limited profile"
+        );
+        assert_ne!(
+            current,
+            rules_digest_with_block_size_limit(
+                &params,
+                &vk,
+                1,
+                true,
+                Some(protocol::consensus::MAX_BLOCK_SIZE + 1),
+            ),
+            "the exact byte limit is part of the validating profile"
+        );
+    }
+
+    #[test]
+    fn reopening_refuses_the_previous_count_only_profile_without_mutation() {
+        for params in [ChainParams::mainnet(), ChainParams::test()] {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("chain.redb");
+            let chain = Chain::new(
+                Store::open(&path).unwrap(),
+                params,
+                VerifyingKey::build().unwrap(),
+            )
+            .unwrap();
+            let previous_digest = rules_digest_with_block_size_limit(
+                &params,
+                chain.verifying_key(),
+                CONSENSUS_REVISION,
+                true,
+                None,
+            );
+            assert_ne!(previous_digest, chain.rules_digest);
+
+            // Model history whose small tip cannot reveal whether earlier
+            // blocks were validated under the old, looser byte-size rule.
+            let first = empty_state_block(&chain, chain.tip().unwrap().hash, 1);
+            let tree = chain.store.tree().unwrap();
+            chain.store.apply(&first, &tree, &[0; 32]).unwrap();
+            let original_tip = chain.tip().unwrap();
+            let original_chain_id = chain.store.chain_id().unwrap();
+            chain.store.set_rules_digest(&previous_digest).unwrap();
+            drop(chain);
+
+            let store = Store::open(&path).unwrap();
+            assert!(matches!(
+                Chain::new(store.clone(), params, VerifyingKey::build().unwrap()),
+                Err(Error::RulesMismatch)
+            ));
+            assert_eq!(store.rules_digest().unwrap(), Some(previous_digest));
+            assert_eq!(store.chain_id().unwrap(), original_chain_id);
+            assert_eq!(store.tip().unwrap(), Some(original_tip));
+            assert_eq!(store.tree().unwrap().root(), tree.root());
+            assert_eq!(store.block(&first.hash()).unwrap(), Some(first));
+        }
+    }
+
+    #[test]
     fn reopening_refuses_different_revisions_without_mutation() {
         assert_eq!(CONSENSUS_REVISION, 1);
         for revision in [2, 3] {
@@ -987,6 +1087,9 @@ mod tests {
         let expected = rules_digest_for_revision(&params, chain.verifying_key(), 1);
         assert_eq!(rules_digest(&params, chain.verifying_key()), expected);
         assert_eq!(chain.store.rules_digest().unwrap(), Some(expected));
+        let first = empty_state_block(&chain, chain.tip().unwrap().hash, 1);
+        let tree = chain.store.tree().unwrap();
+        chain.store.apply(&first, &tree, &[0; 32]).unwrap();
         let original_tip = chain.tip().unwrap();
         drop(chain);
 
@@ -998,5 +1101,7 @@ mod tests {
         .unwrap();
         assert_eq!(reopened.store.rules_digest().unwrap(), Some(expected));
         assert_eq!(reopened.tip().unwrap(), original_tip);
+        assert_eq!(reopened.store.block(&first.hash()).unwrap(), Some(first));
+        assert_eq!(reopened.store.tree().unwrap().root(), tree.root());
     }
 }

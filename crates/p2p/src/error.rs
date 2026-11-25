@@ -9,6 +9,9 @@ pub enum Error {
     /// A frame or message exceeds its size limit.
     #[error("message too large: {0} bytes")]
     TooLarge(usize),
+    /// Concurrent raw frame reads exhausted the process-wide receive budget.
+    #[error("inbound frame memory capacity exhausted")]
+    InboundCapacity,
     /// A message has an unknown type tag.
     #[error("unknown message tag {0}")]
     UnknownTag(u8),

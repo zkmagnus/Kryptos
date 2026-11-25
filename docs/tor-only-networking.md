@@ -136,6 +136,20 @@ limits in addition to its existing peer and queue bounds.
 | Keepalive interval / response deadline | 120 / 240 seconds |
 | Sync body / no-progress deadline | 300 / 600 seconds |
 | Outbound queue admission per peer / shared | 384 MiB / 1 GiB |
+| Shared raw inbound frame buffers | 128 MiB, including contiguous decode buffers |
+
+Canonical block payloads follow the [5 MiB block rule](block-size-limit.md);
+the P2P message tag and frame-length prefix are separate from that limit.
+
+Frame admission checks each message tag's allowed size and its bounded header
+before buffering the body. Unknown tags and impossible control-message sizes
+are rejected immediately. Large valid bodies are read in chunks of at most
+64 KiB, so a declared block size alone cannot allocate a full block buffer.
+Each chunk and the final contiguous decode buffer require shared memory permits;
+capacity exhaustion closes the connection rather than queuing memory waiters.
+Completion, malformed input, timeout and cancellation release these permits.
+This budget covers raw frame buffers during reading and decoding, not decoded
+messages already handed to the node or Arti's own transport buffers.
 
 `--max-outbound 0` disables both regular dials and address-verification probes.
 `--max-inbound 0` disables inbound peers and suppresses the handshake onion
