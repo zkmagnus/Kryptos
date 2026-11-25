@@ -7,3 +7,4 @@
 Cargo.lock.bak
 /local-test/
 /kryptos-data/
+**/__pycache__/

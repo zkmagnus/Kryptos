@@ -1,8 +1,10 @@
 # Building Kryptos
 
 This guide covers building the node, wallet tools, and tests from this repository.
-Run commands from the repository root, the directory containing `Cargo.toml`,
-`Cargo.lock`, `rust-toolchain.toml`, `.cargo/`, `crates/`, and `dependency/`.
+Run commands from the Kryptos repository root, the directory containing
+`Cargo.toml`, `Cargo.lock`, `rust-toolchain.toml`, `.cargo/`, and `crates/`.
+The independent dependency repository lives next to this checkout at
+`../dependency/`.
 
 The project uses Rust **1.100.0**, edition **2021**, and vendored Cargo dependencies.
 Tor is embedded through Arti. Building does not require a Tor daemon, Tor Browser,
@@ -101,23 +103,50 @@ rust-analyzer --version
 
 ## 3. Verify the offline dependency setup
 
-Cargo sources come from [kryptos-dependency](https://github.com/zkmagnus/kryptos-dependency)
-through the `dependency/` Git submodule. For a fresh checkout:
+Cargo sources come from the independent
+[kryptos-dependency](https://github.com/zkmagnus/kryptos-dependency) repository.
+Use sibling checkouts rather than nesting repositories:
+
+```text
+workspace/
+├── Kryptos/
+├── dependency/
+└── gui/          # Optional standalone desktop client
+```
+
+For a fresh checkout:
 
 ```sh
-git clone --recurse-submodules https://github.com/zkmagnus/Kryptos.git
+git clone https://github.com/zkmagnus/Kryptos.git
 cd Kryptos
+python3 scripts/setup_dependencies.py
 ```
 
-For an existing checkout:
+`DEPENDENCY_REV` pins the reviewed dependency source commit. The setup script
+clones that snapshot into `../dependency/` when needed. For an older published
+snapshot with a flat crate layout, it moves complete package directories into
+`registry/` and `patches/` without editing package source contents. These layout
+moves appear as local changes in that dependency checkout until committed there.
+The script preserves existing local work; it does not commit or push changes.
+
+For an existing prepared checkout, validate the revision and layout offline:
 
 ```sh
-git submodule update --init --recursive dependency
+python3 scripts/setup_dependencies.py --check
 ```
 
-The dependency revision is pinned to the commit recorded by the Kryptos checkout.
-Keep the complete `dependency/` submodule and `.cargo/config.toml` with the source
-tree. Cargo replaces crates.io with these local sources and defaults to offline mode.
+After deliberately changing `DEPENDENCY_REV`, explicitly update a clean checkout:
+
+```sh
+python3 scripts/setup_dependencies.py --update
+```
+
+Keep the complete sibling dependency checkout and Kryptos `.cargo/config.toml`.
+Cargo replaces crates.io with `../dependency/registry/` and defaults to offline
+mode. The local RandomX path patch lives in
+`../dependency/patches/randomx-bindings-sys/`; both directories are required.
+The GUI is a separate application with its own manifest and lockfile; building
+Kryptos does not build or require it.
 
 ```sh
 cargo metadata --locked --offline --format-version 1 > /dev/null
@@ -144,7 +173,7 @@ the commands here also prepare an offline fuzzing environment.
 
 ## 4. Build release binaries
 
-One release build produces the node and wallet CLI (`Kryptos`) and the local
+One release build produces the node and wallet CLI (`kryptos`) and the local
 scanner (`kryptoscan`). The commands below select both with `-p runtime --bins`.
 
 Choose one of the following CPU configurations. Two Cargo build jobs are a useful
@@ -199,7 +228,7 @@ job count.
 
 | Binary | Default release path | Purpose |
 | --- | --- | --- |
-| `Kryptos` | `target/release/Kryptos` | Node and wallet command-line interface |
+| `kryptos` | `target/release/kryptos` | Node and wallet command-line interface |
 | `kryptoscan` | `target/release/kryptoscan` | Scan a local chain database into a wallet |
 
 Windows adds `.exe`. An explicit `--target` adds the target triple beneath
@@ -208,14 +237,14 @@ Windows adds `.exe`. An explicit `--target` adds the target triple beneath
 Check that the binaries start without opening a node or modifying a wallet:
 
 ```sh
-./target/release/Kryptos --help
+./target/release/kryptos --help
 ./target/release/kryptoscan --help
 ```
 
-If you only need the node/CLI executable, select it with `--bin Kryptos`:
+If you only need the node/CLI executable, select it with `--bin kryptos`:
 
 ```sh
-CARGO_BUILD_JOBS=2 cargo build --release --locked --offline -p runtime --bin Kryptos
+CARGO_BUILD_JOBS=2 cargo build --release --locked --offline -p runtime --bin kryptos
 ```
 
 For running nodes, choosing onion peers, creating wallets, and recovery, follow
@@ -316,14 +345,20 @@ workspace: it also includes measurements and a table-generation utility.
 With Docker Engine, Buildx, and Compose available, build from the repository root:
 
 ```sh
-sudo docker build --tag Kryptos:local .
-sudo docker run --rm Kryptos:local --help
+python3 scripts/setup_dependencies.py --check
+sudo docker build --build-context dependency_sources=../dependency --tag kryptos:local .
+sudo docker run --rm kryptos:local --help
 ```
 
 Omit `sudo` if your Docker setup already allows access as your normal user. The
-Dockerfile builds a portable release `Kryptos` executable in a Rust 1.100.0 builder
+Dockerfile builds a portable release `kryptos` executable in a Rust 1.100.0 builder
 and copies it into a Debian Bookworm runtime image with its runtime libraries.
-Of the workspace executables, the image packages only `Kryptos`; the separate `wallet` and `kryptoscan` binaries are not packaged.
+The image packages only `kryptos`, which includes the wallet CLI; `kryptoscan` is not packaged.
+
+The named `dependency_sources` build context supplies the sibling dependency
+checkout. Compose supplies the same additional context from `../dependency/`.
+Prepare and check that checkout before either build. The Dockerfile copies only
+its `registry/` and `patches/` inputs, not its Git metadata.
 
 Docker needs network access for base images and `apt` packages unless these are
 provided locally. Only the Cargo dependency build inside the image is offline.
@@ -372,7 +407,7 @@ been executed as part of writing this document.
 | `Unable to find libclang` | Install libclang development files and set `LIBCLANG_PATH` to the directory containing its shared library. On macOS, use the Homebrew LLVM path above. |
 | CMake, C++ compiler, or linker missing | Install the native prerequisites for the target platform; on Windows, use a Developer PowerShell with MSVC available. |
 | OpenSSL/pkg-config discovery fails on Linux | Check `libssl-dev` and `pkg-config`. For cross builds, check target libraries and sysroot rather than pointing at host libraries. |
-| Cargo cannot find a package offline | Check that the complete vendor tree, lockfile, and `.cargo/config.toml` match this checkout. The separate fuzz dependency gap is documented above. |
+| Cargo cannot find a package offline | Run `python3 scripts/setup_dependencies.py --check` and verify that `../dependency/`, `DEPENDENCY_REV`, `Cargo.lock`, and `.cargo/config.toml` match this checkout. The separate fuzz dependency gap is documented above. |
 | `--locked` reports that the lockfile needs updating | Check for inconsistent manifest/lockfile edits. Dependency updates require a coordinated vendor update; dropping `--locked` is not a build repair. |
 | Compiler/linker is killed or runs out of memory | Retry with `CARGO_BUILD_JOBS=1` and close other heavy builds. For iteration, use `cargo check` or a debug build instead of release LTO. |
 | Binary fails with an illegal instruction on another CPU | Rebuild using the portable CPU configuration above and check native RandomX architecture requirements. |

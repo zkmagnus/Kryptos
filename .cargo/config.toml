@@ -2,7 +2,7 @@
 replace-with = "vendored-sources"
 
 [source.vendored-sources]
-directory = "dependency"
+directory = "../dependency/registry"
 
 [net]
 offline = true

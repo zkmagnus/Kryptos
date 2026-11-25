@@ -14,6 +14,15 @@ default and all-features offline Cargo metadata, local patches and the separate
 - The audit itself changed no vendor sources, manifests or lockfiles. The authorized
   cleanup below subsequently removed the 15 unused directories.
 
+The paths in this audit record the historical in-repository layouts. The
+current independent dependency repository lives next to Kryptos: its 578 registry
+packages are at `../dependency/registry/`, and the RandomX path patch is at
+`../dependency/patches/randomx-bindings-sys/` (relative to the Kryptos root).
+`DEPENDENCY_REV` records the reviewed source commit. The setup script prepares
+that snapshot and can normalize its older flat layout without changing package
+source contents. Historical paths and validation results below are retained as
+records of those earlier checks.
+
 ## Unused source candidates
 
 Every entry below is absent by exact package name/version from the root lockfile
@@ -79,3 +88,46 @@ dependency gap remains unchanged.
 After cleanup, `CARGO_BUILD_JOBS=2 RUSTFLAGS="" cargo check --workspace
 --all-targets --locked --offline` passed, as did `git diff --check`. No source or
 dependency graph changed, so the full test suite was not repeated for this cleanup.
+
+## Initial layout cleanup on 2026-11-25
+
+The 578 registry packages were moved intact to `dependency/registry/`, and the
+RandomX path patch to `dependency/patches/randomx-bindings-sys/`. Cargo source and
+patch paths were updated together. At that stage, the dependency submodule's
+`README.md` described this layout; `INVENTORY.md` listed every package with a
+directory link.
+
+All 26,128 package files are byte-identical to the previous snapshot, including
+local fixes, checksums, licenses, and platform sources. `Cargo.lock` is unchanged.
+Default and all-features locked offline metadata both resolve the same 589
+packages and feature/dependency graph, accounting for the RandomX package ID's
+new local path. All-features metadata also succeeds with an empty `CARGO_HOME`.
+`CARGO_BUILD_JOBS=2 RUSTFLAGS="" cargo check --workspace --all-targets --locked
+--offline` passed after the move.
+The targeted `pow::tests::native_bindings_match_the_published_randomx_vectors`
+test also passed with `--locked --offline`, and both repositories passed
+`git diff --check`. The full workspace test suite was not repeated for this
+source-preserving relocation.
+
+## Independent sibling repositories on 2026-11-25
+
+The node, dependency sources, and GUI are now independent sibling checkouts:
+`Kryptos/`, `dependency/`, and `gui/`. The old node gitlinks and submodule
+configuration were removed. The dependency repository retains its original refs;
+the GUI history was restored at its original recorded revision without checking
+out over local source changes.
+
+Cargo uses `../dependency/registry/` and the sibling RandomX patch. The node pins
+the published dependency source commit in `DEPENDENCY_REV`; its setup helper
+prepares the corresponding sibling checkout and normalizes legacy flat snapshots
+without editing package contents. Existing local changes are retained. Registry
+and patch identities are validated against `Cargo.lock`.
+
+Verification passed: 15 setup-helper tests, fresh local bootstrap from the pinned
+commit, all 26,128 package-file SHA-256 comparisons, and default/all-features
+metadata with an empty Cargo home. Both graphs remain at 589 packages with the
+same features and dependency edges. The root lockfile is unchanged. The complete
+workspace all-targets check and the targeted published RandomX vector test passed
+with `--locked --offline`; formatting, source guards, and Git connectivity checks
+also passed. Compose and Buildx Bake resolved the external dependency context;
+no Docker image build was run for this configuration change.

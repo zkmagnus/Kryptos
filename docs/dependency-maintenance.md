@@ -5,6 +5,18 @@ warnings in `Cargo.lock`. It does not change transaction encodings, consensus,
 cryptographic algorithms, RandomX parameters, or the vendored RandomX C++ source.
 No advisory is ignored and the CI audit still denies warnings.
 
+## Source layout
+
+Registry packages live in the sibling repository at `../dependency/registry/`,
+including the locally patched bindgen source and its checksum. The RandomX path
+patch lives separately in `../dependency/patches/randomx-bindings-sys/`. Keep both
+groups when updating the independent dependency repository. Kryptos records the
+reviewed source commit in `DEPENDENCY_REV`; run
+`python3 scripts/setup_dependencies.py --check` from the Kryptos root to verify
+the prepared snapshot offline. The setup script also normalizes older flat
+snapshots without editing package sources. Publish a new dependency commit before
+updating the root pin to that revision.
+
 ## Embedded Arti dependencies
 
 The workspace pins Arti client, service and supporting Tor crates to `=0.48.0`
@@ -145,7 +157,8 @@ The feature-only update passed `cargo check -p crypto -p chain --all-targets
 output; differences are formatting/trailing commas and a stale generated doc
 comment, not types or function signatures. The regression test
 `pow::tests::native_bindings_match_the_published_randomx_vectors` uses upstream
-`test_a` and `test_b` from `dependency/randomx-bindings-sys/randomx/src/tests/tests.cpp`.
+`test_a` and `test_b` from `../dependency/patches/randomx-bindings-sys/randomx/src/tests/tests.cpp`
+(relative to the Kryptos repository root).
 
 A fresh `cargo audit --deny warnings` fetched 1,509 RustSec advisories and
 checked 214 locked packages successfully, including yanked-release checking.

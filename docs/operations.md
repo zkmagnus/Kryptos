@@ -167,9 +167,12 @@ Measure large-block throughput over real Tor before selecting operational limits
 
 ## Container
 
-The example uses one container with a persistent volume and no published ports:
+The example uses one container with a persistent volume and no published ports.
+Prepare the independent sibling dependency checkout before building; Compose
+passes `../dependency/` as the named `dependency_sources` build context:
 
 ```sh
+python3 scripts/setup_dependencies.py --check
 docker compose build
 docker compose up
 ```

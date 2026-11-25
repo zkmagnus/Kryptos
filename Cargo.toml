@@ -15,7 +15,7 @@ members = [
 ]
 
 [patch.crates-io]
-randomx-bindings-sys = { path = "dependency/randomx-bindings-sys" }
+randomx-bindings-sys = { path = "../dependency/patches/randomx-bindings-sys" }
 
 [workspace.package]
 version = "0.1.0"

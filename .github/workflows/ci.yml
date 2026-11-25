@@ -22,6 +22,10 @@ env:
   # intentionally for local builds only.
   RUSTFLAGS: ""
 
+defaults:
+  run:
+    working-directory: Kryptos
+
 jobs:
   format:
     name: Rust formatting
@@ -30,12 +34,16 @@ jobs:
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
-          submodules: false
+          path: Kryptos
           persist-credentials: false
-      - name: Initialize pinned dependencies
-        run: git submodule update --init --recursive dependency
+      - name: Prepare pinned sibling dependencies
+        run: python3 scripts/setup_dependencies.py
+      - name: Verify dependency revision and layout offline
+        run: python3 scripts/setup_dependencies.py --check
       - name: Install pinned Rust toolchain
         run: rustup show active-toolchain
+      - name: Test dependency setup workflow
+        run: python3 -m unittest discover -s scripts/tests -p "test_setup_dependencies.py"
       - run: cargo fmt --all -- --check
       - name: Reject direct networking and local DNS
         run: python3 scripts/check_tor_network.py
@@ -47,10 +55,12 @@ jobs:
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
-          submodules: false
+          path: Kryptos
           persist-credentials: false
-      - name: Initialize pinned dependencies
-        run: git submodule update --init --recursive dependency
+      - name: Prepare pinned sibling dependencies
+        run: python3 scripts/setup_dependencies.py
+      - name: Verify dependency revision and layout offline
+        run: python3 scripts/setup_dependencies.py --check
       - name: Install RandomX build dependencies
         run: |
           sudo apt-get update
@@ -90,10 +100,12 @@ jobs:
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
-          submodules: false
+          path: Kryptos
           persist-credentials: false
-      - name: Initialize pinned dependencies
-        run: git submodule update --init --recursive dependency
+      - name: Prepare pinned sibling dependencies
+        run: python3 scripts/setup_dependencies.py
+      - name: Verify dependency revision and layout offline
+        run: python3 scripts/setup_dependencies.py --check
       - name: Install Linux native dependencies
         if: runner.os == 'Linux'
         run: |
@@ -134,10 +146,12 @@ jobs:
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
-          submodules: false
+          path: Kryptos
           persist-credentials: false
-      - name: Initialize pinned dependencies
-        run: git submodule update --init --recursive dependency
+      - name: Prepare pinned sibling dependencies
+        run: python3 scripts/setup_dependencies.py
+      - name: Verify dependency revision and layout offline
+        run: python3 scripts/setup_dependencies.py --check
       - name: Install pinned Rust toolchain
         run: rustup show active-toolchain
       - name: Install pinned cargo-audit

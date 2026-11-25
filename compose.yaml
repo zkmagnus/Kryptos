@@ -1,6 +1,9 @@
 services:
   kryptos:
-    build: .
+    build:
+      context: .
+      additional_contexts:
+        dependency_sources: ../dependency
     command: ["run", "--datadir", "/data", "--network", "test"]
     volumes:
       - node-data:/data

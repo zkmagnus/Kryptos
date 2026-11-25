@@ -15,6 +15,32 @@ network compatibility need extra protocol review.
 4. Never include real spending keys, seeds, wallet databases, or private
    transaction witnesses in commits, examples, logs, or test vectors.
 
+## Working with the separate repositories
+
+Keep the node (`Kryptos/`), vendored dependencies (`dependency/`), and optional
+standalone desktop client (`gui/`) as sibling Git repositories. A commit in one
+does not include changes in either of the others. Run Git commands from the
+repository whose files you changed.
+
+- Commit node source, documentation, configuration, and `Cargo.lock` changes in
+  Kryptos. The node repository does not track dependency or GUI directories.
+- Commit dependency source or layout changes in the dependency repository.
+  Preserve local RandomX and bindgen fixes, package checksums, and license files.
+- Commit GUI changes in the GUI repository, using its own manifest, lockfile,
+  and development checks.
+
+When selecting a new dependency snapshot, commit and publish it in the dependency
+repository first, then update Kryptos `DEPENDENCY_REV` to that commit. Prepare it
+with `python3 scripts/setup_dependencies.py --update` on a clean dependency
+checkout and run the relevant locked offline checks before committing the root
+pin, manifest, or lockfile changes. An existing checkout can be checked without
+network access using `python3 scripts/setup_dependencies.py --check`.
+
+The setup script can normalize the older pinned flat snapshot into the current
+`registry/` and `patches/` layout. That preserves package source bytes but creates
+local layout changes in the dependency repository; it does not make a Git commit
+or publish a new revision for you.
+
 ## Protocol change requirements
 
 Any change that can alter whether nodes accept the same transaction or block
