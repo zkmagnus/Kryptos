@@ -1,0 +1,1508 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:kryptos:api:v1",
+  "title": "Kryptos structured control API version 1",
+  "description": "JSON payloads after the api request prefix or ok response prefix; authentication and newline framing are outside this schema. The root accepts a node request or a reply. The separate local wallet service uses #/$defs/WalletRequest and the shared reply envelope.",
+  "oneOf": [
+    {
+      "$ref": "#/$defs/NodeRequest"
+    },
+    {
+      "$ref": "#/$defs/ApiReply"
+    }
+  ],
+  "$defs": {
+    "RequestId": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 9007199254740991,
+      "description": "Exact JSON request ID; safe in JavaScript."
+    },
+    "Height": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 4294967295
+    },
+    "Hash": {
+      "type": "string",
+      "minLength": 64,
+      "maxLength": 64,
+      "pattern": "^[0-9a-fA-F]{64}$"
+    },
+    "DecimalU64": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 20,
+      "pattern": "^(?:0|[1-9][0-9]{0,18}|1[0-7][0-9]{18}|18[0-3][0-9]{17}|184[0-3][0-9]{16}|1844[0-5][0-9]{15}|18446[0-6][0-9]{14}|184467[0-3][0-9]{13}|1844674[0-3][0-9]{12}|184467440[0-6][0-9]{10}|1844674407[0-2][0-9]{9}|18446744073[0-6][0-9]{8}|1844674407370[0-8][0-9]{6}|18446744073709[0-4][0-9]{5}|184467440737095[0-4][0-9]{4}|18446744073709550[0-9]{3}|18446744073709551[0-5][0-9]{2}|1844674407370955160[0-9]{1}|1844674407370955161[0-4]|18446744073709551615)$",
+      "description": "Canonical unsigned decimal text from 0 through 18446744073709551615."
+    },
+    "Hex": {
+      "type": "string",
+      "minLength": 2,
+      "pattern": "^([0-9a-fA-F]{2})+$"
+    },
+    "EmptyParams": {
+      "type": "object",
+      "properties": {},
+      "required": [],
+      "additionalProperties": false
+    },
+    "HeightParams": {
+      "type": "object",
+      "properties": {
+        "height": {
+          "$ref": "#/$defs/Height"
+        }
+      },
+      "required": [
+        "height"
+      ],
+      "additionalProperties": false
+    },
+    "BlockHashParams": {
+      "type": "object",
+      "properties": {
+        "hash": {
+          "$ref": "#/$defs/Hash"
+        }
+      },
+      "required": [
+        "hash"
+      ],
+      "additionalProperties": false
+    },
+    "TransactionParams": {
+      "type": "object",
+      "properties": {
+        "txid": {
+          "$ref": "#/$defs/Hash"
+        }
+      },
+      "required": [
+        "txid"
+      ],
+      "additionalProperties": false
+    },
+    "MempoolParams": {
+      "type": "object",
+      "properties": {
+        "offset": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 10000,
+          "default": 0
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100,
+          "default": 50
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "CompactRangeParams": {
+      "type": "object",
+      "properties": {
+        "start": {
+          "$ref": "#/$defs/Height"
+        },
+        "count": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 32
+        },
+        "tip_hash": {
+          "$ref": "#/$defs/Hash"
+        }
+      },
+      "required": [
+        "start",
+        "count",
+        "tip_hash"
+      ],
+      "additionalProperties": false,
+      "description": "Application validation also rejects a range whose ending height exceeds u32."
+    },
+    "SubmitParams": {
+      "type": "object",
+      "properties": {
+        "hex": {
+          "$ref": "#/$defs/Hex",
+          "maxLength": 10485760
+        }
+      },
+      "required": [
+        "hex"
+      ],
+      "additionalProperties": false,
+      "description": "Canonical serialized signed transaction hex, at most 5 MiB decoded; binary validity is checked by the node."
+    },
+    "ApiError": {
+      "type": "object",
+      "properties": {
+        "code": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_]*$"
+        },
+        "message": {
+          "type": "string"
+        },
+        "retryable": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "code",
+        "message",
+        "retryable"
+      ],
+      "additionalProperties": false
+    },
+    "NodeRequest": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "version": {
+              "const": 1
+            },
+            "id": {
+              "$ref": "#/$defs/RequestId"
+            },
+            "method": {
+              "const": "info"
+            },
+            "params": {
+              "$ref": "#/$defs/EmptyParams"
+            }
+          },
+          "required": [
+            "version",
+            "id",
+            "method"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "version": {
+              "const": 1
+            },
+            "id": {
+              "$ref": "#/$defs/RequestId"
+            },
+            "method": {
+              "const": "status"
+            },
+            "params": {
+              "$ref": "#/$defs/EmptyParams"
+            }
+          },
+          "required": [
+            "version",
+            "id",
+            "method"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "version": {
+              "const": 1
+            },
+            "id": {
+              "$ref": "#/$defs/RequestId"
+            },
+            "method": {
+              "const": "metrics"
+            },
+            "params": {
+              "$ref": "#/$defs/EmptyParams"
+            }
+          },
+          "required": [
+            "version",
+            "id",
+            "method"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "version": {
+              "const": 1
+            },
+            "id": {
+              "$ref": "#/$defs/RequestId"
+            },
+            "method": {
+              "const": "readiness"
+            },
+            "params": {
+              "$ref": "#/$defs/EmptyParams"
+            }
+          },
+          "required": [
+            "version",
+            "id",
+            "method"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "version": {
+              "const": 1
+            },
+            "id": {
+              "$ref": "#/$defs/RequestId"
+            },
+            "method": {
+              "const": "block"
+            },
+            "params": {
+              "$ref": "#/$defs/HeightParams"
+            }
+          },
+          "required": [
+            "version",
+            "id",
+            "method",
+            "params"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "version": {
+              "const": 1
+            },
+            "id": {
+              "$ref": "#/$defs/RequestId"
+            },
+            "method": {
+              "const": "block_by_hash"
+            },
+            "params": {
+              "$ref": "#/$defs/BlockHashParams"
+            }
+          },
+          "required": [
+            "version",
+            "id",
+            "method",
+            "params"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "version": {
+              "const": 1
+            },
+            "id": {
+              "$ref": "#/$defs/RequestId"
+            },
+            "method": {
+              "const": "header"
+            },
+            "params": {
+              "$ref": "#/$defs/HeightParams"
+            }
+          },
+          "required": [
+            "version",
+            "id",
+            "method",
+            "params"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "version": {
+              "const": 1
+            },
+            "id": {
+              "$ref": "#/$defs/RequestId"
+            },
+            "method": {
+              "const": "transaction"
+            },
+            "params": {
+              "$ref": "#/$defs/TransactionParams"
+            }
+          },
+          "required": [
+            "version",
+            "id",
+            "method",
+            "params"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "version": {
+              "const": 1
+            },
+            "id": {
+              "$ref": "#/$defs/RequestId"
+            },
+            "method": {
+              "const": "mempool"
+            },
+            "params": {
+              "$ref": "#/$defs/MempoolParams"
+            }
+          },
+          "required": [
+            "version",
+            "id",
+            "method"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "version": {
+              "const": 1
+            },
+            "id": {
+              "$ref": "#/$defs/RequestId"
+            },
+            "method": {
+              "const": "compact_range"
+            },
+            "params": {
+              "$ref": "#/$defs/CompactRangeParams"
+            }
+          },
+          "required": [
+            "version",
+            "id",
+            "method",
+            "params"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "version": {
+              "const": 1
+            },
+            "id": {
+              "$ref": "#/$defs/RequestId"
+            },
+            "method": {
+              "const": "submit"
+            },
+            "params": {
+              "$ref": "#/$defs/SubmitParams"
+            }
+          },
+          "required": [
+            "version",
+            "id",
+            "method",
+            "params"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "ApiReply": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "version": {
+              "const": 1
+            },
+            "id": {
+              "$ref": "#/$defs/RequestId"
+            },
+            "result": {
+              "type": "object",
+              "description": "Method-specific payload; validate against the corresponding named result definition after request correlation."
+            }
+          },
+          "required": [
+            "version",
+            "id",
+            "result"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "version": {
+              "const": 1
+            },
+            "id": {
+              "$ref": "#/$defs/RequestId"
+            },
+            "error": {
+              "$ref": "#/$defs/ApiError"
+            }
+          },
+          "required": [
+            "version",
+            "id",
+            "error"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "StatusResult": {
+      "type": "object",
+      "properties": {
+        "height": {
+          "$ref": "#/$defs/Height"
+        },
+        "hash": {
+          "$ref": "#/$defs/Hash"
+        },
+        "peers": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "mempool": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 10000
+        },
+        "mined": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100000
+        },
+        "in_chain": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100000
+        },
+        "syncing": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "height",
+        "hash",
+        "peers",
+        "mempool",
+        "mined",
+        "in_chain",
+        "syncing"
+      ],
+      "additionalProperties": false
+    },
+    "ReadinessResult": {
+      "type": "object",
+      "properties": {
+        "ready": {
+          "type": "boolean"
+        },
+        "reason": {
+          "anyOf": [
+            {
+              "enum": [
+                "tor_unavailable",
+                "stabilizing",
+                "no_peers",
+                "syncing"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "ready",
+        "reason"
+      ],
+      "additionalProperties": false
+    },
+    "BlockResult": {
+      "type": "object",
+      "properties": {
+        "hash": {
+          "$ref": "#/$defs/Hash"
+        },
+        "height": {
+          "$ref": "#/$defs/Height"
+        },
+        "hex": {
+          "$ref": "#/$defs/Hex"
+        },
+        "canonical": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "hash",
+        "height",
+        "hex",
+        "canonical"
+      ],
+      "additionalProperties": false
+    },
+    "HeaderResult": {
+      "type": "object",
+      "properties": {
+        "hash": {
+          "$ref": "#/$defs/Hash"
+        },
+        "height": {
+          "$ref": "#/$defs/Height"
+        },
+        "hex": {
+          "$ref": "#/$defs/Hex"
+        },
+        "version": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 255
+        },
+        "previous_hash": {
+          "$ref": "#/$defs/Hash"
+        },
+        "timestamp": {
+          "$ref": "#/$defs/DecimalU64"
+        },
+        "target": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295
+        },
+        "commitment_root": {
+          "$ref": "#/$defs/Hash"
+        },
+        "nullifier_root": {
+          "$ref": "#/$defs/Hash"
+        },
+        "state_root": {
+          "$ref": "#/$defs/Hash"
+        },
+        "tx_root": {
+          "$ref": "#/$defs/Hash"
+        },
+        "body_root": {
+          "$ref": "#/$defs/Hash"
+        },
+        "history_root": {
+          "$ref": "#/$defs/Hash"
+        }
+      },
+      "required": [
+        "hash",
+        "height",
+        "hex",
+        "version",
+        "previous_hash",
+        "timestamp",
+        "target",
+        "commitment_root",
+        "nullifier_root",
+        "state_root",
+        "tx_root",
+        "body_root",
+        "history_root"
+      ],
+      "additionalProperties": false
+    },
+    "TransactionResult": {
+      "type": "object",
+      "properties": {
+        "txid": {
+          "$ref": "#/$defs/Hash"
+        },
+        "status": {
+          "enum": [
+            "pooled",
+            "confirmed"
+          ]
+        },
+        "hex": {
+          "$ref": "#/$defs/Hex"
+        },
+        "fee_raw": {
+          "$ref": "#/$defs/DecimalU64"
+        },
+        "block_hash": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Hash"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "height": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Height"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "index": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 4294967295
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "confirmations": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295
+        }
+      },
+      "required": [
+        "txid",
+        "status",
+        "hex",
+        "fee_raw",
+        "block_hash",
+        "height",
+        "index",
+        "confirmations"
+      ],
+      "additionalProperties": false
+    },
+    "MempoolEntry": {
+      "type": "object",
+      "properties": {
+        "txid": {
+          "$ref": "#/$defs/Hash"
+        },
+        "fee_raw": {
+          "$ref": "#/$defs/DecimalU64"
+        },
+        "bytes": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 5242880
+        },
+        "actions": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295
+        }
+      },
+      "required": [
+        "txid",
+        "fee_raw",
+        "bytes",
+        "actions"
+      ],
+      "additionalProperties": false
+    },
+    "MempoolResult": {
+      "type": "object",
+      "properties": {
+        "offset": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 10000
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100
+        },
+        "total": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 10000
+        },
+        "next_offset": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 10000
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "transactions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/MempoolEntry"
+          },
+          "maxItems": 100
+        }
+      },
+      "required": [
+        "offset",
+        "limit",
+        "total",
+        "next_offset",
+        "transactions"
+      ],
+      "additionalProperties": false
+    },
+    "CompactBlockEntry": {
+      "type": "object",
+      "properties": {
+        "height": {
+          "$ref": "#/$defs/Height"
+        },
+        "hash": {
+          "$ref": "#/$defs/Hash"
+        },
+        "hex": {
+          "$ref": "#/$defs/Hex"
+        }
+      },
+      "required": [
+        "height",
+        "hash",
+        "hex"
+      ],
+      "additionalProperties": false
+    },
+    "CompactRangeResult": {
+      "type": "object",
+      "properties": {
+        "start": {
+          "$ref": "#/$defs/Height"
+        },
+        "count": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 32
+        },
+        "tip_hash": {
+          "$ref": "#/$defs/Hash"
+        },
+        "tip_height": {
+          "$ref": "#/$defs/Height"
+        },
+        "bytes": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 8388608
+        },
+        "blocks": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/CompactBlockEntry"
+          },
+          "maxItems": 32
+        },
+        "next_start": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Height"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "start",
+        "count",
+        "tip_hash",
+        "tip_height",
+        "bytes",
+        "blocks",
+        "next_start"
+      ],
+      "additionalProperties": false
+    },
+    "NodeInfoResult": {
+      "type": "object",
+      "properties": {
+        "api_version": {
+          "const": 1
+        },
+        "node_version": {
+          "type": "string"
+        },
+        "network": {
+          "enum": [
+            "main",
+            "test",
+            "custom"
+          ]
+        },
+        "genesis_hash": {
+          "$ref": "#/$defs/Hash"
+        },
+        "capabilities": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "uniqueItems": true
+        },
+        "limits": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          }
+        }
+      },
+      "required": [
+        "api_version",
+        "node_version",
+        "network",
+        "genesis_hash",
+        "capabilities",
+        "limits"
+      ],
+      "additionalProperties": false
+    },
+    "Histogram": {
+      "type": "object",
+      "properties": {
+        "buckets": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/DecimalU64"
+          },
+          "minItems": 18,
+          "maxItems": 18
+        },
+        "count": {
+          "$ref": "#/$defs/DecimalU64"
+        },
+        "sum_nanos": {
+          "$ref": "#/$defs/DecimalU64"
+        }
+      },
+      "required": [
+        "buckets",
+        "count",
+        "sum_nanos"
+      ],
+      "additionalProperties": false
+    },
+    "BlockTimingMetrics": {
+      "type": "object",
+      "properties": {
+        "bucket_boundaries_millis": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "minItems": 17,
+          "maxItems": 17
+        },
+        "first_seen_to_import": {
+          "$ref": "#/$defs/Histogram"
+        },
+        "validation": {
+          "$ref": "#/$defs/Histogram"
+        },
+        "observation_evictions": {
+          "$ref": "#/$defs/DecimalU64"
+        }
+      },
+      "required": [
+        "bucket_boundaries_millis",
+        "first_seen_to_import",
+        "validation",
+        "observation_evictions"
+      ],
+      "additionalProperties": false
+    },
+    "MetricsResult": {
+      "type": "object",
+      "properties": {
+        "height": {
+          "$ref": "#/$defs/Height"
+        },
+        "peers_inbound": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "peers_outbound": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "mempool": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 10000
+        },
+        "blocks_mined": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100000
+        },
+        "blocks_mined_in_chain": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100000
+        },
+        "blocks_mined_stale": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100000
+        },
+        "blocks_mined_rejected": {
+          "$ref": "#/$defs/DecimalU64"
+        },
+        "blocks_mined_blocked": {
+          "$ref": "#/$defs/DecimalU64"
+        },
+        "pending_compact_blocks": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "uptime_seconds": {
+          "$ref": "#/$defs/DecimalU64"
+        },
+        "mining_readiness": {
+          "$ref": "#/$defs/ReadinessResult"
+        },
+        "block_timing": {
+          "$ref": "#/$defs/BlockTimingMetrics"
+        }
+      },
+      "required": [
+        "height",
+        "peers_inbound",
+        "peers_outbound",
+        "mempool",
+        "blocks_mined",
+        "blocks_mined_in_chain",
+        "blocks_mined_stale",
+        "blocks_mined_rejected",
+        "blocks_mined_blocked",
+        "pending_compact_blocks",
+        "uptime_seconds",
+        "mining_readiness",
+        "block_timing"
+      ],
+      "additionalProperties": false
+    },
+    "SubmitResult": {
+      "type": "object",
+      "properties": {
+        "txid": {
+          "$ref": "#/$defs/Hash"
+        },
+        "status": {
+          "enum": [
+            "pooled",
+            "confirmed"
+          ]
+        }
+      },
+      "required": [
+        "txid",
+        "status"
+      ],
+      "additionalProperties": false
+    },
+    "WalletSyncParams": {
+      "type": "object",
+      "properties": {
+        "light": {
+          "type": "boolean",
+          "default": false
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "WalletOperationsParams": {
+      "type": "object",
+      "properties": {
+        "cursor": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DecimalU64"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100,
+          "default": 50
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "WalletOperationParams": {
+      "type": "object",
+      "properties": {
+        "operation_id": {
+          "$ref": "#/$defs/DecimalU64"
+        }
+      },
+      "required": [
+        "operation_id"
+      ],
+      "additionalProperties": false
+    },
+    "WalletSendParams": {
+      "type": "object",
+      "properties": {
+        "to": {
+          "type": "string",
+          "minLength": 1
+        },
+        "amount_raw": {
+          "$ref": "#/$defs/DecimalU64",
+          "not": {
+            "const": "0"
+          }
+        },
+        "new_payment": {
+          "type": "boolean",
+          "default": false
+        },
+        "light": {
+          "type": "boolean",
+          "default": false
+        }
+      },
+      "required": [
+        "to",
+        "amount_raw"
+      ],
+      "additionalProperties": false
+    },
+    "WalletRequest": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "version": {
+              "const": 1
+            },
+            "id": {
+              "$ref": "#/$defs/RequestId"
+            },
+            "method": {
+              "const": "address"
+            },
+            "params": {
+              "$ref": "#/$defs/EmptyParams"
+            }
+          },
+          "required": [
+            "version",
+            "id",
+            "method"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "version": {
+              "const": 1
+            },
+            "id": {
+              "$ref": "#/$defs/RequestId"
+            },
+            "method": {
+              "const": "balance"
+            },
+            "params": {
+              "$ref": "#/$defs/WalletSyncParams"
+            }
+          },
+          "required": [
+            "version",
+            "id",
+            "method"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "version": {
+              "const": 1
+            },
+            "id": {
+              "$ref": "#/$defs/RequestId"
+            },
+            "method": {
+              "const": "sync"
+            },
+            "params": {
+              "$ref": "#/$defs/WalletSyncParams"
+            }
+          },
+          "required": [
+            "version",
+            "id",
+            "method"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "version": {
+              "const": 1
+            },
+            "id": {
+              "$ref": "#/$defs/RequestId"
+            },
+            "method": {
+              "const": "operations"
+            },
+            "params": {
+              "$ref": "#/$defs/WalletOperationsParams"
+            }
+          },
+          "required": [
+            "version",
+            "id",
+            "method"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "version": {
+              "const": 1
+            },
+            "id": {
+              "$ref": "#/$defs/RequestId"
+            },
+            "method": {
+              "const": "operation"
+            },
+            "params": {
+              "$ref": "#/$defs/WalletOperationParams"
+            }
+          },
+          "required": [
+            "version",
+            "id",
+            "method",
+            "params"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "version": {
+              "const": 1
+            },
+            "id": {
+              "$ref": "#/$defs/RequestId"
+            },
+            "method": {
+              "const": "send"
+            },
+            "params": {
+              "$ref": "#/$defs/WalletSendParams"
+            }
+          },
+          "required": [
+            "version",
+            "id",
+            "method",
+            "params"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "version": {
+              "const": 1
+            },
+            "id": {
+              "$ref": "#/$defs/RequestId"
+            },
+            "method": {
+              "const": "retry_send"
+            },
+            "params": {
+              "$ref": "#/$defs/WalletOperationParams"
+            }
+          },
+          "required": [
+            "version",
+            "id",
+            "method",
+            "params"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "WalletAddressResult": {
+      "type": "object",
+      "properties": {
+        "address": {
+          "type": "string"
+        },
+        "address_index": {
+          "$ref": "#/$defs/DecimalU64"
+        },
+        "auto_rotate_receive": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "address",
+        "address_index",
+        "auto_rotate_receive"
+      ],
+      "additionalProperties": false
+    },
+    "WalletBalanceResult": {
+      "type": "object",
+      "properties": {
+        "network": {
+          "enum": [
+            "main",
+            "test"
+          ]
+        },
+        "scanned_height": {
+          "$ref": "#/$defs/Height"
+        },
+        "scanned_hash": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Hash"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "balance_raw": {
+          "$ref": "#/$defs/DecimalU64"
+        },
+        "unspent_capsules": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "locked_capsules": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "balance_scope": {
+          "const": "chain_unspent_including_pending_reservations"
+        }
+      },
+      "required": [
+        "network",
+        "scanned_height",
+        "scanned_hash",
+        "balance_raw",
+        "unspent_capsules",
+        "locked_capsules",
+        "balance_scope"
+      ],
+      "additionalProperties": false
+    },
+    "WalletOperationStatus": {
+      "enum": [
+        "queued",
+        "legacy_proving",
+        "building",
+        "submitted",
+        "confirmed",
+        "failed",
+        "cancelled"
+      ]
+    },
+    "WalletRecipient": {
+      "type": "object",
+      "properties": {
+        "address": {
+          "type": "string"
+        },
+        "amount_raw": {
+          "$ref": "#/$defs/DecimalU64"
+        }
+      },
+      "required": [
+        "address",
+        "amount_raw"
+      ],
+      "additionalProperties": false
+    },
+    "WalletOperationResult": {
+      "type": "object",
+      "properties": {
+        "operation_id": {
+          "$ref": "#/$defs/DecimalU64"
+        },
+        "created_at": {
+          "$ref": "#/$defs/DecimalU64"
+        },
+        "status": {
+          "$ref": "#/$defs/WalletOperationStatus"
+        },
+        "txid": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Hash"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "built_at": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Height"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "confirmed_height": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Height"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "attempts": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295
+        },
+        "recipients": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/WalletRecipient"
+          }
+        },
+        "locked_capsules": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "previous_attempts": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        }
+      },
+      "required": [
+        "operation_id",
+        "created_at",
+        "status",
+        "txid",
+        "built_at",
+        "confirmed_height",
+        "attempts",
+        "recipients",
+        "locked_capsules",
+        "previous_attempts"
+      ],
+      "additionalProperties": false
+    },
+    "WalletOperationsResult": {
+      "type": "object",
+      "properties": {
+        "operations": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/WalletOperationResult"
+          },
+          "maxItems": 100
+        },
+        "next_cursor": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DecimalU64"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "operations",
+        "next_cursor"
+      ],
+      "additionalProperties": false
+    },
+    "WalletPaymentResult": {
+      "type": "object",
+      "properties": {
+        "operation_id": {
+          "$ref": "#/$defs/DecimalU64"
+        },
+        "txid": {
+          "$ref": "#/$defs/Hash"
+        },
+        "fee_raw": {
+          "$ref": "#/$defs/DecimalU64"
+        },
+        "status": {
+          "$ref": "#/$defs/WalletOperationStatus"
+        }
+      },
+      "required": [
+        "operation_id",
+        "txid",
+        "fee_raw",
+        "status"
+      ],
+      "additionalProperties": false
+    }
+  }
+}

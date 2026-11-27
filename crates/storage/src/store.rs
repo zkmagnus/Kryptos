@@ -89,7 +89,7 @@ pub struct SnapshotCheckpoint {
     pub state_root: Anchor,
 }
 
-/// One header and retained note-tree frontier from a verified snapshot.
+/// One header and retained capsule-tree frontier from a verified snapshot.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SnapshotHeader {
     /// Canonically encoded block header.
@@ -2525,9 +2525,22 @@ mod tests {
                 .get(SCHEMA)
                 .unwrap()
                 .map(|value| *value.value()),
-            Some(schema_bytes())
+            Some(schema_bytes_for(2))
         );
         assert!(read.open_table(COMPACT_BODIES).unwrap().is_empty().unwrap());
+        drop(read);
+        drop(store);
+
+        let reopened = Store::open(&path).unwrap();
+        let read = reopened.db.begin_read().unwrap();
+        assert_eq!(
+            read.open_table(META)
+                .unwrap()
+                .get(SCHEMA)
+                .unwrap()
+                .map(|value| *value.value()),
+            Some(schema_bytes_for(2))
+        );
     }
 
     #[test]
@@ -2567,8 +2580,8 @@ mod tests {
         Anchor::from_base(pallas::Base::from(v))
     }
 
-    fn cmx(v: u64) -> protocol::coin::ExtractedCoinCommitment {
-        protocol::coin::ExtractedCoinCommitment::from_bytes(&crypto::encoding::base_to_bytes(
+    fn cmx(v: u64) -> protocol::capsule::ExtractedCapsuleCommitment {
+        protocol::capsule::ExtractedCapsuleCommitment::from_bytes(&crypto::encoding::base_to_bytes(
             &pallas::Base::from(v),
         ))
         .unwrap()
@@ -2609,8 +2622,8 @@ mod tests {
                 .put(&randomized_key)
                 .put(&[0; 32])
                 .put(&crypto::commitment::ValueCommitment::identity().to_bytes())
-                .put_u8(protocol::encryption::ENCRYPTED_COIN_VERSION)
-                .put(&vec![0; protocol::encryption::ENCRYPTED_COIN_LEN - 1]);
+                .put_u8(protocol::encryption::ENCRYPTED_CAPSULE_VERSION)
+                .put(&vec![0; protocol::encryption::ENCRYPTED_CAPSULE_LEN - 1]);
         }
         bytes
             .put(&vec![0; actions * crypto::signature::SIGNATURE_LEN])
@@ -2971,8 +2984,8 @@ mod tests {
                 .put(&rk)
                 .put(&[0; 32])
                 .put(&crypto::commitment::ValueCommitment::identity().to_bytes())
-                .put_u8(protocol::encryption::ENCRYPTED_COIN_VERSION)
-                .put(&vec![0; protocol::encryption::ENCRYPTED_COIN_LEN - 1]);
+                .put_u8(protocol::encryption::ENCRYPTED_CAPSULE_VERSION)
+                .put(&vec![0; protocol::encryption::ENCRYPTED_CAPSULE_LEN - 1]);
         }
         bytes
             .put(&vec![0; count * crypto::signature::SIGNATURE_LEN])

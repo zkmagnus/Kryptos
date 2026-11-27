@@ -128,6 +128,11 @@ snapshot with a flat crate layout, it moves complete package directories into
 `registry/` and `patches/` without editing package source contents. These layout
 moves appear as local changes in that dependency checkout until committed there.
 The script preserves existing local work; it does not commit or push changes.
+It also installs the checksum-verified application Halo2 source overlay. When
+first applying or refreshing that overlay in an existing build tree, run
+`cargo clean -p halo2_proofs` before rebuilding so cached registry artifacts
+cannot retain the previous backend. See
+[dependency maintenance](docs/development/dependency-maintenance.md) for details.
 
 For an existing prepared checkout, validate the revision and layout offline:
 
@@ -165,7 +170,7 @@ the compiler, OS packages, or Docker base images.
 
 The dependency snapshot contains local RandomX and bindgen fixes. Preserve it
 instead of replacing it with an unreviewed `cargo vendor` run. Dependency maintenance is
-covered in [dependency-maintenance.md](docs/dependency-maintenance.md).
+covered in [dependency-maintenance.md](docs/development/dependency-maintenance.md).
 
 The excluded `fuzz/` project has a separate dependency gap: `libfuzzer-sys` is not
 vendored. Normal workspace builds and tests do not build it. Do not assume that
@@ -248,7 +253,7 @@ CARGO_BUILD_JOBS=2 cargo build --release --locked --offline -p runtime --bin kry
 ```
 
 For running nodes, choosing onion peers, creating wallets, and recovery, follow
-the [operations guide](docs/operations.md). Built-in seed lists are empty, so a
+the [operations guide](docs/guides/operations.md). Built-in seed lists are empty, so a
 successful build alone does not connect a node to an existing Kryptos network.
 
 Keep production builds on the default features used above. `--all-features`
@@ -314,17 +319,28 @@ unset CARGO_ENCODED_RUSTFLAGS
 export RUSTFLAGS=""
 export CARGO_BUILD_JOBS=2
 cargo fmt --all -- --check
-python3 scripts/check_tor_network.py
-python3 scripts/check_seed_vectors.py
+python3 scripts/checks/check_tor_network.py
+python3 scripts/checks/check_seed_vectors.py
 cargo clippy --workspace --all-targets --locked --offline
 cargo test --workspace --locked --offline -- --test-threads=2
 ```
+
+See the [script guide](scripts/README.md) for helper purposes, usage, and
+dependency setup tests.
 
 Proof generation and RandomX tests can be slow. Limiting test threads reduces
 simultaneous proving/mining work. Some runtime tests bind RPC loopback sockets or
 exercise process signals; a sandbox denying these operations can cause failures.
 Clippy currently reports existing warnings; a successful command is not a claim
 of a warning-free codebase.
+
+Production proofs use the K12 Pallas ownership relation, with ML-KEM reserved
+for capsule encryption outside the circuit. The guarded two-action validation
+uses a 4 GiB process budget plus a 2 GiB host reserve; see the
+[production validation procedure](docs/development/production-proof-validation.md).
+The historical K18 memory estimates describe the abandoned ek-only experiment.
+A two-action readiness result does not establish capacity for every action
+class exercised by the workspace suite.
 
 The ordinary suite does not require public Tor connectivity. The public-network
 tests are ignored by default and can be requested separately:
@@ -336,7 +352,7 @@ RUSTFLAGS="" CARGO_BUILD_JOBS=2 cargo test -p runtime --test tor_embedded --lock
 
 These tests contact Tor relays at runtime even though Cargo uses `--offline`.
 They allow up to 15 minutes for service readiness before the exchange/handshake
-phase. See [Tor networking](docs/tor-only-networking.md) for verified results and
+phase. See [Tor networking](docs/networking/tor-only-networking.md) for verified results and
 remaining coverage limits. Avoid using an unrestricted `--ignored` on the entire
 workspace: it also includes measurements and a table-generation utility.
 
@@ -373,7 +389,7 @@ sudo docker compose config
 sudo docker compose build
 ```
 
-For running the container, see [operations](docs/operations.md). The supplied
+For running the container, see [operations](docs/guides/operations.md). The supplied
 Compose file uses a persistent datadir volume and publishes no host ports.
 
 ## 7. Cross-compilation

@@ -1,5 +1,5 @@
 //! Persisted send operations: what a wallet was asked to pay, how far it
-//! got, and which coins it has set aside for it. An operation survives a
+//! got, and which capsules it has set aside for it. An operation survives a
 //! restart and is rebuilt if its transaction fails to be mined.
 
 use protocol::address::KryptosAddress;
@@ -44,7 +44,7 @@ pub enum OperationStatus {
 }
 
 impl OperationStatus {
-    /// Whether the operation still holds its coins and may still be mined.
+    /// Whether the operation still holds its capsules and may still be mined.
     pub fn is_pending(&self) -> bool {
         matches!(
             self,
@@ -82,11 +82,11 @@ pub struct Operation {
     pub created_at: u64,
     /// Who gets what.
     pub recipients: Vec<Payment>,
-    /// Coins with fewer confirmations than this are not spent.
+    /// Capsules with fewer confirmations than this are not spent.
     pub min_confirmations: u32,
     /// Where it is.
     pub status: OperationStatus,
-    /// Positions of the coins set aside for it while pending.
+    /// Positions of the capsules set aside for it while pending.
     pub locked: Vec<u64>,
     /// The built transaction, kept for resubmission.
     pub transaction: Option<Vec<u8>>,
@@ -358,7 +358,7 @@ mod tests {
     }
 
     #[test]
-    fn pending_means_coins_stay_locked() {
+    fn pending_means_capsules_stay_locked() {
         let txid = TxId::from_bytes([1; 32]);
         assert!(OperationStatus::Queued.is_pending());
         assert!(OperationStatus::Proving.is_pending());

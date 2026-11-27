@@ -9,7 +9,7 @@
 
 use std::time::Instant;
 
-use circuit::action::{ActionWitness, CoinWitness, PublicInputs, SpendWitness};
+use circuit::action::{ActionWitness, CapsuleWitness, PublicInputs, SpendWitness};
 use circuit::proof::{proof_len, Proof, ProofBatch, ProvingKey};
 use circuit::{Error, Fp};
 use crypto::keys::{Diversifier, FullViewingKey, SpendingKey};
@@ -24,7 +24,7 @@ use rand_chacha::ChaCha20Rng;
 fn action(rng: &mut ChaCha20Rng, value: u64) -> (ActionWitness, PublicInputs) {
     let fvk = FullViewingKey::derive(&SpendingKey::random(rng)).unwrap();
     let d = Diversifier::random(rng);
-    let coin = CoinWitness {
+    let capsule = CapsuleWitness {
         g_d: d.base().unwrap(),
         pk_d: *fvk
             .incoming_viewing_key()
@@ -38,16 +38,16 @@ fn action(rng: &mut ChaCha20Rng, value: u64) -> (ActionWitness, PublicInputs) {
         rcm: Fp::random(&mut *rng),
     };
     let mut tree = MerkleTree::new();
-    let position = tree.append(coin.commitment()).unwrap();
+    let position = tree.append(capsule.commitment()).unwrap();
     let spend = SpendWitness {
-        coin,
+        capsule,
         path: tree.path(position).unwrap(),
         ak: fvk.ak().to_point().unwrap(),
         nk: fvk.nk().expose(),
         rivk: fvk.rivk().expose(),
         alpha: pallas::Scalar::random(&mut *rng),
     };
-    let mut output = CoinWitness {
+    let mut output = CapsuleWitness {
         g_d: pallas::Point::random(&mut *rng),
         pk_d: pallas::Point::random(&mut *rng),
         value: value / 2,
@@ -77,6 +77,13 @@ fn two_action_proof_roundtrips_and_rejects_wrong_inputs() {
     let pk = ProvingKey::build().unwrap();
     let vk = pk.verifying_key();
     eprintln!("keygen: {:?}", started.elapsed());
+    eprintln!(
+        "verifying key vector: {}",
+        crypto::encoding::to_hex(&crypto::hash::blake2b_short(
+            crypto::hash::PIN,
+            &[vk.pinned_description().as_bytes()],
+        ))
+    );
 
     let (mut w1, p1) = action(&mut rng, 1_000);
     let (mut w2, p2) = action(&mut rng, 0);
@@ -106,10 +113,6 @@ fn two_action_proof_roundtrips_and_rejects_wrong_inputs() {
 
     let started = Instant::now();
     assert!(proof.verify(&vk, &[p1, p2]).is_ok());
-    assert_eq!(
-        proof_digest,
-        "12f8934b1853e45986335ca546262da261ac856e2cae7497f93e82d183e17e8d"
-    );
     eprintln!("verify: {:?}", started.elapsed());
     assert_eq!(proof_len(2), Some(proof.as_bytes().len()));
 
@@ -146,6 +149,14 @@ fn two_action_proof_roundtrips_and_rejects_wrong_inputs() {
         bytes
     });
     assert!(tampered.verify(&vk, &[p1, p2]).is_err());
+
+    let truncated = Proof::from_bytes(proof.as_bytes()[..proof.as_bytes().len() - 1].to_vec());
+    assert!(truncated.verify(&vk, &[p1, p2]).is_err());
+    eprintln!("two_action_semantic_checks=passed");
+    assert_eq!(
+        proof_digest,
+        "12f8934b1853e45986335ca546262da261ac856e2cae7497f93e82d183e17e8d"
+    );
 }
 
 #[test]

@@ -1,14 +1,15 @@
 //! Public deterministic vectors for comparing generic and native release builds.
 
 use crypto::commitment::{
-    CoinCommitInputs, CoinCommitTrapdoor, CoinCommitment, ValueCommitTrapdoor, ValueCommitment,
+    CapsuleCommitInputs, CapsuleCommitTrapdoor, CapsuleCommitment, ValueCommitTrapdoor,
+    ValueCommitment,
 };
 use crypto::encoding::{base_from_bytes, base_to_bytes, point_to_bytes, to_hex};
 use crypto::hash::{blake2b_short, PIN, TXID};
 use crypto::keys::{FullViewingKey, SpendAuthorizingKey};
+use crypto::kryptos_hd::ExtendedSpendingKey;
 use crypto::pallas;
 use crypto::poseidon;
-use crypto::rip1::ExtendedSpendingKey;
 use crypto::signature::{RandomizedSigningKey, SpendAuthRandomizer};
 use rand::SeedableRng;
 use rand_chacha::ChaCha20Rng;
@@ -28,22 +29,22 @@ fn deterministic_crypto_build_vector() -> crypto::Result<()> {
     let pk_d = fvk.incoming_viewing_key()?.transmission_key(&diversifier)?;
     let rho = pallas::Base::from(11u64);
     let psi = pallas::Base::from(13u64);
-    let inputs = CoinCommitInputs {
+    let inputs = CapsuleCommitInputs {
         g_d: &g_d,
         pk_d: pk_d.as_point(),
         value: 123_456_789,
         rho: &rho,
         psi: &psi,
     };
-    let commitment = CoinCommitment::commit(
+    let commitment = CapsuleCommitment::commit(
         &inputs,
-        &CoinCommitTrapdoor::from_base(pallas::Base::from(17u64)),
+        &CapsuleCommitTrapdoor::from_base(pallas::Base::from(17u64)),
     );
     assert_eq!(
-        CoinCommitment::from_bytes(&commitment.to_bytes())?,
+        CapsuleCommitment::from_bytes(&commitment.to_bytes())?,
         commitment
     );
-    assert!(CoinCommitment::from_bytes(&[255; 32]).is_err());
+    assert!(CapsuleCommitment::from_bytes(&[255; 32]).is_err());
     let nullifier = poseidon::nullifier(&fvk.nk().expose(), &rho, &psi, commitment.inner());
     assert_eq!(base_from_bytes(&base_to_bytes(&nullifier))?, nullifier);
     assert_ne!(
@@ -92,7 +93,7 @@ fn deterministic_crypto_build_vector() -> crypto::Result<()> {
     eprintln!("crypto build vector: {}", to_hex(&digest));
     // The Kryptos rename in 97e66eba changed both curve domains and the
     // synthetic message above. An isolated copy restoring those three strings
-    // reproduces the previous e1081cf1... vector; see docs/crypto-build-vector.md.
+    // reproduces the previous e1081cf1... vector; see docs/reports/crypto-build-vector.md.
     assert_eq!(
         to_hex(&digest),
         "913080149e20a8cfee83882726b90abb661c4ebbd6a710f60d9790c548da3de1",

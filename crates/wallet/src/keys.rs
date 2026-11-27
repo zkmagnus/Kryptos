@@ -5,7 +5,7 @@ use crypto::encryption::ReceiverKey;
 use crypto::hash::{blake2b_short, PIN};
 use crypto::keys::{FullViewingKey, IncomingViewingKey, NullifierKey, SpendingKey};
 use protocol::address::KryptosAddress;
-use protocol::coin::Coin;
+use protocol::capsule::Capsule;
 use protocol::encryption::PreparedIvk;
 
 use crate::{Error, Result};
@@ -91,19 +91,19 @@ impl ScanKeys {
     }
 
     /// A match never shortens the candidate loop. The supplied operation must
-    /// authenticate/reconstruct the commitment before returning a coin.
+    /// authenticate/reconstruct the commitment before returning a capsule.
     pub(crate) fn trial_decrypt(
         &self,
         height: u32,
-        mut decrypt: impl FnMut(&PreparedIvk, &ReceiverKey) -> protocol::Result<Coin>,
-    ) -> Option<(Coin, bool)> {
+        mut decrypt: impl FnMut(&PreparedIvk, &ReceiverKey) -> protocol::Result<Capsule>,
+    ) -> Option<(Capsule, bool)> {
         let mut found = None;
         for candidate in &self.candidates {
             if height < candidate.birthday_height {
                 continue;
             }
-            if let Ok(coin) = decrypt(&candidate.ivk, &candidate.receiver_key) {
-                found = Some((coin, false));
+            if let Ok(capsule) = decrypt(&candidate.ivk, &candidate.receiver_key) {
+                found = Some((capsule, false));
             }
         }
         found
@@ -143,6 +143,11 @@ impl WalletKeys {
         &self.spending
     }
 
+    /// The full viewing key, without spend-authorizing capability.
+    pub fn full_viewing_key(&self) -> &FullViewingKey {
+        &self.fvk
+    }
+
     /// The nullifier key used to track spent notes.
     pub fn nullifier_key(&self) -> &NullifierKey {
         self.fvk.nk()
@@ -166,17 +171,17 @@ impl WalletKeys {
         Ok(KryptosAddress::from_index(&self.fvk, index)?)
     }
 
-    /// Reconstructs the actual address that received a coin, using the scheme
+    /// Reconstructs the actual address that received a capsule, using the scheme
     /// recorded by scanning rather than guessing from its diversifier.
     ///
     /// # Errors
-    /// Rejects a coin whose recipient transmission key does not match ours.
-    pub fn address_for_coin(&self, coin: &Coin, legacy: bool) -> Result<KryptosAddress> {
+    /// Rejects a capsule whose recipient transmission key does not match ours.
+    pub fn address_for_capsule(&self, capsule: &Capsule, legacy: bool) -> Result<KryptosAddress> {
         if legacy {
             return Err(Error::Corrupt("unsupported legacy address scheme"));
         }
-        let address = KryptosAddress::derive(&self.fvk, *coin.diversifier())?;
-        if address.pk_d() != coin.pk_d() {
+        let address = KryptosAddress::derive(&self.fvk, *capsule.diversifier())?;
+        if address.pk_d() != capsule.pk_d() {
             return Err(Error::WrongWallet);
         }
         Ok(address)

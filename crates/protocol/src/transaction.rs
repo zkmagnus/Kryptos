@@ -35,7 +35,7 @@ use crate::Result;
 /// Fixed transaction header length, excluding actions, proof, and signature.
 pub const TRANSACTION_HEADER_LEN: usize = 1 + 1 + 32 + 8 + 1;
 
-/// The root of the coin commitment tree a transaction spends against.
+/// The root of the capsule commitment tree a transaction spends against.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Anchor(pallas::Base);
 

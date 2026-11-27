@@ -1,14 +1,14 @@
-//! Scanning, coin management and transaction building.
+//! Scanning, capsule management and transaction building.
 //!
 //! - [`seed`]: BIP 39 seed phrases, the human backup of a spending key.
 //! - [`keys`]: a wallet's key material from a spending key.
 //! - [`scan`]: trial decryption of one block's actions.
-//! - [`tree`]: the sharded witness tree, pruned to what owned coins need.
-//! - [`wallet`]: the persistent wallet: witness tree, owned coins, spent
+//! - [`tree`]: the sharded witness tree, pruned to what owned capsules need.
+//! - [`wallet`]: the persistent wallet: witness tree, owned capsules, spent
 //!   status, scanned heights, reorg rollback and witnesses.
-//! - [`spend`]: selects coins and builds a payment.
+//! - [`spend`]: selects capsules and builds a payment.
 //!
-//! Wallet files store key material and coins in plaintext, alongside the
+//! Wallet files store key material and capsules in plaintext, alongside the
 //! witness tree and scanned heights. Anyone who can read the file can
 //! access its secrets and spend its funds.
 #![cfg_attr(

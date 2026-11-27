@@ -1,6 +1,6 @@
 //! Reusable circuit pieces.
 
-pub mod coin;
+pub mod capsule;
 pub mod ecc;
 pub mod merkle;
 pub mod poseidon;

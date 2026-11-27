@@ -42,11 +42,13 @@ jobs:
         run: python3 scripts/setup_dependencies.py --check
       - name: Install pinned Rust toolchain
         run: rustup show active-toolchain
-      - name: Test dependency setup workflow
-        run: python3 -m unittest discover -s scripts/tests -p "test_setup_dependencies.py"
+      - name: Test repository helper scripts
+        run: python3 -B -m unittest discover -s scripts/tests -p "test_*.py"
       - run: cargo fmt --all -- --check
+      - name: Check standalone Halo2 harness formatting
+        run: cargo fmt --manifest-path scripts/benchmarks/halo2-buffer-validation/Cargo.toml -- --check
       - name: Reject direct networking and local DNS
-        run: python3 scripts/check_tor_network.py
+        run: python3 scripts/checks/check_tor_network.py
 
   test:
     name: Linux build and tests
@@ -67,8 +69,10 @@ jobs:
           sudo apt-get install --yes --no-install-recommends build-essential cmake clang libclang-dev pkg-config libssl-dev libsqlite3-dev liblzma-dev libzstd-dev
       - name: Install pinned Rust toolchain
         run: rustup show active-toolchain
+      - name: Compare baseline and borrowed Halo2 proof artifacts
+        run: python3 -B scripts/benchmarks/halo2-buffer-validation/run.py --work-dir "$RUNNER_TEMP/kryptos-halo2-buffer-validation" --stress-k 9 --threads 2
       - name: Verify seed reference independently
-        run: python3 scripts/check_seed_vectors.py
+        run: python3 scripts/checks/check_seed_vectors.py
       - name: Check all workspace targets
         run: cargo check --workspace --all-targets --locked
       - name: Run workspace Clippy

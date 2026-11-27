@@ -26,7 +26,14 @@ pub fn split_proofs(body: &[u8]) -> Result<(Vec<u8>, Vec<u8>)> {
     let count = usize::try_from(u32::from_le_bytes(reader.take_array()?))
         .map_err(|_| protocol::Error::Malformed("body transaction count"))?;
     let min_transaction_len = Transaction::encoded_len_for_actions(2)?;
-    if count > reader.remaining() / min_transaction_len {
+    let possible_transactions =
+        reader
+            .remaining()
+            .checked_div(min_transaction_len)
+            .ok_or(protocol::Error::Malformed(
+                "invalid minimum transaction length",
+            ))?;
+    if count > possible_transactions {
         return Err(protocol::Error::InvalidBlock("too many transactions").into());
     }
 
@@ -97,7 +104,13 @@ pub fn restore_proofs(compact_body: &[u8], proof_envelopes: &[u8]) -> Result<Vec
         .checked_add(2 * (ACTION_BODY_LEN + crypto::signature::SIGNATURE_LEN))
         .and_then(|len| len.checked_add(crypto::signature::SIGNATURE_LEN))
         .ok_or(protocol::Error::Malformed("transaction size overflow"))?;
-    if count > compact.remaining() / min_compact_transaction_len {
+    let possible_transactions = compact
+        .remaining()
+        .checked_div(min_compact_transaction_len)
+        .ok_or(protocol::Error::Malformed(
+            "invalid minimum transaction length",
+        ))?;
+    if count > possible_transactions {
         return Err(protocol::Error::InvalidBlock("too many transactions").into());
     }
 

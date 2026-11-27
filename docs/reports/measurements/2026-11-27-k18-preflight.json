@@ -1,0 +1,72 @@
+{
+  "schema_version": 1,
+  "observed_utc": "2026-11-27T06:12:56.229124+00:00",
+  "status": "not_ready",
+  "blockers": [
+    "Insufficient available physical/cgroup memory; swap is not credited"
+  ],
+  "platform": "Linux-6.12.118+deb13-amd64-x86_64-with-glibc2.41",
+  "shape": {
+    "k": 18,
+    "degree": 9,
+    "actions": 2,
+    "advice": 48,
+    "fixed": 32,
+    "instance": 1,
+    "permutation": 52,
+    "lookups": 41
+  },
+  "buffers": {
+    "components": {
+      "proving_key": {
+        "base": 168,
+        "extended": 87
+      },
+      "advice": {
+        "base": 192,
+        "extended": 96
+      },
+      "instance": {
+        "base": 4,
+        "extended": 2
+      },
+      "lookups": {
+        "base": 574,
+        "extended": 246
+      },
+      "permutation_products": {
+        "base": 16,
+        "extended": 16
+      },
+      "vanishing_random": {
+        "base": 1,
+        "extended": 0
+      },
+      "permutation_coefficient_clones": {
+        "base": 16,
+        "extended": 0
+      }
+    },
+    "base_polynomials": 971,
+    "extended_polynomials": 447,
+    "base_polynomial_bytes": 8388608,
+    "extended_polynomial_bytes": 67108864,
+    "retained_lower_bound_bytes": 38143000576
+  },
+  "memory_budget_bytes": 49392123904,
+  "reserve_bytes": 2147483648,
+  "required_available_bytes": 51539607552,
+  "address_space_hard_limit_bytes": null,
+  "capacity": {
+    "physical_total_bytes": 16602181632,
+    "physical_available_bytes": 7111581696,
+    "swap_total_bytes": 7999582208,
+    "swap_free_bytes": 7796682752,
+    "cgroup_limits": [],
+    "effective_available_bytes": 7111581696
+  },
+  "model_sha256": "b581baa1abc28f1d809db4f343a7bad7e6c268fad7bd94e585d21cf59caa5ae3",
+  "runner_sha256": "2c2dc03bba151d06a95470d1eb302332c78ab75a57152f050268817a19cd3e8b",
+  "overlay_sha256": "e8bdcfbfaa4e69fb48531412bfbbba1fed3db13da415ec1826a00e895cc42fbc",
+  "limits": "Source-derived lower bound plus policy margin; not a measured peak or guarantee"
+}

@@ -9,10 +9,11 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use chain::chain::{AuthorizedBlock, Chain, Import};
-use chain::mempool::Mempool;
+use chain::mempool::{authorize_transfer, AuthorizedTransfer, Mempool};
 use chain::params::ChainParams;
 use chain::snapshot::{verify_payload, SnapshotManifest, SnapshotPayload};
 use chain::validate::{header_lookback, recent_headers};
+use crypto::encoding::to_hex;
 use crypto::hash::{blake2b_short, SNAPSHOT_ID};
 use p2p::addrbook::AddressBook;
 use p2p::address::{canonical_dialer, NetAddr, PeerKey};
@@ -28,6 +29,7 @@ use p2p::snapshot::{
 use p2p::sync::{locator, BlockSync, MIN_CHAIN_WORK};
 use protocol::address::KryptosAddress;
 use protocol::block::{Block, BlockHash, BlockHeader};
+use protocol::bytes::Encodable;
 use protocol::compact::CompactBlock as LightBlock;
 use protocol::consensus::{next_height, MAX_BLOCK_TRANSACTIONS};
 use protocol::nullifier::Nullifier;
@@ -120,6 +122,23 @@ fn mining_blocker(
 /// Everything the loop reacts to.
 #[derive(Debug)]
 pub enum Event {
+    /// A bounded RPC worker completed stateless transfer authorization.
+    RpcTransferAuthorized {
+        /// Worker result; state admission remains serialized by the actor.
+        authorization: core::result::Result<AuthorizedTransfer, crate::api::ApiError>,
+        /// Original caller, used to avoid admitting an expired queued request.
+        reply: oneshot::Sender<Response>,
+        /// Whether to return a versioned JSON result.
+        structured: bool,
+    },
+    /// Holds only the test authorization worker to verify actor responsiveness.
+    #[cfg(test)]
+    HoldRpcAuthorization {
+        /// Signals that the bounded worker is occupied.
+        started: oneshot::Sender<()>,
+        /// Releases the worker without blocking the actor.
+        release: oneshot::Receiver<()>,
+    },
     /// A connection finished its handshake.
     Connected {
         /// Connection id.
@@ -238,6 +257,8 @@ pub enum BlockValidation {
 /// Local control requests.
 #[derive(Debug)]
 pub enum Request {
+    /// A validated, versioned application API query.
+    Api(crate::api::Query),
     /// Height, hash, peers, mempool size.
     Status,
     /// A block by height.
@@ -334,6 +355,8 @@ pub struct PeerSummary {
 /// Local control responses.
 #[derive(Debug)]
 pub enum Response {
+    /// A versioned application result or stable application error.
+    Api(core::result::Result<serde_json::Value, crate::api::ApiError>),
     /// Status.
     Status {
         /// Tip height.
@@ -482,6 +505,7 @@ pub struct Node {
     params: ChainParams,
     chain: Chain,
     mempool: Mempool,
+    rpc_submissions: mpsc::Sender<RpcSubmitJob>,
     book: AddressBook,
     /// Where the book is saved; see [`peers_file::path`].
     peers_path: Option<PathBuf>,
@@ -551,6 +575,20 @@ pub struct Node {
     started_at: u64,
     /// Shell command run with the hash of every new main-chain tip.
     block_notify: Option<String>,
+}
+
+enum RpcSubmitJob {
+    Authorize {
+        transaction: Box<Transaction>,
+        branch: protocol::consensus::BranchId,
+        reply: oneshot::Sender<Response>,
+        structured: bool,
+    },
+    #[cfg(test)]
+    Hold {
+        started: oneshot::Sender<()>,
+        release: oneshot::Receiver<()>,
+    },
 }
 
 impl Drop for Node {
@@ -664,6 +702,60 @@ async fn spawn_inner(
     let chain = open_chain(&config, params).await?;
     let genesis = chain.store().hash_at(0)?.ok_or(Error::Stopped)?;
     let (events, receiver) = mpsc::channel(4_096);
+    // One active authorization and at most one queued job. The worker awaits
+    // actual blocking-task completion before accepting another job, even if a
+    // caller times out. This bounds proof CPU without pausing the node actor.
+    let (rpc_submissions, mut rpc_jobs) = mpsc::channel::<RpcSubmitJob>(1);
+    let rpc_chain = chain.clone();
+    let rpc_events = events.clone();
+    tasks.spawn(async move {
+        while let Some(job) = rpc_jobs.recv().await {
+            let (transaction, branch, reply, structured) = match job {
+                RpcSubmitJob::Authorize {
+                    transaction,
+                    branch,
+                    reply,
+                    structured,
+                } => (transaction, branch, reply, structured),
+                #[cfg(test)]
+                RpcSubmitJob::Hold { started, release } => {
+                    let _ = started.send(());
+                    let _ = release.await;
+                    continue;
+                }
+            };
+            if reply.is_closed() {
+                continue;
+            }
+            let chain = rpc_chain.clone();
+            let authorization = tokio::task::spawn_blocking(move || {
+                authorize_transfer(
+                    *transaction,
+                    branch,
+                    chain.verifying_key(),
+                    &mut StdRng::from_entropy(),
+                )
+                .map_err(crate::api::admission_error)
+            })
+            .await
+            .unwrap_or_else(|_| {
+                Err(crate::api::ApiError::internal(
+                    "transaction authorization worker failed",
+                ))
+            });
+            if rpc_events
+                .send(Event::RpcTransferAuthorized {
+                    authorization,
+                    reply,
+                    structured,
+                })
+                .await
+                .is_err()
+            {
+                break;
+            }
+        }
+    });
     let (validation, mut validation_jobs) = mpsc::channel::<crate::sync_bodies::DownloadedBody>(1);
     let validation_chain = chain.clone();
     let validation_events = events.clone();
@@ -751,6 +843,7 @@ async fn spawn_inner(
         params,
         chain,
         mempool: Mempool::new(MEMPOOL_CAPACITY),
+        rpc_submissions,
         book,
         peers_path,
         dandelion: Dandelion::new(now()),
@@ -1269,6 +1362,21 @@ impl Node {
                 Ok(())
             }
             Event::Rpc { request, reply } => {
+                // An expired caller must not leave queued mutations behind.
+                if reply.is_closed() {
+                    return Ok(());
+                }
+                let request = match request {
+                    Request::Submit(transaction) => {
+                        self.queue_rpc_submit(transaction, reply, false);
+                        return Ok(());
+                    }
+                    Request::Api(crate::api::Query::Submit { transaction }) => {
+                        self.queue_rpc_submit(transaction, reply, true);
+                        return Ok(());
+                    }
+                    request => request,
+                };
                 let stop = matches!(request, Request::Stop);
                 let response = self
                     .on_request(request)
@@ -1277,6 +1385,25 @@ impl Node {
                 if stop {
                     let _ = self.events.try_send(Event::Shutdown);
                 }
+                Ok(())
+            }
+            Event::RpcTransferAuthorized {
+                authorization,
+                reply,
+                structured,
+            } => {
+                if !reply.is_closed() {
+                    let result = authorization
+                        .and_then(|authorization| self.admit_rpc_submit(authorization, structured));
+                    send_rpc_submit_reply(reply, structured, result);
+                }
+                Ok(())
+            }
+            #[cfg(test)]
+            Event::HoldRpcAuthorization { started, release } => {
+                let _ = self
+                    .rpc_submissions
+                    .try_send(RpcSubmitJob::Hold { started, release });
                 Ok(())
             }
             Event::Shutdown => Ok(()),
@@ -3310,7 +3437,117 @@ impl Node {
 
     // ---- transactions -----------------------------------------------
 
+    fn rpc_submission_state(
+        &self,
+        txid: TxId,
+        structured: bool,
+    ) -> core::result::Result<Option<&'static str>, crate::api::ApiError> {
+        if structured
+            && self
+                .chain
+                .store()
+                .transaction_location(&txid)
+                .map_err(api_local_error)?
+                .is_some()
+        {
+            return Ok(Some("confirmed"));
+        }
+        Ok(self.mempool.contains(&txid).then_some("pooled"))
+    }
+
+    fn queue_rpc_submit(
+        &mut self,
+        transaction: Box<Transaction>,
+        reply: oneshot::Sender<Response>,
+        structured: bool,
+    ) {
+        let txid = transaction.txid();
+        match self.rpc_submission_state(txid, structured) {
+            Ok(Some(status)) => {
+                send_rpc_submit_reply(reply, structured, Ok((txid, status)));
+                return;
+            }
+            Err(error) => {
+                send_rpc_submit_reply(reply, structured, Err(error));
+                return;
+            }
+            Ok(None) => {}
+        }
+        let branch = match self
+            .mempool
+            .precheck(&transaction, self.chain.store(), &self.params)
+        {
+            Ok(branch) => branch,
+            Err(error) => {
+                send_rpc_submit_reply(reply, structured, Err(crate::api::admission_error(error)));
+                return;
+            }
+        };
+        let job = RpcSubmitJob::Authorize {
+            transaction,
+            branch,
+            reply,
+            structured,
+        };
+        match self.rpc_submissions.try_send(job) {
+            Ok(()) => {}
+            Err(error) => {
+                let (job, error) = match error {
+                    mpsc::error::TrySendError::Full(job) => (
+                        job,
+                        crate::api::ApiError::busy("transaction authorization queue is full"),
+                    ),
+                    mpsc::error::TrySendError::Closed(job) => (
+                        job,
+                        crate::api::ApiError::internal("transaction authorization worker stopped"),
+                    ),
+                };
+                match job {
+                    RpcSubmitJob::Authorize {
+                        reply, structured, ..
+                    } => send_rpc_submit_reply(reply, structured, Err(error)),
+                    #[cfg(test)]
+                    RpcSubmitJob::Hold { .. } => {}
+                }
+            }
+        }
+    }
+
+    fn admit_rpc_submit(
+        &mut self,
+        authorization: AuthorizedTransfer,
+        structured: bool,
+    ) -> core::result::Result<(TxId, &'static str), crate::api::ApiError> {
+        let txid = authorization.txid();
+        if let Some(status) = self.rpc_submission_state(txid, structured)? {
+            return Ok((txid, status));
+        }
+        let transaction = authorization.transaction().clone();
+        self.mempool
+            .insert_authorized(
+                authorization,
+                self.chain.store(),
+                &self.params,
+                self.chain.verifying_key(),
+            )
+            .map_err(crate::api::admission_error)?;
+        let route = self.dandelion.route_own(txid, now(), &mut self.rng);
+        self.relay(txid, transaction, route, None);
+        Ok((txid, "pooled"))
+    }
+
     fn on_tx(&mut self, from: Option<PeerId>, tx: Transaction, stem: bool) {
+        let _ = self.admit_transaction(from, tx, stem);
+    }
+
+    // The P2P path preserves its original admission order, relay route, and
+    // rejection logging. RPC callers use the bounded authorization worker.
+    fn admit_transaction(
+        &mut self,
+        from: Option<PeerId>,
+        tx: Transaction,
+        stem: bool,
+    ) -> chain::Result<()> {
         let txid = tx.txid();
         if let Some(id) = from {
             if let Some(handle) = self.peers.get_mut(&id) {
@@ -3321,7 +3558,7 @@ impl Node {
             if !stem {
                 self.dandelion.seen_fluffed(&txid);
             }
-            return;
+            return Ok(());
         }
         let verifying = self.chain.verifying_key();
         let inserted = self.mempool.insert(
@@ -3335,14 +3572,14 @@ impl Node {
             Ok(_) => {}
             Err(chain::Error::Rejected(reason)) => {
                 logging::debug(&format!("tx {txid} rejected: {reason}"));
-                return;
+                return Err(chain::Error::Rejected(reason));
             }
             Err(error) => {
                 logging::warn(&format!("tx {txid} invalid: {error}"));
                 if let Some(id) = from {
                     self.misbehave(id, 20, "invalid transaction");
                 }
-                return;
+                return Err(error);
             }
         }
         let route = match (from, stem) {
@@ -3351,6 +3588,7 @@ impl Node {
             (Some(_), false) => Route::Fluff,
         };
         self.relay(txid, tx, route, from);
+        Ok(())
     }
 
     fn relay(&mut self, txid: TxId, tx: Transaction, route: Route<PeerId>, from: Option<PeerId>) {
@@ -3735,8 +3973,222 @@ impl Node {
 
     // ---- control ----------------------------------------------------
 
+    fn on_api(
+        &mut self,
+        query: crate::api::Query,
+    ) -> core::result::Result<serde_json::Value, crate::api::ApiError> {
+        use crate::api::{self, ApiError, Query};
+        use serde_json::json;
+
+        match query {
+            Query::Info => Ok(json!({
+                "api_version":api::API_VERSION,"node_version":env!("CARGO_PKG_VERSION"),
+                "network":crate::config::Network::for_genesis(&self.genesis).map_or_else(||"custom".to_owned(),|network|network.to_string()),
+                "genesis_hash":self.genesis.to_string(),"capabilities":api::CAPABILITIES,
+                "limits":{
+                    "mempool_page":api::MAX_MEMPOOL_PAGE,"mempool_offset":api::MAX_MEMPOOL_OFFSET,
+                    "compact_range_count":api::MAX_COMPACT_RANGE_COUNT,
+                    "compact_range_bytes":api::MAX_COMPACT_RANGE_BYTES,"submit_bytes":api::MAX_SUBMIT_BYTES,
+                }
+            })),
+            Query::Status => {
+                let tip = self.chain.tip().map_err(api_local_error)?;
+                Ok(json!({"height":tip.height,"hash":tip.hash.to_string(),
+                    "peers":self.peers.values().filter(|peer|peer.peer.is_ready()).count(),
+                    "mempool":self.mempool.len(),"mined":self.mined.len(),
+                    "in_chain":self.mined_in_chain().map_err(api_local_error)?,"syncing":self.is_syncing()}))
+            }
+            Query::Metrics => Ok(api::metrics_json(&self.metrics().map_err(api_local_error)?)),
+            Query::Readiness => Ok(api::readiness_json(
+                self.mining_readiness().map_err(api_local_error)?,
+            )),
+            Query::Block { height } => {
+                let hash = self
+                    .chain
+                    .store()
+                    .hash_at(height)
+                    .map_err(api_local_error)?
+                    .ok_or_else(|| ApiError::not_found("block height is not present"))?;
+                self.api_block(hash)
+            }
+            Query::BlockByHash { hash } => self.api_block(hash),
+            Query::Header { height } => {
+                let store = self.chain.store();
+                let hash = store
+                    .hash_at(height)
+                    .map_err(api_local_error)?
+                    .ok_or_else(|| ApiError::not_found("header height is not present"))?;
+                let header = store
+                    .header(&hash)
+                    .map_err(api_local_error)?
+                    .ok_or_else(|| ApiError::data_unavailable("canonical header is unavailable"))?;
+                if header.height != height || header.hash() != hash {
+                    return Err(ApiError::internal(
+                        "canonical header metadata is inconsistent",
+                    ));
+                }
+                Ok(api::header_json(&header))
+            }
+            Query::Transaction { txid } => {
+                if let Some(transaction) = self.mempool.get(&txid) {
+                    return Ok(json!({"txid":txid.to_string(),"status":"pooled",
+                        "hex":to_hex(&transaction.to_vec()),"fee_raw":transaction.fee().raw().to_string(),
+                        "block_hash":null,"height":null,"index":null,"confirmations":0}));
+                }
+                let store = self.chain.store();
+                let (transaction, height, index) = store
+                    .transaction(&txid)
+                    .map_err(api_storage_error)?
+                    .ok_or_else(|| {
+                        ApiError::not_found("transaction is not in the mempool or canonical chain")
+                    })?;
+                let hash = store
+                    .hash_at(height)
+                    .map_err(api_local_error)?
+                    .ok_or_else(|| {
+                        ApiError::internal("transaction height has no canonical block")
+                    })?;
+                let tip = self.chain.tip().map_err(api_local_error)?;
+                if height > tip.height || transaction.txid() != txid {
+                    return Err(ApiError::internal("transaction index is inconsistent"));
+                }
+                let confirmations = tip.height.saturating_sub(height).saturating_add(1);
+                Ok(json!({"txid":txid.to_string(),"status":"confirmed",
+                    "hex":to_hex(&transaction.to_vec()),"fee_raw":transaction.fee().raw().to_string(),
+                    "block_hash":hash.to_string(),"height":height,"index":index,"confirmations":confirmations}))
+            }
+            Query::Mempool { offset, limit } => {
+                if offset > api::MAX_MEMPOOL_OFFSET || limit == 0 || limit > api::MAX_MEMPOOL_PAGE {
+                    return Err(ApiError::invalid(
+                        "mempool offset or limit exceeds its bounds",
+                    ));
+                }
+                let transactions:Vec<_>=self.mempool.iter().skip(offset).take(limit).map(|transaction|{
+                    json!({"txid":transaction.txid().to_string(),"fee_raw":transaction.fee().raw().to_string(),
+                        "bytes":transaction.encoded_len(),"actions":transaction.actions().len()})
+                }).collect();
+                let next = offset.saturating_add(transactions.len());
+                let next_offset = if next < self.mempool.len() {
+                    Some(next)
+                } else {
+                    None
+                };
+                Ok(
+                    json!({"offset":offset,"limit":limit,"total":self.mempool.len(),
+                    "next_offset":next_offset,"transactions":transactions}),
+                )
+            }
+            Query::CompactRange {
+                start,
+                count,
+                tip_hash,
+            } => {
+                if count == 0
+                    || count > api::MAX_COMPACT_RANGE_COUNT
+                    || start.checked_add(count.saturating_sub(1)).is_none()
+                {
+                    return Err(ApiError::invalid(
+                        "compact range count or ending height is out of bounds",
+                    ));
+                }
+                let tip = self.chain.tip().map_err(api_local_error)?;
+                if tip.hash != tip_hash {
+                    return Err(ApiError::chain_changed());
+                }
+                if start > tip.height {
+                    return Err(ApiError::not_found("range starts beyond the canonical tip"));
+                }
+                let store = self.chain.store();
+                let mut page = api::CompactPage::new(start, tip.height, tip_hash);
+                let mut previous = if start == 0 {
+                    BlockHash::ZERO
+                } else {
+                    store
+                        .hash_at(start.saturating_sub(1))
+                        .map_err(api_local_error)?
+                        .ok_or_else(|| {
+                            ApiError::data_unavailable("range parent hash is unavailable")
+                        })?
+                };
+                for offset in 0..count {
+                    let height = start
+                        .checked_add(offset)
+                        .ok_or_else(|| ApiError::invalid("range height overflow"))?;
+                    if height > tip.height {
+                        break;
+                    }
+                    let hash =
+                        store
+                            .hash_at(height)
+                            .map_err(api_local_error)?
+                            .ok_or_else(|| {
+                                ApiError::data_unavailable("canonical range hash is unavailable")
+                            })?;
+                    let block =
+                        store
+                            .block(&hash)
+                            .map_err(api_storage_error)?
+                            .ok_or_else(|| {
+                                ApiError::data_unavailable(
+                                    "canonical range block payload is unavailable",
+                                )
+                            })?;
+                    if block.header().height != height
+                        || block.hash() != hash
+                        || block.header().prev_hash != previous
+                    {
+                        return Err(ApiError::internal(
+                            "canonical range ancestry is inconsistent",
+                        ));
+                    }
+                    block.check_tx_root().map_err(api_local_error)?;
+                    block.check_body_root().map_err(api_local_error)?;
+                    let compact = LightBlock::from_block(&block).map_err(api_local_error)?;
+                    if !page.push(height, hash, &compact.to_vec())? {
+                        break;
+                    }
+                    previous = hash;
+                }
+                if self.chain.tip().map_err(api_local_error)?.hash != tip_hash {
+                    return Err(ApiError::chain_changed());
+                }
+                page.finish()
+            }
+            Query::Submit { .. } => Err(ApiError::internal(
+                "submission must use the bounded authorization worker",
+            )),
+        }
+    }
+
+    fn api_block(
+        &self,
+        hash: BlockHash,
+    ) -> core::result::Result<serde_json::Value, crate::api::ApiError> {
+        use crate::api::ApiError;
+        let store = self.chain.store();
+        if store.header(&hash).map_err(api_local_error)?.is_none() {
+            return Err(ApiError::not_found("block is not present"));
+        }
+        let block = store
+            .block(&hash)
+            .map_err(api_storage_error)?
+            .ok_or_else(|| ApiError::data_unavailable("complete block payload is unavailable"))?;
+        if block.hash() != hash {
+            return Err(ApiError::internal("stored block hash is inconsistent"));
+        }
+        let canonical = store
+            .hash_at(block.header().height)
+            .map_err(api_local_error)?
+            == Some(hash);
+        Ok(
+            serde_json::json!({"hash":hash.to_string(),"height":block.header().height,
+            "hex":to_hex(&block.to_vec()),"canonical":canonical}),
+        )
+    }
+
     fn on_request(&mut self, request: Request) -> Result<Response> {
         match request {
+            Request::Api(query) => Ok(Response::Api(self.on_api(query))),
             Request::Status => {
                 let tip = self.chain.tip()?;
                 Ok(Response::Status {
@@ -3835,19 +4287,47 @@ impl Node {
                 }
                 Ok(Response::ScanCheckpoint(Some((header, tree))))
             }
-            Request::Submit(tx) => {
-                let txid = tx.txid();
-                self.on_tx(None, *tx, false);
-                if self.mempool.contains(&txid) {
-                    Ok(Response::Submitted(txid))
-                } else {
-                    Ok(Response::Failed("transaction not accepted".into()))
-                }
-            }
+            Request::Submit(_) => Ok(Response::Failed(
+                "submission must use the bounded authorization worker".into(),
+            )),
             Request::IsSpent(nf) => {
                 Ok(Response::Spent(self.chain.store().contains_nullifier(&nf)?))
             }
         }
+    }
+}
+
+fn api_local_error(error: impl std::fmt::Display) -> crate::api::ApiError {
+    logging::warn(&format!("API operation failed: {error}"));
+    crate::api::ApiError::internal("node could not complete the operation")
+}
+
+fn send_rpc_submit_reply(
+    reply: oneshot::Sender<Response>,
+    structured: bool,
+    result: core::result::Result<(TxId, &'static str), crate::api::ApiError>,
+) {
+    let response = if structured {
+        Response::Api(
+            result
+                .map(|(txid, status)| serde_json::json!({"txid":txid.to_string(),"status":status})),
+        )
+    } else {
+        match result {
+            Ok((txid, _)) => Response::Submitted(txid),
+            Err(_) => Response::Failed("transaction not accepted".into()),
+        }
+    };
+    let _ = reply.send(response);
+}
+
+fn api_storage_error(error: storage::Error) -> crate::api::ApiError {
+    if matches!(error, storage::Error::ProofsPruned) {
+        crate::api::ApiError::data_unavailable(
+            "transaction proof data was pruned from local storage",
+        )
+    } else {
+        api_local_error(error)
     }
 }
 
@@ -3889,6 +4369,271 @@ mod tests {
     use protocol::consensus::BranchId;
 
     use super::*;
+
+    async fn api_call(
+        node: &Handle,
+        query: crate::api::Query,
+    ) -> core::result::Result<serde_json::Value, crate::api::ApiError> {
+        match node.request(Request::Api(query)).await.unwrap() {
+            Response::Api(result) => result,
+            other => panic!("unexpected API reply: {other:?}"),
+        }
+    }
+
+    fn unsigned_test_transfer(anchor: protocol::transaction::Anchor) -> Transaction {
+        use crypto::encoding::ENCODED_LEN;
+        use protocol::action::{ACTION_BODY_LEN, ACTION_LEN};
+        use protocol::transaction::{ACTION_PROOF_MAGIC, TRANSACTION_HEADER_LEN};
+        let mut bytes = vec![0; Transaction::encoded_len_for_actions(2).unwrap()];
+        bytes[0] = protocol::consensus::TX_VERSION;
+        bytes[1] = protocol::consensus::TRANSFER_KIND;
+        bytes[2..34].copy_from_slice(&anchor.to_bytes());
+        bytes[34..42].copy_from_slice(
+            &Transaction::default_fee_for_actions(2)
+                .unwrap()
+                .raw()
+                .to_le_bytes(),
+        );
+        bytes[TRANSACTION_HEADER_LEN - 1] = 2;
+        for index in 0..2 {
+            let action = TRANSACTION_HEADER_LEN + index * ACTION_BODY_LEN;
+            bytes[action] = u8::try_from(index + 1).unwrap();
+            bytes[action + 4 * ENCODED_LEN] = protocol::encryption::ENCRYPTED_CAPSULE_VERSION;
+        }
+        let proof = TRANSACTION_HEADER_LEN + 2 * ACTION_LEN;
+        bytes[proof..proof + ACTION_PROOF_MAGIC.len()].copy_from_slice(ACTION_PROOF_MAGIC);
+        Transaction::from_slice(&bytes).unwrap()
+    }
+
+    #[tokio::test]
+    async fn application_api_reads_return_typed_canonical_data_and_enforce_bounds() {
+        use crate::api::{
+            Query, MAX_COMPACT_RANGE_BYTES, MAX_COMPACT_RANGE_COUNT, MAX_MEMPOOL_PAGE,
+        };
+        let node = spawn(Config::test()).await.unwrap();
+        let genesis = chain::genesis::genesis(&ChainParams::test());
+        let hash = genesis.hash();
+        let info = api_call(&node, Query::Info).await.unwrap();
+        assert_eq!(info["api_version"], crate::api::API_VERSION);
+        assert_eq!(info["network"], "test");
+        assert_eq!(info["genesis_hash"], hash.to_string());
+        assert_eq!(
+            info["limits"]["compact_range_count"],
+            MAX_COMPACT_RANGE_COUNT
+        );
+        assert!(info["capabilities"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|method| method == "transaction"));
+        let status = api_call(&node, Query::Status).await.unwrap();
+        assert_eq!(status["height"], 0);
+        assert_eq!(status["hash"], hash.to_string());
+        assert_eq!(status["mempool"], 0);
+        let metrics = api_call(&node, Query::Metrics).await.unwrap();
+        assert!(metrics["uptime_seconds"].is_string());
+        assert!(metrics.get("peers").is_none());
+        assert_eq!(
+            api_call(&node, Query::Readiness).await.unwrap()["ready"],
+            true
+        );
+        let block = api_call(&node, Query::Block { height: 0 }).await.unwrap();
+        assert_eq!(block["canonical"], true);
+        assert_eq!(
+            Block::from_slice(&crypto::encoding::from_hex(block["hex"].as_str().unwrap()).unwrap())
+                .unwrap(),
+            genesis
+        );
+        assert_eq!(
+            api_call(&node, Query::BlockByHash { hash }).await.unwrap(),
+            block
+        );
+        let header = api_call(&node, Query::Header { height: 0 }).await.unwrap();
+        assert_eq!(header["hash"], hash.to_string());
+        assert_eq!(header["hex"], to_hex(&genesis.header().to_vec()));
+        assert!(header["timestamp"].is_string());
+        let mempool = api_call(
+            &node,
+            Query::Mempool {
+                offset: 0,
+                limit: MAX_MEMPOOL_PAGE,
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(mempool["total"], 0);
+        assert!(mempool["next_offset"].is_null());
+        let page = api_call(
+            &node,
+            Query::CompactRange {
+                start: 0,
+                count: MAX_COMPACT_RANGE_COUNT,
+                tip_hash: hash,
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(page["count"], 1);
+        assert_eq!(page["tip_hash"], hash.to_string());
+        assert!(page["next_start"].is_null());
+        assert!(serde_json::to_vec(&page).unwrap().len() <= MAX_COMPACT_RANGE_BYTES);
+        let compact = LightBlock::from_slice(
+            &crypto::encoding::from_hex(page["blocks"][0]["hex"].as_str().unwrap()).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(compact.hash, hash);
+        assert_eq!(compact.height, 0);
+        assert_eq!(
+            api_call(&node, Query::Block { height: 1 })
+                .await
+                .unwrap_err()
+                .code,
+            "not_found"
+        );
+        assert_eq!(
+            api_call(
+                &node,
+                Query::Transaction {
+                    txid: TxId::from_bytes([7; 32])
+                }
+            )
+            .await
+            .unwrap_err()
+            .code,
+            "not_found"
+        );
+        assert_eq!(
+            api_call(
+                &node,
+                Query::CompactRange {
+                    start: 0,
+                    count: 1,
+                    tip_hash: BlockHash::ZERO
+                }
+            )
+            .await
+            .unwrap_err()
+            .code,
+            "chain_changed"
+        );
+        assert_eq!(
+            api_call(
+                &node,
+                Query::CompactRange {
+                    start: u32::MAX,
+                    count: 2,
+                    tip_hash: hash
+                }
+            )
+            .await
+            .unwrap_err()
+            .code,
+            "invalid_params"
+        );
+        assert_eq!(
+            api_call(
+                &node,
+                Query::Mempool {
+                    offset: 0,
+                    limit: MAX_MEMPOOL_PAGE + 1
+                }
+            )
+            .await
+            .unwrap_err()
+            .code,
+            "invalid_params"
+        );
+        node.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn rpc_authorization_is_bounded_and_does_not_block_status_or_admit_invalid_proofs() {
+        use crate::api::Query;
+        let node = spawn(Config::test()).await.unwrap();
+        let genesis = chain::genesis::genesis(&ChainParams::test());
+        let transaction = unsigned_test_transfer(genesis.header().commitment_root);
+        assert!(protocol::validate::check_structure(&transaction).is_ok());
+        let (started, waiting) = oneshot::channel();
+        let (release, held) = oneshot::channel();
+        node.events
+            .send(Event::HoldRpcAuthorization {
+                started,
+                release: held,
+            })
+            .await
+            .unwrap();
+        tokio::time::timeout(Duration::from_secs(10), waiting)
+            .await
+            .unwrap()
+            .unwrap();
+        let (reply, mut pending) = oneshot::channel();
+        node.events
+            .send(Event::Rpc {
+                request: Request::Api(Query::Submit {
+                    transaction: Box::new(transaction.clone()),
+                }),
+                reply,
+            })
+            .await
+            .unwrap();
+        // The actor processes this after queuing the first submit even though
+        // authorization is held. The next submit must not create a new worker.
+        let status = tokio::time::timeout(Duration::from_secs(5), api_call(&node, Query::Status))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(status["mempool"], 0);
+        assert!(matches!(
+            pending.try_recv(),
+            Err(oneshot::error::TryRecvError::Empty)
+        ));
+        let busy = api_call(
+            &node,
+            Query::Submit {
+                transaction: Box::new(transaction.clone()),
+            },
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(busy.code, "busy");
+        assert!(busy.retryable);
+        assert!(
+            matches!(node.request(Request::Submit(Box::new(transaction))).await.unwrap(),Response::Failed(reason) if reason=="transaction not accepted")
+        );
+        release.send(()).unwrap();
+        let response = tokio::time::timeout(Duration::from_secs(30), pending)
+            .await
+            .unwrap()
+            .unwrap();
+        let Response::Api(Err(error)) = response else {
+            panic!("invalid authorization was accepted")
+        };
+        assert!(
+            ["invalid_signature", "invalid_proof", "invalid_transaction"]
+                .contains(&error.code.as_str())
+        );
+        assert_eq!(api_call(&node, Query::Status).await.unwrap()["mempool"], 0);
+        node.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn expired_rpc_requests_are_not_executed_before_actor_dispatch() {
+        let node = spawn(Config::test()).await.unwrap();
+        let (reply, response) = oneshot::channel();
+        drop(response);
+        node.events
+            .send(Event::Rpc {
+                request: Request::Stop,
+                reply,
+            })
+            .await
+            .unwrap();
+        assert!(matches!(
+            node.request(Request::Status).await.unwrap(),
+            Response::Status { .. }
+        ));
+        node.shutdown().await;
+    }
 
     static UPGRADE_AT_5: [Upgrade; 1] = [Upgrade {
         height: 5,

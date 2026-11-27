@@ -13,7 +13,7 @@ group.workspace = true
 blake2b_simd.workspace = true
 subtle.workspace = true
 zeroize.workspace = true
-rand_core.workspace = true
+rand_core = { workspace = true, features = ["getrandom"] }
 reddsa.workspace = true
 chacha20poly1305.workspace = true
 chacha20.workspace = true

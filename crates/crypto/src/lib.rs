@@ -1,4 +1,4 @@
-//! Cryptographic building blocks for the coin.
+//! Cryptographic building blocks for the capsule.
 //!
 //! This crate composes audited primitives (`pasta_curves`, `blake2b_simd`) into
 //! the key hierarchy, commitments and encodings the protocol layer needs. It
@@ -11,13 +11,13 @@
 //! - [`secret`]: zeroizing, constant-time wrappers around field elements.
 //! - [`curve`]: fixed generators, hash-to-curve and Pedersen helpers.
 //! - [`keys`]: the spending key hierarchy and diversified addresses.
-//! - [`commitment`]: value and coin commitments.
+//! - [`commitment`]: value and capsule commitments.
 //! - [`signature`]: `RedPallas` spend authorization and binding signatures.
-//! - [`encryption`]: key agreement and authenticated encryption for coins.
+//! - [`encryption`]: key agreement and authenticated encryption for capsules.
 //! - [`poseidon`]: the circuit-friendly hash, one typed function per use.
-//! - [`merkle`]: the coin commitment tree primitives.
+//! - [`merkle`]: the capsule commitment tree primitives.
 //! - [`diversifier`]: diversifier indices and their encryption into diversifiers.
-//! - [`rip1`]: hierarchical derivation of spending keys from a seed.
+//! - [`kryptos_hd`]: Kryptos-specific hierarchical derivation of spending keys from a seed.
 #![cfg_attr(
     test,
     allow(
@@ -36,9 +36,9 @@ pub mod encryption;
 mod error;
 pub mod hash;
 pub mod keys;
+pub mod kryptos_hd;
 pub mod merkle;
 pub mod poseidon;
-pub mod rip1;
 pub mod secret;
 pub mod signature;
 

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import difflib
 import hashlib
 import importlib.util
 import json
@@ -88,6 +89,65 @@ class SetupDependenciesTests(unittest.TestCase):
 
     def prepare(self, **kwargs):
         return setup.prepare(root=self.root, dependency=self.dependency, **kwargs)
+
+    def make_halo2_overlay(self):
+        self.make_legacy()
+        with (self.root / "Cargo.lock").open("a", encoding="utf-8") as stream:
+            stream.write(
+                '\n[[package]]\nname = "halo2_proofs"\nversion = "0.3.5"\n'
+                'source = "registry+https://github.com/rust-lang/crates.io-index"\n',
+            )
+        self.package(self.dependency / "halo2_proofs", "halo2_proofs", "0.3.5")
+        self.git(self.dependency, "add", "-A")
+        self.git(self.dependency, "commit", "-m", "Fixture Halo2 package")
+        revision = self.git(self.dependency, "rev-parse", "HEAD")
+        (self.root / "DEPENDENCY_REV").write_text(revision + "\n", encoding="ascii")
+        expected_registry, expected_patch = setup.expected_packages(self.root)
+        setup.validate_layout(self.dependency, expected_registry, expected_patch, check=False)
+
+        source_name = "registry/halo2_proofs/src/lib.rs"
+        checksum_name = "registry/halo2_proofs/.cargo-checksum.json"
+        source = self.dependency / source_name
+        checksum = self.dependency / checksum_name
+        before = {source_name: source.read_bytes(), checksum_name: checksum.read_bytes()}
+        changed_source = b"pub fn fixture() { let _borrowed = true; }\n"
+        changed_checksum = json.loads(before[checksum_name])
+        changed_checksum["files"]["src/lib.rs"] = hashlib.sha256(changed_source).hexdigest()
+        after = {
+            source_name: changed_source,
+            checksum_name: json.dumps(changed_checksum).encode("utf-8"),
+        }
+        # Real vendor checksum metadata need not end in a newline. Use explicit
+        # no-newline markers so this fixture also exercises that patch format.
+        hunks = []
+        for name in before:
+            changes = difflib.unified_diff(
+                before[name].decode().splitlines(keepends=True),
+                after[name].decode().splitlines(keepends=True),
+                fromfile=f"a/{name}", tofile=f"b/{name}",
+            )
+            for line in changes:
+                hunks.append(line if line.endswith("\n") else line + "\n\\ No newline at end of file\n")
+        patch = self.root / "patches" / f"{setup.HALO2_OVERLAY}.patch"
+        patch.parent.mkdir()
+        patch.write_text("".join(hunks), encoding="utf-8")
+        metadata = {
+            "package": {"name": "halo2_proofs", "version": "0.3.5"},
+            "patch_sha256": hashlib.sha256(patch.read_bytes()).hexdigest(),
+            "files": {
+                name: {
+                    "before_sha256": hashlib.sha256(before[name]).hexdigest(),
+                    "after_sha256": hashlib.sha256(after[name]).hexdigest(),
+                }
+                for name in before
+            },
+        }
+        metadata_path = patch.with_suffix(".json")
+        metadata_path.write_text(json.dumps(metadata), encoding="utf-8")
+        return {
+            "source": source, "checksum": checksum, "patch": patch,
+            "metadata": metadata_path, "before": before, "after": after,
+        }
 
     @staticmethod
     def snapshot(directory):
@@ -251,6 +311,140 @@ class SetupDependenciesTests(unittest.TestCase):
             with self.assertRaisesRegex(setup.SetupError, "40-character"):
                 self.prepare()
         self.assertFalse(self.dependency.exists())
+
+    def test_halo2_overlay_applies_complete_reviewed_patch_and_keeps_pins(self):
+        overlay = self.make_halo2_overlay()
+        pins = {name: (self.root / name).read_bytes() for name in ("DEPENDENCY_REV", "Cargo.lock")}
+        result = self.prepare()
+        self.assertTrue(result["overlay_applied"])
+        self.assertEqual(result["source_overlays"], 1)
+        for name, data in overlay["after"].items():
+            self.assertEqual((self.dependency / name).read_bytes(), data)
+        for name, data in pins.items():
+            self.assertEqual((self.root / name).read_bytes(), data)
+        before_check = self.snapshot(self.dependency)
+        self.assertFalse(self.prepare(check=True)["overlay_applied"])
+        self.assertEqual(self.snapshot(self.dependency), before_check)
+
+    def test_halo2_overlay_prepared_checkout_is_idempotent(self):
+        self.make_halo2_overlay()
+        self.prepare()
+        before = self.snapshot(self.dependency)
+        self.assertFalse(self.prepare()["overlay_applied"])
+        self.assertEqual(self.snapshot(self.dependency), before)
+
+    def test_halo2_overlay_check_rejects_unapplied_patch_without_writes(self):
+        self.make_halo2_overlay()
+        before = self.snapshot(self.dependency)
+        with self.assertRaisesRegex(setup.SetupError, "overlay is not applied"):
+            self.prepare(check=True)
+        self.assertEqual(self.snapshot(self.dependency), before)
+
+    def test_halo2_overlay_refuses_unrecognized_local_modifications(self):
+        overlay = self.make_halo2_overlay()
+        overlay["source"].write_bytes(b"// Keep this local change\n")
+        before = self.snapshot(self.dependency)
+        with self.assertRaisesRegex(setup.SetupError, "unrecognized local modifications"):
+            self.prepare()
+        self.assertEqual(self.snapshot(self.dependency), before)
+
+    def test_halo2_overlay_refuses_mixed_states_without_writes(self):
+        overlay = self.make_halo2_overlay()
+        overlay["source"].write_bytes(overlay["after"]["registry/halo2_proofs/src/lib.rs"])
+        before = self.snapshot(self.dependency)
+        with self.assertRaisesRegex(setup.SetupError, "partially applied"):
+            self.prepare()
+        self.assertEqual(self.snapshot(self.dependency), before)
+
+    def test_halo2_overlay_rejects_altered_payload_before_writes(self):
+        overlay = self.make_halo2_overlay()
+        with overlay["patch"].open("ab") as stream:
+            stream.write(b"\nAltered payload\n")
+        before = self.snapshot(self.dependency)
+        with self.assertRaisesRegex(setup.SetupError, "payload checksum"):
+            self.prepare()
+        self.assertEqual(self.snapshot(self.dependency), before)
+
+    def test_halo2_overlay_rejects_incorrect_output_hash_before_writes(self):
+        overlay = self.make_halo2_overlay()
+        metadata = json.loads(overlay["metadata"].read_text(encoding="utf-8"))
+        metadata["files"]["registry/halo2_proofs/src/lib.rs"]["after_sha256"] = "0" * 64
+        overlay["metadata"].write_text(json.dumps(metadata), encoding="utf-8")
+        before = self.snapshot(self.dependency)
+        with self.assertRaisesRegex(setup.SetupError, "preflight checksum mismatch"):
+            self.prepare()
+        self.assertEqual(self.snapshot(self.dependency), before)
+
+    def test_halo2_overlay_scratch_inside_checkout_is_isolated_and_removed(self):
+        overlay = self.make_halo2_overlay()
+        original_temporary_directory = tempfile.TemporaryDirectory
+        with mock.patch.object(
+            setup.tempfile, "TemporaryDirectory",
+            side_effect=lambda **kwargs: original_temporary_directory(dir=self.dependency, **kwargs),
+        ):
+            self.assertTrue(self.prepare()["overlay_applied"])
+        for name, data in overlay["after"].items():
+            self.assertEqual((self.dependency / name).read_bytes(), data)
+        self.assertFalse(list(self.dependency.glob("kryptos-halo2-overlay-*")))
+
+    def test_halo2_overlay_preserves_unrelated_edits_and_untracked_files(self):
+        self.make_halo2_overlay()
+        unrelated = [
+            self.dependency / "registry/halo2_proofs/LICENSE",
+            self.dependency / "registry/alpha/src/lib.rs",
+            self.dependency / "local-notes.txt",
+        ]
+        for path in unrelated:
+            path.write_text("Local work must survive\n", encoding="utf-8")
+        before = {path: (path.read_bytes(), path.stat().st_mtime_ns) for path in unrelated}
+        self.prepare()
+        for path, data in before.items():
+            self.assertEqual((path.read_bytes(), path.stat().st_mtime_ns), data)
+
+    def test_halo2_overlay_rejects_escaping_metadata_paths_without_writes(self):
+        overlay = self.make_halo2_overlay()
+        metadata = json.loads(overlay["metadata"].read_text(encoding="utf-8"))
+        hashes = metadata["files"].pop("registry/halo2_proofs/src/lib.rs")
+        metadata["files"]["registry/halo2_proofs/../alpha/src/lib.rs"] = hashes
+        overlay["metadata"].write_text(json.dumps(metadata), encoding="utf-8")
+        before = self.snapshot(self.dependency)
+        with self.assertRaisesRegex(setup.SetupError, "invalid file path"):
+            self.prepare()
+        self.assertEqual(self.snapshot(self.dependency), before)
+
+    def test_halo2_overlay_rejects_symlinked_target_without_writes(self):
+        overlay = self.make_halo2_overlay()
+        outside = self.base / "outside-source.rs"
+        outside.write_bytes(overlay["source"].read_bytes())
+        overlay["source"].unlink()
+        try:
+            overlay["source"].symlink_to(outside)
+        except (OSError, NotImplementedError):
+            self.skipTest("Creating symlinks is unavailable on this platform")
+        before = self.snapshot(self.dependency)
+        with self.assertRaisesRegex(setup.SetupError, "symlinked target"):
+            self.prepare()
+        self.assertEqual(self.snapshot(self.dependency), before)
+        self.assertEqual(outside.read_bytes(), overlay["before"]["registry/halo2_proofs/src/lib.rs"])
+
+    def test_halo2_overlay_rejects_undeclared_patch_targets_without_writes(self):
+        overlay = self.make_halo2_overlay()
+        extra = (
+            "--- a/registry/alpha/src/lib.rs\n"
+            "+++ b/registry/alpha/src/lib.rs\n"
+            "@@ -1 +1 @@\n"
+            "-pub fn fixture() {}\n"
+            "+pub fn unrelated() {}\n"
+        )
+        with overlay["patch"].open("a", encoding="utf-8") as stream:
+            stream.write(extra)
+        metadata = json.loads(overlay["metadata"].read_text(encoding="utf-8"))
+        metadata["patch_sha256"] = hashlib.sha256(overlay["patch"].read_bytes()).hexdigest()
+        overlay["metadata"].write_text(json.dumps(metadata), encoding="utf-8")
+        before = self.snapshot(self.dependency)
+        with self.assertRaisesRegex(setup.SetupError, "patch file list"):
+            self.prepare()
+        self.assertEqual(self.snapshot(self.dependency), before)
 
 
 if __name__ == "__main__":

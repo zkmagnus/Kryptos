@@ -3,17 +3,20 @@
 
 Run from any directory. DEPENDENCY_REV pins the published source snapshot. The
 initial published snapshot used a flat layout; this helper moves whole package
-directories into registry/ and patches/ without rewriting their contents.
+directories into registry/ and patches/, then applies checked source overlays.
 """
 
 from __future__ import annotations
 
 import argparse
+import hashlib
+import json
 import os
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import re
 import subprocess
 import sys
+import tempfile
 import tomllib
 
 
@@ -21,6 +24,8 @@ ROOT = Path(__file__).resolve().parents[1]
 DEPENDENCY = ROOT.parent / "dependency"
 ORIGIN = "https://github.com/zkmagnus/kryptos-dependency.git"
 PATCH_NAME = "randomx-bindings-sys"
+HALO2_OVERLAY = "halo2-proofs-borrowed-evaluator"
+HALO2_PACKAGE = ("halo2_proofs", "0.3.5")
 
 
 class SetupError(Exception):
@@ -154,6 +159,130 @@ def validate_layout(
     return False
 
 
+def apply_halo2_overlay(
+    root: Path, dependency: Path, expected_registry: set[tuple[str, str]], *, check: bool,
+) -> bool:
+    """Apply the exact reviewed Halo2 overlay, or verify it without writes.
+
+    Only complete baseline and complete patched states are accepted. Unknown
+    edits or a partially applied patch are left untouched for manual review.
+    """
+    versions = {version for name, version in expected_registry if name == HALO2_PACKAGE[0]}
+    if not versions:
+        return False
+    if versions != {HALO2_PACKAGE[1]}:
+        raise SetupError("Halo2 version changed; review and update the borrowed-evaluator overlay first.")
+    patch = root / "patches" / f"{HALO2_OVERLAY}.patch"
+    metadata_path = patch.with_suffix(".json")
+    try:
+        metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
+        payload = patch.read_bytes()
+    except (OSError, ValueError, UnicodeError) as error:
+        raise SetupError(f"Cannot read Halo2 overlay: {error}") from error
+    if not isinstance(metadata, dict) or metadata.get("package") != {
+        "name": HALO2_PACKAGE[0], "version": HALO2_PACKAGE[1],
+    }:
+        raise SetupError("Halo2 overlay metadata must identify halo2_proofs 0.3.5.")
+    if hashlib.sha256(payload).hexdigest() != metadata.get("patch_sha256"):
+        raise SetupError("Halo2 overlay payload checksum does not match its metadata.")
+    try:
+        patch_lines = payload.decode("utf-8").splitlines()
+    except UnicodeError as error:
+        raise SetupError("Halo2 overlay must be a UTF-8 text patch.") from error
+    unsupported = (
+        "old mode ", "new mode ", "new file mode ", "deleted file mode ",
+        "rename from ", "rename to ", "copy from ", "copy to ",
+        "GIT binary patch", "Binary files ", "--- /dev/null", "+++ /dev/null",
+    )
+    if any(line.startswith(unsupported) for line in patch_lines):
+        raise SetupError("Halo2 overlay must contain ordinary text-file modifications only.")
+    files = metadata.get("files")
+    prefix = "registry/halo2_proofs/"
+    checksum_path = prefix + ".cargo-checksum.json"
+    if not isinstance(files, dict) or len(files) < 2 or checksum_path not in files:
+        raise SetupError("Halo2 overlay must include source files and .cargo-checksum.json.")
+    targets: dict[str, Path] = {}
+    states = set()
+    for name, hashes in files.items():
+        if not isinstance(name, str):
+            raise SetupError("Halo2 overlay contains an invalid file path.")
+        relative = PurePosixPath(name)
+        if (
+            not name.startswith(prefix) or relative.as_posix() != name
+            or relative.is_absolute() or ".." in relative.parts
+            or any(character in name for character in "\\:\t\r\n\0")
+        ):
+            raise SetupError(f"Halo2 overlay contains an invalid file path: {name!r}.")
+        if (
+            not isinstance(hashes, dict) or set(hashes) != {"before_sha256", "after_sha256"}
+            or not all(isinstance(value, str) and re.fullmatch(r"[0-9a-f]{64}", value)
+                       for value in hashes.values())
+            or hashes["before_sha256"] == hashes["after_sha256"]
+        ):
+            raise SetupError(f"Halo2 overlay contains invalid file checksums: {name}.")
+        target = dependency
+        for component in relative.parts:
+            target /= component
+            if target.is_symlink():
+                raise SetupError(f"Halo2 overlay refuses a symlinked target: {name}.")
+        try:
+            target.resolve(strict=True).relative_to(dependency.resolve())
+            current = hashlib.sha256(target.read_bytes()).hexdigest()
+        except (OSError, ValueError) as error:
+            raise SetupError(f"Cannot validate Halo2 overlay target {name}: {error}") from error
+        if current == hashes["before_sha256"]:
+            states.add("before")
+        elif current == hashes["after_sha256"]:
+            states.add("after")
+        else:
+            raise SetupError(f"Halo2 overlay target has unrecognized local modifications: {name}.")
+        targets[name] = target
+    if len(states) != 1:
+        raise SetupError("Halo2 overlay is partially applied; mixed source states were left untouched.")
+
+    # Validate the patch's complete file list, even when its content is already
+    # applied. This prevents metadata from overlooking additional patch targets.
+    records = git("apply", "--numstat", "-z", str(patch), cwd=dependency).split("\0")
+    patched_files = []
+    for record in records:
+        if not record:
+            continue
+        columns = record.split("\t")
+        if len(columns) != 3 or not all(value.isdecimal() for value in columns[:2]):
+            raise SetupError("Halo2 overlay must contain ordinary text-file modifications only.")
+        patched_files.append(columns[2])
+    if len(patched_files) != len(files) or set(patched_files) != set(files):
+        raise SetupError("Halo2 overlay patch file list does not match its metadata.")
+    if "after" in states:
+        return False
+    if check:
+        raise SetupError("Halo2 borrowed-evaluator overlay is not applied; run setup_dependencies.py first.")
+
+    # Check the complete output before touching the dependency checkout. A
+    # syntactically valid patch can still disagree with its declared hashes.
+    # Give the scratch tree its own repository so Git cannot inherit a parent
+    # repository when TMPDIR points inside a checkout.
+    with tempfile.TemporaryDirectory(prefix="kryptos-halo2-overlay-") as temporary:
+        scratch = Path(temporary)
+        git("init", "--quiet", str(scratch))
+        for name, target in targets.items():
+            staged = scratch / name
+            staged.parent.mkdir(parents=True, exist_ok=True)
+            staged.write_bytes(target.read_bytes())
+        git("apply", "--check", "--whitespace=error", "--", str(patch), cwd=scratch)
+        git("apply", "--whitespace=error", "--", str(patch), cwd=scratch)
+        for name in targets:
+            if hashlib.sha256((scratch / name).read_bytes()).hexdigest() != files[name]["after_sha256"]:
+                raise SetupError(f"Halo2 overlay preflight checksum mismatch: {name}.")
+
+    git("apply", "--check", "--whitespace=error", "--", str(patch), cwd=dependency)
+    git("apply", "--whitespace=error", "--", str(patch), cwd=dependency)
+    for name, target in targets.items():
+        if hashlib.sha256(target.read_bytes()).hexdigest() != files[name]["after_sha256"]:
+            raise SetupError(f"Halo2 overlay post-apply checksum mismatch: {name}.")
+    return True
+
+
 def prepare(
     *, root: Path = ROOT, dependency: Path = DEPENDENCY, origin: str = ORIGIN,
     check: bool = False, update: bool = False,
@@ -197,9 +326,11 @@ def prepare(
         git("switch", "--detach", pin, cwd=dependency)
         updated = True
     normalized = validate_layout(dependency, expected_registry, expected_patch, check=check)
+    overlay_applied = apply_halo2_overlay(root, dependency, expected_registry, check=check)
     return {
         "path": str(dependency), "revision": pin, "registry_packages": len(expected_registry),
         "local_patches": 1, "cloned": cloned, "updated": updated, "normalized": normalized,
+        "source_overlays": int(HALO2_PACKAGE in expected_registry), "overlay_applied": overlay_applied,
     }
 
 
@@ -221,6 +352,11 @@ def main(argv: list[str] | None = None) -> int:
     )
     if result["normalized"]:
         print("Organized the legacy snapshot into registry/ and patches/; package contents were retained.")
+    if result["source_overlays"]:
+        action = "Applied" if result["overlay_applied"] else "Verified"
+        print(f"{action} the Halo2 borrowed-evaluator source overlay.")
+        if result["overlay_applied"]:
+            print("Before reusing an existing build tree, run: cargo clean -p halo2_proofs")
     return 0
 
 

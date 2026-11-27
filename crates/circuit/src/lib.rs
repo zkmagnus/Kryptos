@@ -1,9 +1,9 @@
 //! The Halo2 action circuit.
 //!
-//! Built in layers, see `docs/circuit.md`:
+//! Built in layers, see `docs/protocol/circuit.md`:
 //!
-//! 1. Poseidon layer: coin integrity, membership or dummy, nullifier, rho
-//!    chaining. Implemented in [`gadgets::coin`] and [`gadgets::merkle`].
+//! 1. Poseidon layer: capsule integrity, membership or dummy, nullifier, rho
+//!    chaining. Implemented in [`gadgets::capsule`] and [`gadgets::merkle`].
 //! 2. ECC layer: spend authority, randomized key, value commitment,
 //!    non-identity checks. Implemented in [`gadgets::ecc`].
 //! 3. Range layer: 64-bit value checks. Implemented in [`gadgets::range`].

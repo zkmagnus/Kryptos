@@ -1,28 +1,33 @@
-//! Key agreement and authenticated encryption for coin ciphertexts.
+//! ML-KEM key agreement and authenticated encryption for capsules.
 //!
 //! ```text
-//! sender:    esk random,  epk = [esk] g_d,  shared = [esk] pk_d
-//! receiver:  shared = [ivk] epk
-//! key       = KDF(shared, epk)
-//! ct        = ChaCha20-Poly1305(key, nonce = 0, pt)
+//! sender:    (ct, shared) = ML-KEM-768.Encaps(ek)
+//! receiver:  shared = ML-KEM-768.Decaps(dk, ct)
+//! key        = BLAKE2b-256(shared || ct, personal = NoteEncKDF______)
+//! enc_capsule   = ChaCha20-Poly1305(key, nonce = 0, capsule)
 //! ```
 //!
-//! The nonce is zero because every key is used exactly once.
+//! Each capsule uses fresh encapsulation randomness, so its AEAD key is used once.
+//! Application-owned secret buffers are zeroized; dependency internals follow
+//! their own erasure guarantees. Low-level Pallas agreement helpers remain
+//! available for existing callers.
 
 use chacha20::cipher::{KeyIvInit, StreamCipher, StreamCipherSeek};
 use chacha20::ChaCha20;
-use chacha20poly1305::aead::{Aead, KeyInit};
+use chacha20poly1305::aead::{Aead, AeadInPlace, KeyInit};
 use chacha20poly1305::{ChaCha20Poly1305, Key, Nonce};
 use ff::Field;
 use ml_kem::kem::{Decapsulate, Encapsulate};
-use ml_kem::{Ciphertext, EncodedSizeUser, KemCore, MlKem768, MlKem768Params};
+use ml_kem::{
+    Ciphertext, EncapsulateDeterministic, EncodedSizeUser, KemCore, MlKem768, MlKem768Params,
+};
 use pasta_curves::pallas;
-use rand_core::{CryptoRng, RngCore};
-use zeroize::{Zeroize, ZeroizeOnDrop};
+use rand_core::{CryptoRng, OsRng, RngCore};
+use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 
 use crate::curve::is_identity;
 use crate::encoding::{point_from_bytes, point_to_bytes, Encoded};
-use crate::hash::{blake2b_short, COIN_KDF, SHORT_OUTPUT_LEN};
+use crate::hash::{blake2b_short, CAPSULE_COMMITMENT_KDF, CAPSULE_KDF, SHORT_OUTPUT_LEN};
 use crate::keys::{DiversifiedTransmissionKey, IncomingViewingKey};
 use crate::secret::SecretScalar;
 use crate::{Error, Result};
@@ -36,8 +41,9 @@ pub const KEM_CIPHERTEXT_LEN: usize = 1088;
 /// Byte length of the ML-KEM shared secret.
 pub const KEM_SHARED_SECRET_LEN: usize = 32;
 
-/// Receiver's ML-KEM decapsulation key. It can read incoming coins but
+/// Receiver's ML-KEM decapsulation key. It can read incoming capsules but
 /// does not grant spend authority.
+#[derive(Clone, ZeroizeOnDrop)]
 pub struct ReceiverKey(ml_kem::kem::DecapsulationKey<MlKem768Params>);
 
 /// Public ML-KEM encapsulation key placed in a payment address.
@@ -55,22 +61,27 @@ pub struct KemSharedSecret([u8; KEM_SHARED_SECRET_LEN]);
 impl ReceiverKey {
     /// Deterministically derives the ML-KEM-768 key pair from `d || z`.
     pub fn from_seed(seed: &[u8; KEM_SEED_LEN]) -> (Self, TransmissionKey) {
-        let (d, z) = seed.split_at(KEM_SEED_LEN / 2);
-        let d = ml_kem::B32::try_from(d).unwrap_or_default();
-        let z = ml_kem::B32::try_from(z).unwrap_or_default();
+        let (d_bytes, z_bytes) = seed.split_at(KEM_SEED_LEN / 2);
+        let mut d = ml_kem::B32::default();
+        let mut z = ml_kem::B32::default();
+        d.as_mut_slice().copy_from_slice(d_bytes);
+        z.as_mut_slice().copy_from_slice(z_bytes);
         let (dk, ek) = MlKem768::generate_deterministic(&d, &z);
+        d.as_mut_slice().zeroize();
+        z.as_mut_slice().zeroize();
         (Self(dk), TransmissionKey(ek))
     }
 
     /// Decapsulates an ML-KEM ciphertext.
     pub fn decapsulate(&self, ciphertext: &KemCiphertext) -> Result<KemSharedSecret> {
-        let shared = self
+        let mut shared = self
             .0
             .decapsulate(&ciphertext.0)
             .map_err(|_| Error::DecryptionFailed)?;
-        let mut bytes = [0u8; KEM_SHARED_SECRET_LEN];
+        let mut bytes = Zeroizing::new([0u8; KEM_SHARED_SECRET_LEN]);
         bytes.copy_from_slice(shared.as_slice());
-        Ok(KemSharedSecret(bytes))
+        shared.as_mut_slice().zeroize();
+        Ok(KemSharedSecret(*bytes))
     }
 }
 
@@ -114,10 +125,39 @@ impl TransmissionKey {
         rng: &mut (impl RngCore + CryptoRng),
     ) -> Result<(KemCiphertext, KemSharedSecret)> {
         let (ciphertext, shared) = self.0.encapsulate(rng).map_err(|_| Error::DegenerateKey)?;
-        let mut bytes = [0u8; KEM_SHARED_SECRET_LEN];
-        bytes.copy_from_slice(shared.as_slice());
-        Ok((KemCiphertext(ciphertext), KemSharedSecret(bytes)))
+        Ok(wrap_encapsulation(ciphertext, shared))
     }
+
+    /// Encapsulates using caller-supplied 32-byte randomness.
+    ///
+    /// `randomness` must be uniformly random and unique for this key. Reusing
+    /// it repeats both the ML-KEM ciphertext and shared secret. This is intended
+    /// for deterministic re-encapsulation from secret, high-entropy capsule data;
+    /// callers must not pass public or low-entropy values.
+    ///
+    /// # Errors
+    /// Fails if the underlying ML-KEM implementation rejects the input.
+    pub fn encapsulate_deterministic(
+        &self,
+        randomness: &[u8; KEM_SHARED_SECRET_LEN],
+    ) -> Result<(KemCiphertext, KemSharedSecret)> {
+        let mut randomness = ml_kem::B32::try_from(randomness.as_slice())
+            .map_err(|_| Error::InvalidDerivation("ML-KEM encapsulation randomness length"))?;
+        let result = self.0.encapsulate_deterministic(&randomness);
+        randomness.as_mut_slice().zeroize();
+        let (ciphertext, shared) = result.map_err(|_| Error::DegenerateKey)?;
+        Ok(wrap_encapsulation(ciphertext, shared))
+    }
+}
+
+fn wrap_encapsulation(
+    ciphertext: Ciphertext<MlKem768>,
+    mut shared: ml_kem::SharedKey<MlKem768>,
+) -> (KemCiphertext, KemSharedSecret) {
+    let mut bytes = Zeroizing::new([0u8; KEM_SHARED_SECRET_LEN]);
+    bytes.copy_from_slice(shared.as_slice());
+    shared.as_mut_slice().zeroize();
+    (KemCiphertext(ciphertext), KemSharedSecret(*bytes))
 }
 
 impl KemCiphertext {
@@ -142,14 +182,70 @@ impl KemSharedSecret {
         &self.0
     }
 
-    /// Derives the coin encryption key, binding the KEM ciphertext and coin
+    /// Derives the capsule encryption key, binding the KEM ciphertext and capsule
     /// commitment into the KDF.
-    pub fn coin_key(&self, ciphertext: &KemCiphertext, cmx: &[u8; 32]) -> SymmetricKey {
+    pub fn capsule_commitment_key(
+        &self,
+        ciphertext: &KemCiphertext,
+        cmx: &[u8; 32],
+    ) -> SymmetricKey {
         SymmetricKey(blake2b_short(
-            COIN_KDF,
+            CAPSULE_COMMITMENT_KDF,
             &[&self.0, &ciphertext.to_bytes(), cmx],
         ))
     }
+
+    fn capsule_key(&self, ciphertext: &KemCiphertext) -> SymmetricKey {
+        SymmetricKey(blake2b_short(
+            CAPSULE_KDF,
+            &[&self.0, &ciphertext.to_bytes()],
+        ))
+    }
+}
+
+/// Encrypts an opaque capsule to an ML-KEM public key with fresh OS randomness.
+///
+/// Returns the KEM ciphertext and the AEAD ciphertext including its tag.
+/// The caller retains responsibility for erasing the borrowed plaintext.
+///
+/// # Errors
+/// Fails if randomness is unavailable, encapsulation fails, or the capsule is
+/// too large for the AEAD.
+pub fn encrypt_capsule(ek: &TransmissionKey, capsule: &[u8]) -> Result<(KemCiphertext, Vec<u8>)> {
+    let mut randomness = Zeroizing::new([0u8; KEM_SHARED_SECRET_LEN]);
+    OsRng
+        .try_fill_bytes(randomness.as_mut())
+        .map_err(|_| Error::Internal("capsule randomness unavailable"))?;
+    let (ciphertext, shared) = ek.encapsulate_deterministic(&randomness)?;
+    let key = shared.capsule_key(&ciphertext);
+    let capacity = capsule
+        .len()
+        .checked_add(TAG_LEN)
+        .ok_or(Error::Internal("capsule too large"))?;
+    let mut enc_capsule = Zeroizing::new(Vec::with_capacity(capacity));
+    enc_capsule.extend_from_slice(capsule);
+    key.cipher()
+        .encrypt_in_place(&zero_nonce(), b"", &mut *enc_capsule)
+        .map_err(|_| Error::Internal("capsule encryption failed"))?;
+    Ok((ciphertext, core::mem::take(&mut *enc_capsule)))
+}
+
+/// Authenticates and decrypts a capsule using only its ML-KEM decapsulation key.
+///
+/// A wrong key, changed KEM ciphertext, or invalid AEAD tag returns `None`.
+/// The returned plaintext is erased when dropped.
+pub fn decrypt_capsule(
+    dk: &ReceiverKey,
+    ct: &KemCiphertext,
+    enc_capsule: &[u8],
+) -> Option<Zeroizing<Vec<u8>>> {
+    let shared = dk.decapsulate(ct).ok()?;
+    let key = shared.capsule_key(ct);
+    let mut capsule = Zeroizing::new(enc_capsule.to_vec());
+    key.cipher()
+        .decrypt_in_place(&zero_nonce(), b"", &mut *capsule)
+        .ok()?;
+    Some(capsule)
 }
 
 impl core::fmt::Debug for KemCiphertext {
@@ -187,6 +283,94 @@ impl core::fmt::Debug for ReceiverKey {
 #[cfg(test)]
 mod ml_kem_tests {
     use super::*;
+    use crate::keys::{ReceivingKey, SpendingKey};
+
+    #[test]
+    fn capsules_roundtrip_with_only_the_receiving_key() {
+        // The root is dropped before encryption/decryption; no ask or nk is
+        // derived or retained by the receiver.
+        let receiving = ReceivingKey::derive(&SpendingKey::from_bytes([42; 32]));
+        let public = TransmissionKey::from_bytes(&receiving.ek().to_bytes()).unwrap();
+        for capsule in [vec![], b"private capsule".to_vec(), (0u8..=255).collect()] {
+            let (ct, enc_capsule) = encrypt_capsule(&public, &capsule).unwrap();
+            assert_eq!(enc_capsule.len(), capsule.len() + TAG_LEN);
+            let decoded_ct = KemCiphertext::from_bytes(&ct.to_bytes()).unwrap();
+            let plaintext = decrypt_capsule(receiving.dk(), &decoded_ct, &enc_capsule).unwrap();
+            assert_eq!(plaintext.as_slice(), capsule);
+        }
+    }
+
+    #[test]
+    fn encrypting_the_same_capsule_uses_fresh_encapsulation() {
+        let receiving = ReceivingKey::derive(&SpendingKey::from_bytes([42; 32]));
+        let (first_ct, first_capsule) = encrypt_capsule(receiving.ek(), b"same capsule").unwrap();
+        let (next_ct, next_capsule) = encrypt_capsule(receiving.ek(), b"same capsule").unwrap();
+        assert_ne!(first_ct, next_ct);
+        assert_ne!(first_capsule, next_capsule);
+        assert!(decrypt_capsule(receiving.dk(), &first_ct, &next_capsule).is_none());
+        assert!(decrypt_capsule(receiving.dk(), &next_ct, &first_capsule).is_none());
+    }
+
+    #[test]
+    fn capsule_decryption_rejects_wrong_keys_and_tampering() {
+        let receiving = ReceivingKey::derive(&SpendingKey::from_bytes([42; 32]));
+        let wrong = ReceivingKey::derive(&SpendingKey::from_bytes([43; 32]));
+        let (ct, enc_capsule) = encrypt_capsule(receiving.ek(), b"authenticated capsule").unwrap();
+        assert!(decrypt_capsule(wrong.dk(), &ct, &enc_capsule).is_none());
+
+        let mut altered_ct = ct.to_bytes();
+        altered_ct[0] ^= 1;
+        let altered_ct = KemCiphertext::from_bytes(&altered_ct).unwrap();
+        assert!(decrypt_capsule(receiving.dk(), &altered_ct, &enc_capsule).is_none());
+
+        // Check changes in both the encrypted plaintext and its AEAD tag.
+        for index in [0, enc_capsule.len() - 1] {
+            let mut altered_capsule = enc_capsule.clone();
+            altered_capsule[index] ^= 1;
+            assert!(decrypt_capsule(receiving.dk(), &ct, &altered_capsule).is_none());
+        }
+        for length in [0, TAG_LEN - 1, enc_capsule.len() - 1] {
+            assert!(decrypt_capsule(receiving.dk(), &ct, &enc_capsule[..length]).is_none());
+        }
+        let mut extended = enc_capsule;
+        extended.push(0);
+        assert!(decrypt_capsule(receiving.dk(), &ct, &extended).is_none());
+    }
+
+    #[test]
+    fn deterministic_encapsulation_matches_nist_ml_kem_768_vector() {
+        let vector = include_str!("testdata/mlkem768_acvp_tc26.txt");
+        let field = |name: &str| {
+            let mut found = false;
+            let mut value = String::new();
+            for line in vector.lines() {
+                if let Some(first) = line.strip_prefix(name) {
+                    value.push_str(first);
+                    found = true;
+                } else if found {
+                    if line.starts_with('#') || line.contains('=') {
+                        break;
+                    }
+                    value.push_str(line);
+                }
+            }
+            assert!(found, "missing ACVP field {name}");
+            crate::encoding::from_hex(&value).unwrap()
+        };
+        let ek: [u8; KEM_ENCAPSULATION_KEY_LEN] = field("ek=").try_into().unwrap();
+        let expected_ciphertext = field("ct=");
+        let expected_shared_secret = field("ss=");
+        let m: [u8; KEM_SHARED_SECRET_LEN] = field("m=").try_into().unwrap();
+        let key = TransmissionKey::from_bytes(&ek).unwrap();
+
+        let (ciphertext, shared_secret) = key.encapsulate_deterministic(&m).unwrap();
+        assert_eq!(ciphertext.to_bytes().as_slice(), expected_ciphertext);
+        assert_eq!(shared_secret.as_bytes().as_slice(), expected_shared_secret);
+
+        let (again, again_secret) = key.encapsulate_deterministic(&m).unwrap();
+        assert_eq!(again, ciphertext);
+        assert_eq!(again_secret.as_bytes(), shared_secret.as_bytes());
+    }
 
     #[test]
     fn encapsulation_key_encoding_must_have_canonical_coefficients() {
@@ -211,7 +395,7 @@ pub const SYMMETRIC_KEY_LEN: usize = SHORT_OUTPUT_LEN;
 pub struct EphemeralSecretKey(SecretScalar);
 
 impl EphemeralSecretKey {
-    /// Wraps a scalar, normally derived from the coin's random seed.
+    /// Wraps a scalar, normally derived from the capsule's random seed.
     pub fn from_scalar(scalar: pallas::Scalar) -> Self {
         Self(SecretScalar::new(scalar))
     }
@@ -281,10 +465,10 @@ impl EphemeralPublicKey {
 pub struct SharedSecret(pallas::Point);
 
 impl SharedSecret {
-    /// Derives the symmetric coin encryption key.
+    /// Derives the symmetric capsule encryption key.
     pub fn kdf(&self, epk: &EphemeralPublicKey) -> SymmetricKey {
         SymmetricKey(blake2b_short(
-            COIN_KDF,
+            CAPSULE_COMMITMENT_KDF,
             &[&point_to_bytes(&self.0), &epk.to_bytes()],
         ))
     }
@@ -335,7 +519,7 @@ impl SymmetricKey {
     ///
     /// The AEAD reserves the first `ChaCha20` block for the Poly1305 key
     /// and encrypts the plaintext from block one, so this seeks to byte 64
-    /// of the keystream before `XOR`ing. The caller must confirm the coin
+    /// of the keystream before `XOR`ing. The caller must confirm the capsule
     /// against its commitment, since nothing here is authenticated.
     #[must_use]
     pub fn decrypt_lead(&self, lead: &[u8]) -> Vec<u8> {

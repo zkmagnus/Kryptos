@@ -637,7 +637,7 @@ fn rules_digest_with_block_size_limit(
         w.put(b"kryptos-canonical-block-byte-limit");
         w.put(&u64::try_from(limit).unwrap_or(u64::MAX).to_le_bytes());
     }
-    w.put(&[protocol::encryption::ENCRYPTED_COIN_VERSION]);
+    w.put(&[protocol::encryption::ENCRYPTED_CAPSULE_VERSION]);
     w.put(protocol::transaction::ACTION_PROOF_MAGIC);
     w.put(&protocol::amount::DECIMAL.to_le_bytes());
     w.put(&protocol::amount::RAWCOIN.to_le_bytes());

@@ -11,7 +11,7 @@ pub use circuit::proof::{
 pub use transaction_circuit::Error;
 
 /// Version of the proof adapter API, independent of the transaction encoding.
-pub const API_VERSION: u16 = 1;
+pub const API_VERSION: u16 = 2;
 
 /// Name of the proving backend currently used by this adapter.
 pub const BACKEND: &str = "halo2";

@@ -1,4 +1,4 @@
-//! The action circuit: all three layers of `docs/circuit.md`.
+//! The action circuit: all three layers of `docs/protocol/circuit.md`.
 //!
 //! Public inputs, one instance column, rows in this order:
 //! `anchor, nf_old, rk.x, rk.y, cmx_new, cv_net.x, cv_net.y,
@@ -7,14 +7,14 @@
 use crypto::commitment::{ValueCommitTrapdoor, ValueCommitment};
 use crypto::curve::Generator;
 use crypto::merkle::{MerklePath, MERKLE_DEPTH};
-use crypto::poseidon::{affine_coords, coin_commitment};
+use crypto::poseidon::{affine_coords, capsule_commitment};
 use group::Group;
 use halo2_proofs::circuit::{Layouter, SimpleFloorPlanner, Value};
 use halo2_proofs::plonk::{Advice, Circuit, Column, ConstraintSystem, Error, Fixed, Instance};
 use pasta_curves::pallas;
 
-use crate::gadgets::coin::{
-    net_witness, CoinGadgetConfig, CoinValues, CommittedCoin, COIN_ADVICES,
+use crate::gadgets::capsule::{
+    net_witness, CapsuleGadgetConfig, CapsuleValues, CommittedCapsule, CAPSULE_ADVICES,
 };
 use crate::gadgets::ecc::{
     any_coords, coords, EccGadgetConfig, FullBase, ECC_ADVICES, ECC_LAGRANGE,
@@ -35,7 +35,7 @@ pub mod rows {
     pub const RK_X: usize = 2;
     /// `rk.y`.
     pub const RK_Y: usize = 3;
-    /// The new coin commitment.
+    /// The new capsule commitment.
     pub const CMX: usize = 4;
     /// `cv_net.x`.
     pub const CV_X: usize = 5;
@@ -54,9 +54,9 @@ pub mod rows {
 /// `log2` of the number of rows the circuit needs.
 pub const K: u32 = 12;
 
-/// The plaintext of a coin as the circuit sees it.
+/// The plaintext of a capsule as the circuit sees it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct CoinWitness {
+pub struct CapsuleWitness {
     /// Diversified base of the recipient.
     pub g_d: pallas::Point,
     /// Transmission key of the recipient.
@@ -71,28 +71,28 @@ pub struct CoinWitness {
     pub rcm: Fp,
 }
 
-impl CoinWitness {
+impl CapsuleWitness {
     /// The commitment, computed outside the circuit.
     pub fn commitment(&self) -> Fp {
-        coin_commitment(
+        capsule_commitment(
             &self.g_d, &self.pk_d, self.value, &self.rho, &self.psi, &self.rcm,
         )
     }
 
-    fn values(coin: &Value<Self>) -> CoinValues {
-        CoinValues {
-            value: coin.map(|n| n.value),
-            psi: coin.map(|n| n.psi),
-            rcm: coin.map(|n| n.rcm),
+    fn values(capsule: &Value<Self>) -> CapsuleValues {
+        CapsuleValues {
+            value: capsule.map(|n| n.value),
+            psi: capsule.map(|n| n.psi),
+            rcm: capsule.map(|n| n.rcm),
         }
     }
 }
 
-/// Everything the prover knows about the spent coin and its owner.
+/// Everything the prover knows about the spent capsule and its owner.
 #[derive(Clone, Debug)]
 pub struct SpendWitness {
-    /// The spent coin.
-    pub coin: CoinWitness,
+    /// The spent capsule.
+    pub capsule: CapsuleWitness,
     /// Its path to the anchor. Ignored by the circuit when the value is 0.
     pub path: MerklePath,
     /// The spend validating key `ak`.
@@ -110,9 +110,9 @@ impl SpendWitness {
     pub fn nullifier(&self) -> Fp {
         crypto::poseidon::nullifier(
             &self.nk,
-            &self.coin.rho,
-            &self.coin.psi,
-            &self.coin.commitment(),
+            &self.capsule.rho,
+            &self.capsule.psi,
+            &self.capsule.commitment(),
         )
     }
 
@@ -128,8 +128,8 @@ impl SpendWitness {
 pub struct ActionWitness {
     /// The spend side.
     pub spend: SpendWitness,
-    /// The created coin.
-    pub output: CoinWitness,
+    /// The created capsule.
+    pub output: CapsuleWitness,
     /// The value commitment trapdoor.
     pub rcv: pallas::Scalar,
     /// Absolute net value of the whole transaction, shared by each action
@@ -148,7 +148,7 @@ impl ActionWitness {
     /// Returns an error if the net value does not fit `i64`, which cannot
     /// happen for values below the supply cap.
     pub fn cv_net(&self) -> Result<pallas::Point, crypto::Error> {
-        let net = i128::from(self.spend.coin.value)
+        let net = i128::from(self.spend.capsule.value)
             .checked_sub(i128::from(self.output.value))
             .and_then(|net| i64::try_from(net).ok())
             .ok_or(crypto::Error::Internal("net value overflow"))?;
@@ -180,11 +180,11 @@ impl ActionWitness {
 pub struct PublicInputs {
     /// The tree root.
     pub anchor: Fp,
-    /// The nullifier of the spent coin.
+    /// The nullifier of the spent capsule.
     pub nf_old: Fp,
     /// The randomized verification key.
     pub rk: pallas::Point,
-    /// The commitment of the created coin.
+    /// The commitment of the created capsule.
     pub cmx_new: Fp,
     /// The net value commitment.
     pub cv_net: pallas::Point,
@@ -242,7 +242,7 @@ impl PublicInputs {
 #[derive(Clone, Debug)]
 pub struct ActionConfig {
     instance: Column<Instance>,
-    coin: CoinGadgetConfig,
+    capsule: CapsuleGadgetConfig,
     merkle: MerkleConfig,
     ecc: EccGadgetConfig,
 }
@@ -265,11 +265,11 @@ impl ActionCircuit {
         self.witness.as_ref().map(|w| w.spend.clone())
     }
 
-    fn old_coin(&self) -> Value<CoinWitness> {
-        self.witness.as_ref().map(|w| w.spend.coin)
+    fn old_capsule(&self) -> Value<CapsuleWitness> {
+        self.witness.as_ref().map(|w| w.spend.capsule)
     }
 
-    fn new_coin(&self) -> Value<CoinWitness> {
+    fn new_capsule(&self) -> Value<CapsuleWitness> {
         self.witness.as_ref().map(|w| w.output)
     }
 }
@@ -295,9 +295,9 @@ impl Circuit<Fp> for ActionCircuit {
         }
         let poseidon = poseidon::configure(meta, state, partial_sbox, rc_a, rc_b);
 
-        let coin_advices: [Column<Advice>; COIN_ADVICES] =
+        let capsule_advices: [Column<Advice>; CAPSULE_ADVICES] =
             core::array::from_fn(|_| meta.advice_column());
-        let coin = CoinGadgetConfig::configure(meta, coin_advices, poseidon.clone());
+        let capsule = CapsuleGadgetConfig::configure(meta, capsule_advices, poseidon.clone());
 
         let swap_advices: [Column<Advice>; 5] = core::array::from_fn(|_| meta.advice_column());
         let merkle = MerkleConfig::configure(meta, poseidon.clone(), swap_advices);
@@ -309,7 +309,7 @@ impl Circuit<Fp> for ActionCircuit {
 
         ActionConfig {
             instance,
-            coin,
+            capsule,
             merkle,
             ecc,
         }
@@ -321,38 +321,38 @@ impl Circuit<Fp> for ActionCircuit {
         mut layouter: impl Layouter<Fp>,
     ) -> Result<(), Error> {
         config.ecc.load_table(&mut layouter)?;
-        let old_coin = self.spend_side(&config, &mut layouter)?;
-        let new_coin = self.output_side(&config, &mut layouter, old_coin.nf_old.clone())?;
+        let old_capsule = self.spend_side(&config, &mut layouter)?;
+        let new_capsule = self.output_side(&config, &mut layouter, old_capsule.nf_old.clone())?;
         // 8. both values are 64-bit
         check_value(
             config.ecc.lookup(),
             layouter.namespace(|| "v_old range"),
-            &old_coin.coin.value,
+            &old_capsule.capsule.value,
         )?;
         check_value(
             config.ecc.lookup(),
             layouter.namespace(|| "v_new range"),
-            &new_coin.value,
+            &new_capsule.value,
         )?;
-        self.value_commitment(&config, &mut layouter, &old_coin.coin, &new_coin)
+        self.value_commitment(&config, &mut layouter, &old_capsule.capsule, &new_capsule)
     }
 }
 
 /// Cells produced by the spend side that later steps need.
 struct SpendCells {
-    coin: CommittedCoin,
+    capsule: CommittedCapsule,
     nf_old: Cell,
 }
 
 impl ActionCircuit {
-    /// Constraints 1 to 5 and the non-identity checks of the old coin.
+    /// Constraints 1 to 5 and the non-identity checks of the old capsule.
     fn spend_side(
         &self,
         config: &ActionConfig,
         layouter: &mut impl Layouter<Fp>,
     ) -> Result<SpendCells, Error> {
         let spend = self.spend();
-        let old = self.old_coin();
+        let old = self.old_capsule();
 
         let g_d_old = config
             .ecc
@@ -364,22 +364,22 @@ impl ActionCircuit {
             .ecc
             .witness_non_identity(layouter.namespace(|| "ak"), spend.as_ref().map(|s| s.ak))?;
 
-        // 1. old coin commitment
-        let rho_old = config.coin.load(
+        // 1. old capsule commitment
+        let rho_old = config.capsule.load(
             layouter.namespace(|| "rho_old"),
             "rho_old",
             old.map(|n| n.rho),
         )?;
-        let coin = config.coin.commit(
-            layouter.namespace(|| "old coin"),
+        let capsule = config.capsule.commit(
+            layouter.namespace(|| "old capsule"),
             &coords(&g_d_old).into(),
             &coords(&pk_d_old).into(),
             rho_old,
-            CoinWitness::values(&old),
+            CapsuleWitness::values(&old),
         )?;
 
         // 2. membership or dummy
-        let anchor = config.coin.load_instance(
+        let anchor = config.capsule.load_instance(
             layouter.namespace(|| "anchor"),
             config.instance,
             rows::ANCHOR,
@@ -399,38 +399,38 @@ impl ActionCircuit {
         });
         let root = config.merkle.root(
             layouter.namespace(|| "merkle root"),
-            coin.cm.clone(),
+            capsule.cm.clone(),
             &bits,
             &siblings,
         )?;
-        config.coin.enforce_membership_or_dummy(
+        config.capsule.enforce_membership_or_dummy(
             layouter.namespace(|| "membership"),
             &root,
             &anchor,
-            &coin.value,
+            &capsule.value,
         )?;
 
         // 3. nullifier
-        let nk = config.coin.load(
+        let nk = config.capsule.load(
             layouter.namespace(|| "nk"),
             "nk",
             spend.as_ref().map(|s| s.nk),
         )?;
         let nf_old =
             config
-                .coin
-                .nullifier(layouter.namespace(|| "nullifier"), nk.clone(), &coin)?;
+                .capsule
+                .nullifier(layouter.namespace(|| "nullifier"), nk.clone(), &capsule)?;
         layouter.constrain_instance(nf_old.cell(), config.instance, rows::NULLIFIER)?;
 
         // 4. spend authority: pk_d_old = [ivk] g_d_old
-        let rivk = config.coin.load(
+        let rivk = config.capsule.load(
             layouter.namespace(|| "rivk"),
             "rivk",
             spend.as_ref().map(|s| s.rivk),
         )?;
         let (ak_x, _) = coords(&ak);
         let ivk = config
-            .coin
+            .capsule
             .ivk(layouter.namespace(|| "ivk"), ak_x, nk, rivk)?;
         let pk_d_derived =
             config
@@ -447,32 +447,32 @@ impl ActionCircuit {
         let rk = alpha_g.add(layouter.namespace(|| "rk"), &ak)?;
         constrain_point(config, layouter, &rk, rows::RK_X, rows::RK_Y)?;
 
-        Ok(SpendCells { coin, nf_old })
+        Ok(SpendCells { capsule, nf_old })
     }
 
-    /// Constraints 6, 7 and the non-identity checks of the new coin.
+    /// Constraints 6, 7 and the non-identity checks of the new capsule.
     fn output_side(
         &self,
         config: &ActionConfig,
         layouter: &mut impl Layouter<Fp>,
         nf_old: Cell,
-    ) -> Result<CommittedCoin, Error> {
-        let new = self.new_coin();
+    ) -> Result<CommittedCapsule, Error> {
+        let new = self.new_capsule();
         let g_d_new = config
             .ecc
             .witness_non_identity(layouter.namespace(|| "g_d_new"), new.map(|n| n.g_d))?;
         let pk_d_new = config
             .ecc
             .witness_non_identity(layouter.namespace(|| "pk_d_new"), new.map(|n| n.pk_d))?;
-        let coin = config.coin.commit(
-            layouter.namespace(|| "new coin"),
+        let capsule = config.capsule.commit(
+            layouter.namespace(|| "new capsule"),
             &coords(&g_d_new).into(),
             &coords(&pk_d_new).into(),
             nf_old,
-            CoinWitness::values(&new),
+            CapsuleWitness::values(&new),
         )?;
-        layouter.constrain_instance(coin.cm.cell(), config.instance, rows::CMX)?;
-        Ok(coin)
+        layouter.constrain_instance(capsule.cm.cell(), config.instance, rows::CMX)?;
+        Ok(capsule)
     }
 
     /// Constraint 9: `cv_net = [v_old - v_new] V + [rcv] R`.
@@ -480,17 +480,17 @@ impl ActionCircuit {
         &self,
         config: &ActionConfig,
         layouter: &mut impl Layouter<Fp>,
-        old_coin: &CommittedCoin,
-        new_coin: &CommittedCoin,
+        old_capsule: &CommittedCapsule,
+        new_capsule: &CommittedCapsule,
     ) -> Result<(), Error> {
         let net = self
             .witness
             .as_ref()
-            .map(|w| net_witness(w.spend.coin.value, w.output.value));
-        let (magnitude, sign) = config.coin.net_value(
+            .map(|w| net_witness(w.spend.capsule.value, w.output.value));
+        let (magnitude, sign) = config.capsule.net_value(
             layouter.namespace(|| "v_old - v_new"),
-            &old_coin.value,
-            &new_coin.value,
+            &old_capsule.value,
+            &new_capsule.value,
             net,
         )?;
         let net_v = config
@@ -514,12 +514,12 @@ impl ActionCircuit {
         // The transaction aggregate is range checked once per action proof
         // instance. All instances receive the same signed value and blinding;
         // the public aggregate point is derived from the action commitments.
-        let transaction_net = config.coin.load(
+        let transaction_net = config.capsule.load(
             layouter.namespace(|| "transaction net magnitude"),
             "transaction net magnitude",
             self.witness.as_ref().map(|w| Fp::from(w.transaction_net)),
         )?;
-        let transaction_sign = config.coin.load_instance(
+        let transaction_sign = config.capsule.load_instance(
             layouter.namespace(|| "transaction net sign"),
             config.instance,
             rows::NET_SIGN,
@@ -584,9 +584,9 @@ mod tests {
 
     use super::*;
 
-    /// A random coin owned by nobody in particular.
-    fn random_coin(rng: &mut ChaCha20Rng, value: u64) -> CoinWitness {
-        CoinWitness {
+    /// A random capsule owned by nobody in particular.
+    fn random_capsule(rng: &mut ChaCha20Rng, value: u64) -> CapsuleWitness {
+        CapsuleWitness {
             g_d: pallas::Point::random(&mut *rng),
             pk_d: pallas::Point::random(&mut *rng),
             value,
@@ -601,7 +601,7 @@ mod tests {
         public: PublicInputs,
     }
 
-    /// A real spend by a real key of a coin in a tree with other leaves.
+    /// A real spend by a real key of a capsule in a tree with other leaves.
     fn fixture(seed: u64, value: u64) -> Fixture {
         let mut rng = ChaCha20Rng::seed_from_u64(seed);
         let sk = SpendingKey::random(&mut rng);
@@ -610,7 +610,7 @@ mod tests {
         let d = crypto::keys::Diversifier::random(&mut rng);
         let g_d = d.base().unwrap();
         let pk_d = *ivk.transmission_key(&d).unwrap().as_point();
-        let coin = CoinWitness {
+        let capsule = CapsuleWitness {
             g_d,
             pk_d,
             value,
@@ -621,18 +621,18 @@ mod tests {
 
         let mut tree = MerkleTree::new();
         tree.append(Fp::random(&mut rng)).unwrap();
-        let position = tree.append(coin.commitment()).unwrap();
+        let position = tree.append(capsule.commitment()).unwrap();
         tree.append(Fp::random(&mut rng)).unwrap();
 
         let spend = SpendWitness {
-            coin,
+            capsule,
             path: tree.path(position).unwrap(),
             ak: fvk.ak().to_point().unwrap(),
             nk: fvk.nk().expose(),
             rivk: fvk.rivk().expose(),
             alpha: pallas::Scalar::random(&mut rng),
         };
-        let mut output = random_coin(&mut rng, value.min(5));
+        let mut output = random_capsule(&mut rng, value.min(5));
         output.rho = spend.nullifier();
         let rcv = pallas::Scalar::random(&mut rng);
         let transaction_net = value - output.value;
@@ -657,7 +657,10 @@ mod tests {
 
     fn fails(f: &Fixture, public: &PublicInputs) -> bool {
         let circuit = ActionCircuit::new(f.witness.clone());
-        MockProver::run(K, &circuit, public.to_instance()).map_or(true, |p| p.verify().is_err())
+        MockProver::run(K, &circuit, public.to_instance())
+            .expect("malicious witness must synthesize before constraint rejection")
+            .verify()
+            .is_err()
     }
 
     #[test]
@@ -700,7 +703,7 @@ mod tests {
     fn dummy_spend_cannot_claim_nonzero_old_value() {
         let mut f = fixture(404, 0);
         f.witness.spend.path = MerklePath::new(0, [EMPTY_LEAF; MERKLE_DEPTH]);
-        f.witness.spend.coin.value = 1;
+        f.witness.spend.capsule.value = 1;
         f.witness.output.rho = f.witness.spend.nullifier();
         f.witness.transaction_net = 1;
         f.witness.transaction_rcv = f.witness.rcv;
@@ -787,7 +790,7 @@ mod tests {
     }
 
     #[test]
-    fn new_coin_must_chain_from_the_old_nullifier() {
+    fn new_capsule_must_chain_from_the_old_nullifier() {
         let mut f = fixture(12, 1_000);
         f.witness.output.rho += Fp::one();
         let public = PublicInputs {
@@ -819,7 +822,7 @@ mod tests {
     #[test]
     fn value_commitment_binds_the_values() {
         let mut f = fixture(15, 1_000);
-        // Claim a different net value in cv_net than the coins carry.
+        // Claim a different net value in cv_net than the capsules carry.
         let forged = ValueCommitment::commit(
             1_000 - 5 + 1,
             &ValueCommitTrapdoor::from_scalar(f.witness.rcv),
@@ -841,7 +844,38 @@ mod tests {
             cmx_new: f.witness.output.commitment(),
             ..f.public
         };
+        // Identity points are rejected during synthesis by the ECC gadget.
+        let circuit = ActionCircuit::new(f.witness);
+        assert!(MockProver::run(K, &circuit, public.to_instance()).is_err());
+    }
+
+    #[test]
+    fn foreign_recipient_is_rejected() {
+        let mut f = fixture(201, 1_000);
+        f.witness.spend.capsule.pk_d = pallas::Point::random(ChaCha20Rng::seed_from_u64(202));
+        // Bind the altered capsule into a valid tree and recompute all public
+        // values, so the recipient's Pallas ownership relation must reject it.
+        let mut tree = MerkleTree::new();
+        let position = tree.append(f.witness.spend.capsule.commitment()).unwrap();
+        f.witness.spend.path = tree.path(position).unwrap();
+        f.witness.output.rho = f.witness.spend.nullifier();
+        let public = PublicInputs::from_witness(tree.root(), &f.witness).unwrap();
         assert!(fails(&f, &public));
+    }
+
+    #[test]
+    fn ownership_layout_matches_pallas_relation() {
+        assert_eq!(K, 12);
+        let cost =
+            halo2_proofs::dev::CircuitCost::<pasta_curves::vesta::Point, ActionCircuit>::measure(
+                K,
+                &ActionCircuit::default(),
+            );
+        eprintln!("{cost:#?}");
+        for actions in [2, 4, 8, 16] {
+            let bytes: usize = cost.proof_size(actions).into();
+            assert_eq!(crate::proof::proof_len(actions), Some(bytes));
+        }
     }
 
     #[test]

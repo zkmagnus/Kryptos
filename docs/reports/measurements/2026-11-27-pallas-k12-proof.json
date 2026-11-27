@@ -1,0 +1,154 @@
+{
+  "schema_version": 1,
+  "observed_utc": "2026-11-27T07:19:31.254682+00:00",
+  "status": "passed",
+  "blockers": [],
+  "platform": "Linux-6.12.118+deb13-amd64-x86_64-with-glibc2.41",
+  "shape": {
+    "k": 12,
+    "degree": 9,
+    "actions": 2,
+    "advice": 22,
+    "fixed": 25,
+    "instance": 1,
+    "permutation": 25,
+    "lookups": 1
+  },
+  "buffers": {
+    "components": {
+      "proving_key": {
+        "base": 100,
+        "extended": 53
+      },
+      "advice": {
+        "base": 88,
+        "extended": 44
+      },
+      "instance": {
+        "base": 4,
+        "extended": 2
+      },
+      "lookups": {
+        "base": 14,
+        "extended": 6
+      },
+      "permutation_products": {
+        "base": 8,
+        "extended": 8
+      },
+      "vanishing_random": {
+        "base": 1,
+        "extended": 0
+      },
+      "permutation_coefficient_clones": {
+        "base": 8,
+        "extended": 0
+      }
+    },
+    "base_polynomials": 223,
+    "extended_polynomials": 113,
+    "base_polynomial_bytes": 131072,
+    "extended_polynomial_bytes": 1048576,
+    "retained_lower_bound_bytes": 147718144
+  },
+  "memory_budget_bytes": 4294967296,
+  "reserve_bytes": 2147483648,
+  "required_available_bytes": 6442450944,
+  "address_space_hard_limit_bytes": null,
+  "capacity": {
+    "physical_total_bytes": 16602181632,
+    "physical_available_bytes": 6964822016,
+    "swap_total_bytes": 7999582208,
+    "swap_free_bytes": 7796944896,
+    "cgroup_limits": [],
+    "effective_available_bytes": 6964822016
+  },
+  "model_sha256": "a0716f2962fc2e99ecd3cba289e7e30c3ca1df6568e17d26076b34c2ccf64c97",
+  "runner_sha256": "1fdae6b5c72b99eac476923058747ed3261ae5fe6b4fdd9c5483c7f77cccbbe4",
+  "overlay_sha256": "e8bdcfbfaa4e69fb48531412bfbbba1fed3db13da415ec1826a00e895cc42fbc",
+  "limits": "Source-derived lower bound plus policy margin; not a measured peak or guarantee",
+  "pre_run_check": {
+    "schema_version": 1,
+    "observed_utc": "2026-11-27T07:21:26.574853+00:00",
+    "status": "ready",
+    "blockers": [],
+    "platform": "Linux-6.12.118+deb13-amd64-x86_64-with-glibc2.41",
+    "shape": {
+      "k": 12,
+      "degree": 9,
+      "actions": 2,
+      "advice": 22,
+      "fixed": 25,
+      "instance": 1,
+      "permutation": 25,
+      "lookups": 1
+    },
+    "buffers": {
+      "components": {
+        "proving_key": {
+          "base": 100,
+          "extended": 53
+        },
+        "advice": {
+          "base": 88,
+          "extended": 44
+        },
+        "instance": {
+          "base": 4,
+          "extended": 2
+        },
+        "lookups": {
+          "base": 14,
+          "extended": 6
+        },
+        "permutation_products": {
+          "base": 8,
+          "extended": 8
+        },
+        "vanishing_random": {
+          "base": 1,
+          "extended": 0
+        },
+        "permutation_coefficient_clones": {
+          "base": 8,
+          "extended": 0
+        }
+      },
+      "base_polynomials": 223,
+      "extended_polynomials": 113,
+      "base_polynomial_bytes": 131072,
+      "extended_polynomial_bytes": 1048576,
+      "retained_lower_bound_bytes": 147718144
+    },
+    "memory_budget_bytes": 4294967296,
+    "reserve_bytes": 2147483648,
+    "required_available_bytes": 6442450944,
+    "address_space_hard_limit_bytes": null,
+    "capacity": {
+      "physical_total_bytes": 16602181632,
+      "physical_available_bytes": 7798456320,
+      "swap_total_bytes": 7999582208,
+      "swap_free_bytes": 7796944896,
+      "cgroup_limits": [],
+      "effective_available_bytes": 7798456320
+    },
+    "model_sha256": "a0716f2962fc2e99ecd3cba289e7e30c3ca1df6568e17d26076b34c2ccf64c97",
+    "runner_sha256": "1fdae6b5c72b99eac476923058747ed3261ae5fe6b4fdd9c5483c7f77cccbbe4",
+    "overlay_sha256": "e8bdcfbfaa4e69fb48531412bfbbba1fed3db13da415ec1826a00e895cc42fbc",
+    "limits": "Source-derived lower bound plus policy margin; not a measured peak or guarantee"
+  },
+  "proof": {
+    "exit_code": 0,
+    "semantic_checks_passed": true,
+    "semantic_marker_seen": true,
+    "candidate_digests": {
+      "vk": "c6c4a8a4fec27ed24f3ad709f2a9a1c4f118ce37efdfdafa98e3195fb00fe4b0",
+      "proof": "12f8934b1853e45986335ca546262da261ac856e2cae7497f93e82d183e17e8d"
+    },
+    "stop_reason": null,
+    "elapsed_seconds": 14.021,
+    "sampled_peak_rss_bytes": 159137792,
+    "rayon_threads": 2,
+    "status": "passed"
+  }
+}

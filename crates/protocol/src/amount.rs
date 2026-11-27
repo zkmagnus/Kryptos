@@ -38,7 +38,7 @@ impl RawCoin {
         i64::try_from(self.0).map_err(|_| Error::RawCoinOutOfRange)
     }
 
-    /// Little-endian encoding, used inside coin commitments.
+    /// Little-endian encoding, used inside capsule commitments.
     pub fn to_le_bytes(self) -> [u8; 8] {
         self.0.to_le_bytes()
     }

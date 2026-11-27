@@ -1,0 +1,93 @@
+{
+  "status": "all_checks_passed",
+  "started_utc": "2026-11-27T05:20:30.595686+00:00",
+  "platform": "Linux-6.12.118+deb13-amd64-x86_64-with-glibc2.41",
+  "machine": "x86_64",
+  "rustc": "rustc 1.100.0 (0ef1bc386 2026-11-09)",
+  "dependency_revision": "3cb61b525a13976c19540ae2df00c54ab0933258",
+  "rayon_threads": 4,
+  "patch_sha256": "e8bdcfbfaa4e69fb48531412bfbbba1fed3db13da415ec1826a00e895cc42fbc",
+  "harness_sha256": "c831b1573f2b987ce742fa42a33b246c6174205966535f8ba2de19339c6045f4",
+  "measurements": [
+    {
+      "artifacts": "baseline-basic-k9-0",
+      "mode": "basic",
+      "k": 9,
+      "exit_code": 0,
+      "elapsed_seconds": 1.485,
+      "peak_rss_kib": 21352,
+      "user_seconds": 4.423,
+      "system_seconds": 0.219,
+      "backend": "baseline",
+      "repeat": 0
+    },
+    {
+      "artifacts": "optimized-basic-k9-0",
+      "mode": "basic",
+      "k": 9,
+      "exit_code": 0,
+      "elapsed_seconds": 1.482,
+      "peak_rss_kib": 19684,
+      "user_seconds": 4.478,
+      "system_seconds": 0.241,
+      "backend": "optimized",
+      "repeat": 0
+    },
+    {
+      "artifacts": "baseline-stress-k13-0",
+      "mode": "stress",
+      "k": 13,
+      "exit_code": 0,
+      "elapsed_seconds": 28.488,
+      "peak_rss_kib": 1602888,
+      "user_seconds": 84.41,
+      "system_seconds": 2.125,
+      "backend": "baseline",
+      "repeat": 0
+    },
+    {
+      "artifacts": "optimized-stress-k13-0",
+      "mode": "stress",
+      "k": 13,
+      "exit_code": 0,
+      "elapsed_seconds": 29.292,
+      "peak_rss_kib": 1190036,
+      "user_seconds": 87.614,
+      "system_seconds": 1.913,
+      "backend": "optimized",
+      "repeat": 0
+    },
+    {
+      "artifacts": "optimized-stress-k13-1",
+      "mode": "stress",
+      "k": 13,
+      "exit_code": 0,
+      "elapsed_seconds": 28.973,
+      "peak_rss_kib": 1190132,
+      "user_seconds": 87.535,
+      "system_seconds": 1.75,
+      "backend": "optimized",
+      "repeat": 1
+    },
+    {
+      "artifacts": "baseline-stress-k13-1",
+      "mode": "stress",
+      "k": 13,
+      "exit_code": 0,
+      "elapsed_seconds": 28.831,
+      "peak_rss_kib": 1603148,
+      "user_seconds": 85.75,
+      "system_seconds": 2.06,
+      "backend": "baseline",
+      "repeat": 1
+    }
+  ],
+  "artifact_manifests": {
+    "baseline-basic-k9-0": "mode=basic\nk=9\nvk_hash=5738373dec0329aeda2b5b8f415686ab08c97838b16bd46684453920194a82e0\nround=0 instances=1 bytes=2752 hash=562c765dddaeffba01b8d53732c8c97e32584bc99e2578d00d70dfd4ea4c2150\nround=1 instances=2 bytes=3840 hash=6432541d63321d2bda54f2b0c0d6dec6d4db79e49f381f8579540ebc11263d3c\nround=2 instances=3 bytes=4928 hash=46e7cbcb761a87427ca55e848baf09f4c06345de39ae65021b5ea17c13ebe4d6\nall_checks=passed\n",
+    "baseline-stress-k13-0": "mode=stress\nk=13\nvk_hash=f821f6d8d5e8a97655e98a1030a45fcb24f46345ccb145322c559dd5882a8878\nround=0 instances=2 bytes=33408 hash=6acb08359a207bc0d0039d15b4e7925a4f4ef9d047c244509c996ffbf0427e85\nall_checks=passed\n",
+    "baseline-stress-k13-1": "mode=stress\nk=13\nvk_hash=f821f6d8d5e8a97655e98a1030a45fcb24f46345ccb145322c559dd5882a8878\nround=0 instances=2 bytes=33408 hash=6acb08359a207bc0d0039d15b4e7925a4f4ef9d047c244509c996ffbf0427e85\nall_checks=passed\n",
+    "optimized-basic-k9-0": "mode=basic\nk=9\nvk_hash=5738373dec0329aeda2b5b8f415686ab08c97838b16bd46684453920194a82e0\nround=0 instances=1 bytes=2752 hash=562c765dddaeffba01b8d53732c8c97e32584bc99e2578d00d70dfd4ea4c2150\nround=1 instances=2 bytes=3840 hash=6432541d63321d2bda54f2b0c0d6dec6d4db79e49f381f8579540ebc11263d3c\nround=2 instances=3 bytes=4928 hash=46e7cbcb761a87427ca55e848baf09f4c06345de39ae65021b5ea17c13ebe4d6\nall_checks=passed\n",
+    "optimized-stress-k13-0": "mode=stress\nk=13\nvk_hash=f821f6d8d5e8a97655e98a1030a45fcb24f46345ccb145322c559dd5882a8878\nround=0 instances=2 bytes=33408 hash=6acb08359a207bc0d0039d15b4e7925a4f4ef9d047c244509c996ffbf0427e85\nall_checks=passed\n",
+    "optimized-stress-k13-1": "mode=stress\nk=13\nvk_hash=f821f6d8d5e8a97655e98a1030a45fcb24f46345ccb145322c559dd5882a8878\nround=0 instances=2 bytes=33408 hash=6acb08359a207bc0d0039d15b4e7925a4f4ef9d047c244509c996ffbf0427e85\nall_checks=passed\n"
+  }
+}

@@ -9,7 +9,7 @@
 //! tx_root = BLAKE2b Merkle commitment over indexed transaction ids
 //! ```
 //!
-//! `commitment_root` is the note commitment tree root *after* applying
+//! `commitment_root` is the capsule commitment tree root *after* applying
 //! the block, so it doubles as the anchor later transactions may use.
 //! Proof-of-work semantics of `target`, `nonce` and `solution` live in the
 //! chain crate; the protocol only fixes their layout.
@@ -92,7 +92,7 @@ pub struct BlockHeader {
     pub height: u32,
     /// Seconds since the Unix epoch.
     pub timestamp: u64,
-    /// Coin commitment tree root after this block.
+    /// Capsule commitment tree root after this block.
     pub commitment_root: Anchor,
     /// Spent-nullifier set root after this block.
     pub nullifier_root: Anchor,
@@ -313,7 +313,11 @@ impl Block {
         let count = usize::try_from(u32::from_le_bytes(reader.take_array()?))
             .map_err(|_| Error::Malformed("transaction count"))?;
         let min_transaction_len = Transaction::encoded_len_for_actions(2)?;
-        if count > reader.remaining() / min_transaction_len {
+        let max_transactions = reader
+            .remaining()
+            .checked_div(min_transaction_len)
+            .ok_or(Error::Malformed("invalid minimum transaction length"))?;
+        if count > max_transactions {
             return Err(Error::InvalidBlock("too many transactions"));
         }
         let mut transactions = Vec::with_capacity(count);
@@ -349,7 +353,11 @@ impl Encodable for Block {
         let count = usize::try_from(u32::from_le_bytes(r.take_array()?))
             .map_err(|_| Error::Malformed("transaction count"))?;
         let min_transaction_len = Transaction::encoded_len_for_actions(2)?;
-        if count > r.remaining() / min_transaction_len {
+        let max_transactions = r
+            .remaining()
+            .checked_div(min_transaction_len)
+            .ok_or(Error::Malformed("invalid minimum transaction length"))?;
+        if count > max_transactions {
             return Err(Error::InvalidBlock("too many transactions"));
         }
         let mut encoded_len = HEADER_LEN

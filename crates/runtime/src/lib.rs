@@ -18,6 +18,7 @@
     )
 )]
 
+pub mod api;
 pub mod cli;
 pub mod config;
 mod discovery;
@@ -34,6 +35,7 @@ pub mod rpc;
 pub mod shutdown;
 mod sync_bodies;
 pub mod tor;
+pub mod wallet_api;
 
 pub use error::Error;
 

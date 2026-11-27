@@ -5,7 +5,7 @@
 //! | table | key | value |
 //! |---|---|---|
 //! | `meta` | name | spending key, fingerprint, genesis |
-//! | `coins` | tree position | owned coin |
+//! | `coins` | tree position | owned capsule (persistent table name) |
 //! | `heights` | height | block hash, tree size before the block |
 //! | `shards`, `cap`, `checkpoints` | see [`crate::tree`] | the witness tree |
 //!
@@ -43,7 +43,7 @@ use crate::keys::{ScanKeys, WalletKeys, MAX_SCAN_ADDRESSES};
 use crate::operations::{Operation, OperationStatus};
 #[cfg(test)]
 use crate::scan::scan_block;
-use crate::scan::{scan_block_with_keys, scan_compact_block_with_keys, BlockScan, OwnedCoin};
+use crate::scan::{scan_block_with_keys, scan_compact_block_with_keys, BlockScan, OwnedCapsule};
 use crate::spend::Payment;
 use crate::tree::{
     anchor_of, retention, to_merkle_path, witness_tree, WitnessTree, CAP, CHECKPOINTS, SHARDS,
@@ -51,8 +51,9 @@ use crate::tree::{
 use crate::{Error, Result};
 
 const META: TableDefinition<&str, &[u8]> = TableDefinition::new("meta");
-const COINS: TableDefinition<u64, &[u8]> = TableDefinition::new("coins");
-const COINS_BY_NULLIFIER: TableDefinition<&[u8; 32], u64> =
+// Preserve persistent names across the Rust Capsule API rename.
+const CAPSULES: TableDefinition<u64, &[u8]> = TableDefinition::new("coins");
+const CAPSULES_BY_NULLIFIER: TableDefinition<&[u8; 32], u64> =
     TableDefinition::new("coins_by_nullifier");
 const HEIGHTS: TableDefinition<u32, &[u8]> = TableDefinition::new("heights");
 /// Diversifier index to the sealed label of an address handed out.
@@ -75,7 +76,7 @@ const NEXT_OPERATION: &str = "next_operation";
 const ADDRESS_KEY_SCHEME: &str = "address_key_scheme";
 /// First address index using per-diversifier keys; must be zero.
 const ADDRESS_KEY_START: &str = "address_key_start";
-const COIN_INDEX_VERSION: &str = "coin_nullifier_index_version";
+const CAPSULE_INDEX_VERSION: &str = "coin_nullifier_index_version";
 /// Local discovery metadata; absent in older wallets and defaults to genesis.
 const BIRTHDAY_HEIGHT: &str = "birthday_height";
 const SCAN_START_HEIGHT: &str = "scan_start_height";
@@ -112,7 +113,7 @@ impl AddressScanRange {
 }
 
 const TAG_SPENDING_KEY: u8 = 0;
-const TAG_COIN: u8 = 1;
+const TAG_CAPSULE: u8 = 1;
 const TAG_LABEL: u8 = 2;
 const TAG_OPERATION: u8 = 3;
 
@@ -169,7 +170,7 @@ pub struct Wallet {
     keys: WalletKeys,
     file_key: FileKey,
     scan_keys: Mutex<Option<(AddressScanRange, Vec<u32>, Arc<ScanKeys>)>>,
-    // Serialize coin selection, proving and durable send reservations. Never
+    // Serialize capsule selection, proving and durable send reservations. Never
     // hold this guard across a network await.
     pub(crate) payment_lock: Mutex<()>,
 }
@@ -183,9 +184,9 @@ impl core::fmt::Debug for Wallet {
 /// What one scanned block changed.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ScanReport {
-    /// Coins found for the wallet.
+    /// Capsules found for the wallet.
     pub found: usize,
-    /// Wallet coins the block spent.
+    /// Wallet capsules the block spent.
     pub spent: usize,
 }
 
@@ -233,7 +234,7 @@ where
 
 impl Wallet {
     /// Exports a complete, versioned JSON backup of wallet state. Secret keys
-    /// and owned coins are included in plaintext, so the caller must protect
+    /// and owned capsules are included in plaintext, so the caller must protect
     /// the resulting file like the live wallet.
     ///
     /// # Errors
@@ -266,7 +267,7 @@ impl Wallet {
                     .collect::<Result<Vec<_>>>()?
             }};
         }
-        let coins = rows!(COINS);
+        let capsules = rows!(CAPSULES);
         let heights = rows!(HEIGHTS);
         let shards = rows!(SHARDS);
         let cap = rows!(CAP);
@@ -280,7 +281,7 @@ impl Wallet {
             "plaintext_secrets": true,
             "tables": {
                 "meta": meta_rows,
-                "coins": coins,
+                "coins": capsules,
                 "heights": heights,
                 "shards": shards,
                 "cap": cap,
@@ -440,7 +441,7 @@ impl Wallet {
         let keys = WalletKeys::from_spending_key(SpendingKey::from_bytes(sk_bytes))?;
         Self::migrate_address_scheme(&db)?;
         let file_key = FileKey;
-        Self::migrate_coin_nullifier_index(&db, &file_key)?;
+        Self::migrate_capsule_nullifier_index(&db, &file_key)?;
         Ok(Self {
             db,
             keys,
@@ -462,8 +463,8 @@ impl Wallet {
         let tx = db.begin_write()?;
         {
             let mut meta = tx.open_table(META)?;
-            tx.open_table(COINS)?;
-            tx.open_table(COINS_BY_NULLIFIER)?;
+            tx.open_table(CAPSULES)?;
+            tx.open_table(CAPSULES_BY_NULLIFIER)?;
             tx.open_table(HEIGHTS)?;
             tx.open_table(SHARDS)?;
             tx.open_table(CAP)?;
@@ -487,7 +488,7 @@ impl Wallet {
                     .as_slice(),
             )?;
             meta.insert(AUTO_ROTATE_RECEIVE, [1u8].as_slice())?;
-            meta.insert(COIN_INDEX_VERSION, [1u8].as_slice())?;
+            meta.insert(CAPSULE_INDEX_VERSION, [1u8].as_slice())?;
         }
         tx.commit()?;
         Ok(Self {
@@ -542,11 +543,11 @@ impl Wallet {
         Ok(range)
     }
 
-    fn migrate_coin_nullifier_index(db: &Database, file_key: &FileKey) -> Result<()> {
+    fn migrate_capsule_nullifier_index(db: &Database, file_key: &FileKey) -> Result<()> {
         let tx = db.begin_write()?;
         let version = {
             let meta = tx.open_table(META)?;
-            let value = meta.get(COIN_INDEX_VERSION)?;
+            let value = meta.get(CAPSULE_INDEX_VERSION)?;
             value.map(|value| value.value().to_vec())
         };
         match version.as_deref() {
@@ -554,21 +555,21 @@ impl Wallet {
                 tx.commit()?;
                 return Ok(());
             }
-            Some(_) => return Err(Error::Corrupt("coin nullifier index version")),
+            Some(_) => return Err(Error::Corrupt("capsule nullifier index version")),
             None => {}
         }
 
         {
-            let coins = tx.open_table(COINS)?;
-            let mut index = tx.open_table(COINS_BY_NULLIFIER)?;
+            let capsules = tx.open_table(CAPSULES)?;
+            let mut index = tx.open_table(CAPSULES_BY_NULLIFIER)?;
             index.retain(|_, _| false)?;
-            for row in coins.iter()? {
+            for row in capsules.iter()? {
                 let (position, value) = row?;
                 let position = position.value();
-                let plaintext = file_key.open(TAG_COIN, position, value.value())?;
-                let coin = OwnedCoin::from_slice(&plaintext)?;
+                let plaintext = file_key.open(TAG_CAPSULE, position, value.value())?;
+                let capsule = OwnedCapsule::from_slice(&plaintext)?;
                 if index
-                    .insert(&coin.nullifier.to_bytes(), position)?
+                    .insert(&capsule.nullifier.to_bytes(), position)?
                     .is_some()
                 {
                     return Err(Error::Corrupt("duplicate wallet nullifier"));
@@ -576,13 +577,13 @@ impl Wallet {
             }
         }
         tx.open_table(META)?
-            .insert(COIN_INDEX_VERSION, [1u8].as_slice())?;
+            .insert(CAPSULE_INDEX_VERSION, [1u8].as_slice())?;
         tx.commit()?;
         Ok(())
     }
 
-    /// The separate-key address range currently covered by scans. Legacy
-    /// payments at every diversifier are also checked.
+    /// The explicit per-diversifier ML-KEM address range covered by scans.
+    /// Shared-key legacy addresses are not scanned.
     pub fn address_scan_range(&self) -> Result<AddressScanRange> {
         let tx = self.db.begin_read()?;
         let meta = tx.open_table(META)?;
@@ -715,8 +716,8 @@ impl Wallet {
     pub fn reset_scan_to_genesis(&self) -> Result<()> {
         let tx = self.db.begin_write()?;
         tx.open_table(HEIGHTS)?.retain(|_, _| false)?;
-        tx.open_table(COINS)?.retain(|_, _| false)?;
-        tx.open_table(COINS_BY_NULLIFIER)?.retain(|_, _| false)?;
+        tx.open_table(CAPSULES)?.retain(|_, _| false)?;
+        tx.open_table(CAPSULES_BY_NULLIFIER)?.retain(|_, _| false)?;
         tx.open_table(SHARDS)?.retain(|_, _| false)?;
         tx.open_table(CAP)?.retain(|_, _| false)?;
         tx.open_table(CHECKPOINTS)?.retain(|_, _| false)?;
@@ -811,7 +812,7 @@ impl Wallet {
 
     /// Scans the next full block: appends its commitments to the witness
     /// tree, marking the ones it owns, takes a checkpoint at the block's
-    /// height, records owned coins marks coins it
+    /// height, records owned capsules marks capsules it
     /// spent. All or nothing.
     ///
     /// Commitments enter in the block's transaction order.
@@ -828,7 +829,7 @@ impl Wallet {
     }
 
     /// Scans the next block from its compact form, as a light client does.
-    /// It maintains the same witness tree and finds the same coins.
+    /// It maintains the same witness tree and finds the same capsules.
     ///
     /// # Errors
     /// Returns [`Error::OutOfOrder`] if `block` is not the next height.
@@ -839,7 +840,7 @@ impl Wallet {
     }
 
     /// Applies one scanned block in a single write transaction: appends
-    /// leaves, checkpoints, records found coins and marks spends. Shared
+    /// leaves, checkpoints, records found capsules and marks spends. Shared
     /// by the full and compact scanners. Replay also goes in height order:
     /// no found note becomes visible until its witness checkpoint commits.
     fn apply(
@@ -886,41 +887,41 @@ impl Wallet {
             if !tree.checkpoint(height)? {
                 return Err(Error::Corrupt("checkpoint out of order"));
             }
-            let mut coins = tx.open_table(COINS)?;
-            let mut coin_index = tx.open_table(COINS_BY_NULLIFIER)?;
-            for coin in &scan.found {
-                coins.insert(coin.position, self.seal_coin(coin)?.as_slice())?;
-                if coin_index
-                    .insert(&coin.nullifier.to_bytes(), coin.position)?
+            let mut capsules = tx.open_table(CAPSULES)?;
+            let mut capsule_index = tx.open_table(CAPSULES_BY_NULLIFIER)?;
+            for capsule in &scan.found {
+                capsules.insert(capsule.position, self.seal_capsule(capsule)?.as_slice())?;
+                if capsule_index
+                    .insert(&capsule.nullifier.to_bytes(), capsule.position)?
                     .is_some()
                 {
                     return Err(Error::Corrupt("duplicate wallet nullifier"));
                 }
             }
             for (nullifier, spent_by) in &scan.spent {
-                let Some(position) = coin_index
+                let Some(position) = capsule_index
                     .get(&nullifier.to_bytes())?
                     .map(|value| value.value())
                 else {
                     continue;
                 };
                 let plaintext = {
-                    let value = coins
+                    let value = capsules
                         .get(position)?
-                        .ok_or(Error::Corrupt("nullifier index points to missing coin"))?;
-                    self.file_key.open(TAG_COIN, position, value.value())?
+                        .ok_or(Error::Corrupt("nullifier index points to missing capsule"))?;
+                    self.file_key.open(TAG_CAPSULE, position, value.value())?
                 };
-                let mut coin = OwnedCoin::from_slice(&plaintext)?;
-                if coin.nullifier != *nullifier {
+                let mut capsule = OwnedCapsule::from_slice(&plaintext)?;
+                if capsule.nullifier != *nullifier {
                     return Err(Error::Corrupt("nullifier index mismatch"));
                 }
-                if coin.spent_at.is_none() {
-                    coin.spent_at = Some(height);
-                    coin.spent_by = *spent_by;
-                    coins.insert(coin.position, self.seal_coin(&coin)?.as_slice())?;
+                if capsule.spent_at.is_none() {
+                    capsule.spent_at = Some(height);
+                    capsule.spent_by = *spent_by;
+                    capsules.insert(capsule.position, self.seal_capsule(&capsule)?.as_slice())?;
                     // The mark is removed as of this checkpoint, so a
                     // rollback below it restores the witness.
-                    tree.remove_mark(Position::from(coin.position), Some(&height))?;
+                    tree.remove_mark(Position::from(capsule.position), Some(&height))?;
                     report.spent = report.spent.saturating_add(1);
                 }
             }
@@ -931,7 +932,7 @@ impl Wallet {
         Ok(report)
     }
 
-    /// Forgets every block above `height`: tree leaves, coins created
+    /// Forgets every block above `height`: tree leaves, capsules created
     /// after it, and spends recorded after it. Reopens removed confirmations
     /// and reserves their inputs in the same database transaction.
     ///
@@ -950,17 +951,17 @@ impl Wallet {
             }
             let mut heights = tx.open_table(HEIGHTS)?;
             heights.retain(|h, _| h <= height)?;
-            let mut coins = tx.open_table(COINS)?;
-            let mut coin_index = tx.open_table(COINS_BY_NULLIFIER)?;
-            let owned = self.decrypt_all(&coins)?;
-            for mut coin in owned {
-                if coin.height > height {
-                    coins.remove(coin.position)?;
-                    coin_index.remove(&coin.nullifier.to_bytes())?;
-                } else if coin.spent_at.is_some_and(|h| h > height) {
-                    coin.spent_at = None;
-                    coin.spent_by = None;
-                    coins.insert(coin.position, self.seal_coin(&coin)?.as_slice())?;
+            let mut capsules = tx.open_table(CAPSULES)?;
+            let mut capsule_index = tx.open_table(CAPSULES_BY_NULLIFIER)?;
+            let owned = self.decrypt_all(&capsules)?;
+            for mut capsule in owned {
+                if capsule.height > height {
+                    capsules.remove(capsule.position)?;
+                    capsule_index.remove(&capsule.nullifier.to_bytes())?;
+                } else if capsule.spent_at.is_some_and(|h| h > height) {
+                    capsule.spent_at = None;
+                    capsule.spent_by = None;
+                    capsules.insert(capsule.position, self.seal_capsule(&capsule)?.as_slice())?;
                 }
             }
             {
@@ -1003,43 +1004,44 @@ impl Wallet {
         Ok(())
     }
 
-    fn seal_coin(&self, coin: &OwnedCoin) -> Result<Vec<u8>> {
-        self.file_key.seal(TAG_COIN, coin.position, &coin.to_vec())
+    fn seal_capsule(&self, capsule: &OwnedCapsule) -> Result<Vec<u8>> {
+        self.file_key
+            .seal(TAG_CAPSULE, capsule.position, &capsule.to_vec())
     }
 
     fn decrypt_all(
         &self,
-        coins: &impl ReadableTable<u64, &'static [u8]>,
-    ) -> Result<Vec<OwnedCoin>> {
-        coins
+        capsules: &impl ReadableTable<u64, &'static [u8]>,
+    ) -> Result<Vec<OwnedCapsule>> {
+        capsules
             .iter()?
             .map(|row| {
                 let (position, value) = row?;
                 let plain = self
                     .file_key
-                    .open(TAG_COIN, position.value(), value.value())?;
-                Ok(OwnedCoin::from_slice(&plain)?)
+                    .open(TAG_CAPSULE, position.value(), value.value())?;
+                Ok(OwnedCapsule::from_slice(&plain)?)
             })
             .collect()
     }
 
-    /// Every owned coin, spent or not, by position.
+    /// Every owned capsule, spent or not, by position.
     ///
     /// # Errors
     /// Fails on a database error or corrupt row.
-    pub fn coins(&self) -> Result<Vec<OwnedCoin>> {
+    pub fn capsules(&self) -> Result<Vec<OwnedCapsule>> {
         let tx = self.db.begin_read()?;
-        let coins = tx.open_table(COINS)?;
-        self.decrypt_all(&coins)
+        let capsules = tx.open_table(CAPSULES)?;
+        self.decrypt_all(&capsules)
     }
 
-    /// Coins not yet seen spent on chain.
+    /// Capsules not yet seen spent on chain.
     ///
     /// # Errors
-    /// See [`Self::coins`].
-    pub fn unspent(&self) -> Result<Vec<OwnedCoin>> {
+    /// See [`Self::capsules`].
+    pub fn unspent(&self) -> Result<Vec<OwnedCapsule>> {
         Ok(self
-            .coins()?
+            .capsules()?
             .into_iter()
             .filter(|n| n.spent_at.is_none())
             .collect())
@@ -1048,9 +1050,13 @@ impl Wallet {
     /// Unspent value.
     ///
     /// # Errors
-    /// See [`Self::coins`].
+    /// See [`Self::capsules`].
     pub fn balance(&self) -> Result<u64> {
-        Ok(self.unspent()?.iter().map(|n| n.coin.value().raw()).sum())
+        Ok(self
+            .unspent()?
+            .iter()
+            .map(|n| n.capsule.value().raw())
+            .sum())
     }
 
     /// The height of the last scanned block, which is the checkpoint
@@ -1074,12 +1080,12 @@ impl Wallet {
         Ok(anchor_of(&root))
     }
 
-    /// Witnesses for owned coin positions, all against the anchor after
+    /// Witnesses for owned capsule positions, all against the anchor after
     /// the last scanned block, in the order given.
     ///
     /// # Errors
     /// Returns [`Error::NoWitness`] for a position that is not an unspent
-    /// owned coin.
+    /// owned capsule.
     pub fn witnesses(&self, positions: &[u64]) -> Result<(Vec<MerklePath>, Anchor)> {
         let tip = self.tip_height()?;
         let tx = self.db.begin_read()?;
@@ -1101,7 +1107,7 @@ impl Wallet {
         Ok((paths, anchor_of(&root)))
     }
 
-    /// The witness for one coin position and the anchor it is valid for.
+    /// The witness for one capsule position and the anchor it is valid for.
     ///
     /// # Errors
     /// See [`Self::witnesses`].
@@ -1271,7 +1277,7 @@ impl Wallet {
         Ok(change)
     }
 
-    fn retire_received_address(&self, tx: &WriteTransaction, found: &[OwnedCoin]) -> Result<()> {
+    fn retire_received_address(&self, tx: &WriteTransaction, found: &[OwnedCapsule]) -> Result<()> {
         if found.is_empty() {
             return Ok(());
         }
@@ -1285,10 +1291,9 @@ impl Wallet {
             return Ok(());
         };
         let current = self.keys.address(index.into())?;
-        if found
-            .iter()
-            .any(|coin| !coin.legacy_address && coin.coin.diversifier() == current.diversifier())
-        {
+        if found.iter().any(|capsule| {
+            !capsule.legacy_address && capsule.capsule.diversifier() == current.diversifier()
+        }) {
             // Rotate in the same write transaction that records the payment.
             // A payment to an older address remains valid but does not consume
             // another receiving index.
@@ -1466,7 +1471,7 @@ impl Wallet {
             .ok_or(Error::NoOperation(id))
     }
 
-    /// Positions of coins set aside by pending operations, which a new
+    /// Positions of capsules set aside by pending operations, which a new
     /// send must not touch.
     ///
     /// # Errors
@@ -1636,11 +1641,11 @@ mod tests {
         (dir, wallet)
     }
 
-    /// The stored coin record at `position`.
-    fn raw_coin(wallet: &Wallet, position: u64) -> Vec<u8> {
+    /// The stored capsule record at `position`.
+    fn raw_capsule(wallet: &Wallet, position: u64) -> Vec<u8> {
         let tx = wallet.db.begin_read().unwrap();
-        let coins = tx.open_table(COINS).unwrap();
-        coins.get(position).unwrap().unwrap().value().to_vec()
+        let capsules = tx.open_table(CAPSULES).unwrap();
+        capsules.get(position).unwrap().unwrap().value().to_vec()
     }
 
     fn indexed_position(
@@ -1648,7 +1653,7 @@ mod tests {
         nullifier: &protocol::nullifier::Nullifier,
     ) -> Option<u64> {
         let tx = wallet.db.begin_read().unwrap();
-        let index = tx.open_table(COINS_BY_NULLIFIER).unwrap();
+        let index = tx.open_table(CAPSULES_BY_NULLIFIER).unwrap();
         index
             .get(&nullifier.to_bytes())
             .unwrap()
@@ -1828,7 +1833,7 @@ mod tests {
     #[test]
     // One persisted chain exercises scanning, spending, rollback, and reopening.
     #[allow(clippy::too_many_lines)]
-    fn scanning_finds_coins_persists_records_and_detects_spends() {
+    fn scanning_finds_capsules_persists_records_and_detects_spends() {
         let mut rng = ChaCha20Rng::seed_from_u64(3);
         let other_keys = WalletKeys::from_spending_key(sk(4)).unwrap();
         let genesis = BlockHash::from_bytes([2; 32]);
@@ -1857,30 +1862,34 @@ mod tests {
 
             // Simulate a wallet created before the derived index existed.
             let tx = wallet.db.begin_write().unwrap();
-            tx.open_table(COINS_BY_NULLIFIER)
+            tx.open_table(CAPSULES_BY_NULLIFIER)
                 .unwrap()
                 .retain(|_, _| false)
                 .unwrap();
             tx.open_table(META)
                 .unwrap()
-                .remove(COIN_INDEX_VERSION)
+                .remove(CAPSULE_INDEX_VERSION)
                 .unwrap();
             tx.commit().unwrap();
         }
         let wallet = Wallet::open(&path, genesis).unwrap();
         assert_eq!(wallet.next_height().unwrap(), 2);
         assert_eq!(wallet.scanned_hash(1).unwrap(), Some(b1.hash()));
-        let coin = &wallet.unspent().unwrap()[0];
-        let original_nullifier = coin.nullifier;
+        let capsule = &wallet.unspent().unwrap()[0];
+        let original_nullifier = capsule.nullifier;
         assert_eq!(
             indexed_position(&wallet, &original_nullifier),
-            Some(coin.position)
+            Some(capsule.position)
         );
 
-        let (path_to_coin, anchor) = wallet.witness(coin.position).unwrap();
+        let (path_to_capsule, anchor) = wallet.witness(capsule.position).unwrap();
         let mut b = Builder::new(anchor);
-        b.add_spend(SpendInfo::new(sk(3), coin.coin.clone(), path_to_coin))
-            .unwrap();
+        b.add_spend(SpendInfo::new(
+            sk(3),
+            capsule.capsule.clone(),
+            path_to_capsule,
+        ))
+        .unwrap();
         b.add_output(OutputInfo::new(
             other_keys.default_address().unwrap(),
             RawCoin::from_raw(1_000).unwrap(),
@@ -1899,7 +1908,7 @@ mod tests {
             txid: spend.txid(),
             height: 2,
         };
-        operation.locked = vec![coin.position];
+        operation.locked = vec![capsule.position];
         operation.transaction = Some(spend.to_vec());
         wallet.put_operation(&operation).unwrap();
         let mut retained = wallet.add_operation(None, 1, 0).unwrap();
@@ -1911,26 +1920,26 @@ mod tests {
         let mut header = empty_header(2, b1.hash(), anchor);
         header.tx_root = protocol::block::tx_root([spend.txid()]);
         let b2 = Block::new(header, vec![spend]);
-        let position = coin.position;
-        let unspent_record = raw_coin(&wallet, position);
+        let position = capsule.position;
+        let unspent_record = raw_capsule(&wallet, position);
         assert_eq!(wallet.scan(&b2).unwrap(), ScanReport { found: 1, spent: 1 });
         assert_eq!(wallet.balance().unwrap(), change);
-        let coins_after_spend = wallet.coins().unwrap();
-        assert_eq!(coins_after_spend.len(), 2);
-        let change_coin = coins_after_spend
+        let capsules_after_spend = wallet.capsules().unwrap();
+        assert_eq!(capsules_after_spend.len(), 2);
+        let change_capsule = capsules_after_spend
             .iter()
-            .find(|coin| coin.position != position)
+            .find(|capsule| capsule.position != position)
             .unwrap();
-        let change_nullifier = change_coin.nullifier;
+        let change_nullifier = change_capsule.nullifier;
         assert_eq!(
             indexed_position(&wallet, &change_nullifier),
-            Some(change_coin.position)
+            Some(change_capsule.position)
         );
         assert_eq!(
             indexed_position(&wallet, &original_nullifier),
             Some(position)
         );
-        let spent_record = raw_coin(&wallet, position);
+        let spent_record = raw_capsule(&wallet, position);
 
         wallet.rollback_to(1).unwrap();
         let pending = wallet.operation(operation.id).unwrap();
@@ -1944,13 +1953,13 @@ mod tests {
         assert_eq!(pending.transaction, operation.transaction);
         assert_eq!(wallet.locked_positions().unwrap(), vec![position]);
         assert_eq!(wallet.operation(retained.id).unwrap(), retained);
-        let restored_record = raw_coin(&wallet, position);
+        let restored_record = raw_capsule(&wallet, position);
         assert!(!unspent_record.is_empty());
         assert!(!spent_record.is_empty());
         assert!(!restored_record.is_empty());
         assert_eq!(wallet.balance().unwrap(), 1_000_000_000);
         assert_eq!(wallet.tree_size().unwrap(), 4);
-        assert_eq!(wallet.coins().unwrap().len(), 1);
+        assert_eq!(wallet.capsules().unwrap().len(), 1);
         assert_eq!(
             indexed_position(&wallet, &original_nullifier),
             Some(position)
@@ -1969,7 +1978,7 @@ mod tests {
     }
 
     #[test]
-    fn spending_the_last_coin_keeps_scan_progress_and_rollback_restores_the_coin() {
+    fn spending_the_last_capsule_keeps_scan_progress_and_rollback_restores_the_capsule() {
         let mut rng = ChaCha20Rng::seed_from_u64(7401);
         let key = sk(7401);
         let owner = WalletKeys::from_spending_key(key.clone()).unwrap();
@@ -1986,13 +1995,13 @@ mod tests {
         let (path, anchor) = full.witness(funded.position).unwrap();
         let mut builder = Builder::new(anchor);
         builder
-            .add_spend(SpendInfo::new(key, funded.coin.clone(), path.clone()))
+            .add_spend(SpendInfo::new(key, funded.capsule.clone(), path.clone()))
             .unwrap();
         let fee = Transaction::default_fee_for_actions(2).unwrap();
         builder
             .add_output(OutputInfo::new(
                 recipient.default_address().unwrap(),
-                RawCoin::from_raw(funded.coin.value().raw() - fee.raw()).unwrap(),
+                RawCoin::from_raw(funded.capsule.value().raw() - fee.raw()).unwrap(),
             ))
             .unwrap();
         let spend = builder.build_with_fee(fee, pk(), BRANCH, &mut rng).unwrap();
@@ -2014,23 +2023,23 @@ mod tests {
             assert_eq!(scan(&spending), ScanReport { found: 0, spent: 1 });
             assert_eq!(wallet.balance().unwrap(), 0);
             assert_eq!(wallet.next_height().unwrap(), 2);
-            assert_eq!(wallet.coins().unwrap()[0].spent_at, Some(1));
+            assert_eq!(wallet.capsules().unwrap()[0].spent_at, Some(1));
             assert_eq!(wallet.scanned_hash(1).unwrap(), Some(spending.hash()));
             assert_eq!(scan(&empty), ScanReport::default());
             assert_eq!(wallet.next_height().unwrap(), 3);
             assert_eq!(wallet.scanned_hash(2).unwrap(), Some(empty.hash()));
 
             assert_eq!(scan(&orphaned), ScanReport { found: 1, spent: 0 });
-            let orphaned_coin = wallet.unspent().unwrap().pop().unwrap();
+            let orphaned_capsule = wallet.unspent().unwrap().pop().unwrap();
             assert_eq!(
-                indexed_position(wallet, &orphaned_coin.nullifier),
-                Some(orphaned_coin.position)
+                indexed_position(wallet, &orphaned_capsule.nullifier),
+                Some(orphaned_capsule.position)
             );
             wallet.rollback_to(0).unwrap();
             assert_eq!(wallet.next_height().unwrap(), 1);
             assert_eq!(wallet.scanned_hash(1).unwrap(), None);
-            assert_eq!(wallet.coins().unwrap().len(), 1);
-            assert_eq!(indexed_position(wallet, &orphaned_coin.nullifier), None);
+            assert_eq!(wallet.capsules().unwrap().len(), 1);
+            assert_eq!(indexed_position(wallet, &orphaned_capsule.nullifier), None);
             let unspent = wallet.unspent().unwrap().pop().unwrap();
             assert_eq!(unspent.nullifier, funded.nullifier);
             assert_eq!(unspent.spent_by, None);
@@ -2046,12 +2055,12 @@ mod tests {
             let replacement = Block::new(empty_header(1, funding.hash(), anchor), vec![]);
             assert_eq!(scan(&replacement), ScanReport::default());
             assert_eq!(wallet.scanned_hash(1).unwrap(), Some(replacement.hash()));
-            assert_eq!(wallet.balance().unwrap(), funded.coin.value().raw());
+            assert_eq!(wallet.balance().unwrap(), funded.capsule.value().raw());
         }
     }
 
     #[test]
-    fn compact_scanning_finds_the_same_coins_and_tree_as_full_scanning() {
+    fn compact_scanning_finds_the_same_capsules_and_tree_as_full_scanning() {
         use protocol::compact::CompactBlock;
 
         let mut rng = ChaCha20Rng::seed_from_u64(11);
@@ -2092,7 +2101,7 @@ mod tests {
 
     #[test]
     #[allow(clippy::too_many_lines)]
-    fn birthday_frontier_bootstrap_preserves_later_coin_witnesses_and_backup() {
+    fn birthday_frontier_bootstrap_preserves_later_capsule_witnesses_and_backup() {
         let mut rng = ChaCha20Rng::seed_from_u64(7201);
         let owner_key = sk(7201);
         let owner = WalletKeys::from_spending_key(owner_key.clone()).unwrap();
@@ -2146,7 +2155,7 @@ mod tests {
             assert_eq!(wallet.next_height().unwrap(), 2);
             assert_eq!(wallet.scanned_height().unwrap(), None);
             assert!(scan(&wallet, &block).is_err());
-            assert!(wallet.coins().unwrap().is_empty());
+            assert!(wallet.capsules().unwrap().is_empty());
 
             wallet
                 .initialize_scan_checkpoint(&checkpoint_header, imported.clone())
@@ -2156,10 +2165,13 @@ mod tests {
             assert_eq!(wallet.scanned_height().unwrap(), Some(1));
             assert_eq!(wallet.tree_size().unwrap(), imported.tree_size());
             scan(&wallet, &block).unwrap();
-            let coin = wallet.unspent().unwrap().pop().unwrap();
-            let (path, anchor) = wallet.witness(coin.position).unwrap();
+            let capsule = wallet.unspent().unwrap().pop().unwrap();
+            let (path, anchor) = wallet.witness(capsule.position).unwrap();
             assert_eq!(anchor, Anchor::from_base(naive.root()));
-            assert_eq!(path.root(coin.coin.cmx().unwrap().inner()), naive.root());
+            assert_eq!(
+                path.root(capsule.capsule.cmx().unwrap().inner()),
+                naive.root()
+            );
 
             let backup = wallet.backup_json().unwrap();
             let restored_path = dir.path().join("restored.redb");
@@ -2169,17 +2181,17 @@ mod tests {
             assert_eq!(restored.scan_base().unwrap(), scan_base);
             assert_eq!(restored.balance().unwrap(), wallet.balance().unwrap());
             assert_eq!(
-                restored.witness(coin.position).unwrap(),
+                restored.witness(capsule.position).unwrap(),
                 (path.clone(), anchor)
             );
 
             restored.rollback_to(1).unwrap();
             assert_eq!(restored.next_height().unwrap(), 2);
             assert_eq!(restored.scan_base().unwrap(), scan_base);
-            assert!(restored.coins().unwrap().is_empty());
-            assert!(restored.witness(coin.position).is_err());
+            assert!(restored.capsules().unwrap().is_empty());
+            assert!(restored.witness(capsule.position).is_err());
             scan(&restored, &block).unwrap();
-            assert_eq!(restored.witness(coin.position).unwrap(), (path, anchor));
+            assert_eq!(restored.witness(capsule.position).unwrap(), (path, anchor));
 
             let mut op = restored.add_operation(None, 2, 1_000).unwrap();
             let txid = block.transactions()[0].txid();
@@ -2193,8 +2205,8 @@ mod tests {
             assert_eq!(restored.scanned_height().unwrap(), None);
             assert_eq!(restored.tree_size().unwrap(), 0);
             assert_eq!(restored.balance().unwrap(), 0);
-            assert!(restored.witness(coin.position).is_err());
-            assert_eq!(indexed_position(&restored, &coin.nullifier), None);
+            assert!(restored.witness(capsule.position).is_err());
+            assert_eq!(indexed_position(&restored, &capsule.nullifier), None);
             assert_eq!(restored.current_receive_address().unwrap(), receiving);
             assert_eq!(
                 restored.operation(op.id).unwrap().status,
@@ -2205,14 +2217,14 @@ mod tests {
                 scan(&restored, block).unwrap();
             }
             let replayed = restored.unspent().unwrap().pop().unwrap();
-            assert_eq!(replayed.nullifier, coin.nullifier);
-            assert_ne!(replayed.position, coin.position);
-            assert!(restored.witness(coin.position).is_err());
+            assert_eq!(replayed.nullifier, capsule.nullifier);
+            assert_ne!(replayed.position, capsule.position);
+            assert!(restored.witness(capsule.position).is_err());
             let (path, replayed_anchor) = restored.witness(replayed.position).unwrap();
             assert_ne!(replayed_anchor, anchor);
             assert_eq!(replayed_anchor, replacement.header().commitment_root);
             assert_eq!(
-                path.root(replayed.coin.cmx().unwrap().inner()),
+                path.root(replayed.capsule.cmx().unwrap().inner()),
                 replay_tree.root()
             );
         }
@@ -2238,15 +2250,18 @@ mod tests {
                 naive.append(leaf).unwrap();
             }
         }
-        let coins = wallet.unspent().unwrap();
-        assert_eq!(coins.len(), 2);
-        let positions: Vec<u64> = coins.iter().map(|n| n.position).collect();
+        let capsules = wallet.unspent().unwrap();
+        assert_eq!(capsules.len(), 2);
+        let positions: Vec<u64> = capsules.iter().map(|n| n.position).collect();
         let (paths, anchor) = wallet.witnesses(&positions).unwrap();
         assert_eq!(anchor, Anchor::from_base(naive.root()));
         assert_eq!(anchor, wallet.anchor().unwrap());
-        for (coin, path) in coins.iter().zip(&paths) {
-            assert_eq!(path.root(coin.coin.cmx().unwrap().inner()), naive.root());
-            assert_eq!(*path, naive.path(coin.position).unwrap());
+        for (capsule, path) in capsules.iter().zip(&paths) {
+            assert_eq!(
+                path.root(capsule.capsule.cmx().unwrap().inner()),
+                naive.root()
+            );
+            assert_eq!(*path, naive.path(capsule.position).unwrap());
         }
         assert!(matches!(wallet.witness(99), Err(Error::NoWitness(99))));
         assert_eq!(wallet.tree_size().unwrap(), 6);
@@ -2496,7 +2511,7 @@ mod tests {
             let owned = scan.found.first().unwrap();
             let change = wallet
                 .keys
-                .address_for_coin(&owned.coin, owned.legacy_address)
+                .address_for_capsule(&owned.capsule, owned.legacy_address)
                 .unwrap();
             let current = wallet.current_receive_address().unwrap().unwrap();
             assert_ne!(change, before.1);
@@ -2714,6 +2729,46 @@ mod tests {
     }
 
     #[test]
+    fn ek_only_wallet_is_refused_before_capsule_rows_are_interpreted() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("ek-only.redb");
+        let mut rng = ChaCha20Rng::seed_from_u64(7204);
+        let wallet = Wallet::create(&path, &sk(7204), BlockHash::ZERO, &mut rng).unwrap();
+        let incompatible_row = [0xff; 17];
+        let tx = wallet.db.begin_write().unwrap();
+        {
+            let mut meta = tx.open_table(META).unwrap();
+            meta.insert(ADDRESS_KEY_SCHEME, [3u8].as_slice()).unwrap();
+            meta.remove(CAPSULE_INDEX_VERSION).unwrap();
+            tx.open_table(CAPSULES)
+                .unwrap()
+                .insert(0, incompatible_row.as_slice())
+                .unwrap();
+        }
+        tx.commit().unwrap();
+        drop(wallet);
+
+        assert!(matches!(
+            Wallet::open(&path, BlockHash::ZERO),
+            Err(Error::Corrupt("unsupported address key scheme"))
+        ));
+        let db = Database::open(&path).unwrap();
+        let tx = db.begin_read().unwrap();
+        let meta = tx.open_table(META).unwrap();
+        assert_eq!(meta.get(ADDRESS_KEY_SCHEME).unwrap().unwrap().value(), [3]);
+        assert!(meta.get(CAPSULE_INDEX_VERSION).unwrap().is_none());
+        assert_eq!(
+            tx.open_table(CAPSULES)
+                .unwrap()
+                .get(0)
+                .unwrap()
+                .unwrap()
+                .value(),
+            incompatible_row
+        );
+    }
+
+    #[test]
     fn versioned_wallet_does_not_guess_a_missing_allocation_counter() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("restore.redb");
@@ -2730,7 +2785,7 @@ mod tests {
     }
 
     #[test]
-    fn operations_persist_and_lock_coins_while_pending() {
+    fn operations_persist_and_lock_capsules_while_pending() {
         let mut rng = ChaCha20Rng::seed_from_u64(13);
         let (_dir, wallet) = temp_wallet(&sk(13), BlockHash::ZERO, &mut rng);
         let payment = Payment {
@@ -2804,7 +2859,7 @@ mod tests {
             .unspent()
             .unwrap()
             .into_iter()
-            .find(|n| n.coin.value().raw() == 8)
+            .find(|n| n.capsule.value().raw() == 8)
             .unwrap();
         let leaves = size_before..size_before + b1.transactions()[0].actions().len() as u64;
         assert!(

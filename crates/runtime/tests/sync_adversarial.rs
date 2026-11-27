@@ -540,7 +540,16 @@ async fn oversized_unique_data_request_is_disconnected_before_serving() {
         bytes[..4].copy_from_slice(&index.to_le_bytes());
         Inventory::Block(BlockHash::from_bytes(bytes))
     }));
-    peer.send(Message::GetData(items)).await;
+    // Header preflight may close the bounded stream before the full write finishes.
+    if let Err(error) = tokio::time::timeout(DEADLINE, peer.writer.send(&Message::GetData(items)))
+        .await
+        .expect("oversized request write timed out")
+    {
+        assert!(
+            matches!(&error, p2p::Error::Io(error) if error.kind() == std::io::ErrorKind::BrokenPipe),
+            "unexpected oversized request write error: {error}"
+        );
+    }
     tokio::time::timeout(DEADLINE, async {
         loop {
             match peer.reader.recv().await {

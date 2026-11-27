@@ -1,0 +1,224 @@
+# CI dependency feature cleanup
+
+This change removes unused dependency features that retained four RustSec
+warnings in `Cargo.lock`. It does not change transaction encodings, consensus,
+cryptographic algorithms, RandomX parameters, or the vendored RandomX C++ source.
+No advisory is ignored and the CI audit still denies warnings.
+
+## Source layout
+
+Registry packages live in the sibling repository at `../dependency/registry/`,
+including the locally patched bindgen source and its checksum. The RandomX path
+patch lives separately in `../dependency/patches/randomx-bindings-sys/`. Keep both
+groups when updating the independent dependency repository. Kryptos records the
+reviewed source commit in `DEPENDENCY_REV`; run
+`python3 scripts/setup_dependencies.py --check` from the Kryptos root to verify
+the prepared snapshot offline. The setup script normalizes older flat snapshots
+by relocating intact package directories, then applies the application-owned
+Halo2 source overlay described below. Publish a new dependency commit before
+updating the root pin to that revision.
+
+### Halo2 borrowed-evaluator overlay
+
+The application keeps `patches/halo2-proofs-borrowed-evaluator.patch` and its JSON
+metadata in its own repository. Normal setup applies this overlay
+to the pinned `halo2_proofs 0.3.5` registry package, including its Cargo vendor
+file checksums. `Cargo.lock` and `DEPENDENCY_REV` continue to identify the base
+dependency snapshot; the checked application patch supplies the reviewed source
+changes reproducibly without introducing another Cargo path dependency.
+
+Metadata records the patch SHA-256, package identity, and complete before/after
+SHA-256 values for every affected file. Setup verifies the payload, restricts
+its target list to the Halo2 package, and checks every source before writing.
+It also applies the patch in an isolated temporary Git tree and checks every
+declared output hash before touching the installed sources.
+It applies only to a complete known baseline and accepts a complete patched
+state without rewriting it. Unknown edits, mixed states, unsupported package
+versions, symlinks and unexpected patch targets fail closed. Unrelated local
+work is retained. `--check` only verifies the installed overlay and reports an
+unapplied overlay without installing it.
+
+Refresh the patch, metadata and vendor checksums together when changing this
+backend optimization or its base package. Exercise the local fixture tests with
+`python3 -m unittest discover -s scripts/tests -p test_setup_dependencies.py`.
+The [differential harness](../../scripts/benchmarks/halo2-buffer-validation/README.md)
+builds isolated baseline and optimized backends offline, checks real synthetic
+proofs byte for byte, and records per-process resources. See its
+[validation report](../reports/halo2-borrowed-evaluator-validation.md) for results
+and production-proof limits. Linux CI runs a small K9 compatibility comparison;
+larger synthetic memory measurements remain explicit developer runs. The
+unchanged stress fixture models the historical K18 ek-only experiment, not the
+restored K12 production circuit. Current Pallas production VK/proof/payment pins
+were reproduced separately; see the
+[restoration report](../reports/pallas-ownership-restoration.md).
+
+An applied overlay is a local change in the sibling dependency checkout, so the
+existing `--update` safety rule still requires a clean checkout before switching
+the pinned dependency revision.
+
+When applying or refreshing this registry-source overlay in an existing build
+tree, invalidate its cached Halo2 artifacts with `cargo clean -p halo2_proofs`
+before rebuilding. Cargo normally treats registry package sources as immutable.
+Fresh CI builds and the differential runner's isolated target directories do
+not reuse these artifacts.
+
+## Embedded Arti dependencies
+
+The workspace pins Arti client, service and supporting Tor crates to `=0.48.0`
+and Rust to 1.100.0. Selected Arti features are `tokio`, `native-tls`, `compression`,
+`onion-service-client`, `onion-service-service` and `vanguards`. Full vanguard mode
+is also selected at runtime. No daemon/SOCKS, bridge/PT or experimental PoW feature
+is enabled. The former `tokio-socks` dependency and strict-authentication patch
+have been removed from the active dependency graph, and the unused
+`dependency/tokio-socks` directory has been deleted.
+
+The Arti packages, `futures-util`, `fs-mistrust` and `safelog` use permissive
+`MIT OR Apache-2.0` licenses. The resolved workspace graph contains 589 packages including ten workspace crates.
+It also includes `option-ext` under
+MPL-2.0 and other documented upstream license expressions. `r-efi` offers
+`MIT OR Apache-2.0 OR LGPL-2.1-or-later`; this alternative license expression must
+not be reported as mandatory LGPL linkage. The graph does not include `equix`
+or `hashx` because `hs-pow-full` is disabled. Enabling that experimental feature
+would require reviewing its additional LGPL dependencies and distribution terms.
+
+Arti's native TLS backend uses OpenSSL development headers/pkg-config on Linux
+and platform TLS on macOS/Windows. CI installs Linux native prerequisites. Keep
+runtime shared libraries available when packaging binaries. New registry sources
+are vendored alongside existing packages without overwriting locally patched
+RandomX or bindgen sources. A dependency update must refresh `Cargo.lock`, vendor
+sources/checksums and the package-license review together. Do not run a vendor
+replacement that discards existing local patches.
+
+The migration's isolated API probe compiled successfully and workspace metadata
+resolved offline with an empty Cargo home, entirely from this repository. Final
+verification on 2026-11-16 with Rust 1.100.0 passed 545 workspace tests, with zero
+failures and nine ignored tests (two public-Tor exercises, six measurements and one fixed-base
+table generation test).
+Formatting, the source network guard, whitespace checks and Clippy passed; legacy
+Clippy warnings remain outside the new networking code. No fresh RustSec audit of
+this expanded graph was run. Dependency security updates for embedded Tor require
+a new application release.
+
+## Dependency validation on 2026-11-18
+
+The cached audit command failed with three vulnerabilities and two unmaintained
+dependency warnings:
+
+```sh
+cargo audit --deny warnings --no-fetch --db "$HOME/.cargo/advisory-db"
+```
+
+The advisory database was commit `02e2517f457a359fc6d3440ea4560c8ea188fee8`,
+dated 2026-11-15. Offline dependency-tree checks, including workspace
+`--all-features --target all`, established the following scope:
+
+| Package | Advisory | Scope and required update |
+| --- | --- | --- |
+| `crypto-bigint 0.5.5` | `RUSTSEC-2026-0387` | Timing variability; retained in the lockfile through inactive SSH elliptic-curve dependencies, absent from the selected build graph. Patched in >=0.7.6. |
+| `libsqlite3-sys 0.38.2` | `RUSTSEC-2026-0459` | Active through `tor-dirmgr` and `rusqlite`; patched crate >=0.39.0. Selected features link system SQLite, without `bundled`; review the system library separately. |
+| `rsa 0.9.10` | `RUSTSEC-2023-0071` | Active through Arti crypto/key-management dependencies; private-key timing advisory, patched in >=0.10.0. Application RSA private-key exposure was not established by this dependency review. |
+| `bincode 2.0.1` | `RUSTSEC-2025-0141` | Unmaintained; inactive optional lockfile dependency through `typed-index-collections`. No patched version listed. |
+| `paste 1.0.15` | `RUSTSEC-2024-0436` | Unmaintained proc macro active through Arti and supporting crates. No patched version listed. |
+
+The SQLite advisory concerns opening a database and sibling WAL written by a
+less trusted party. This host reports system SQLite 3.46.1, older than the
+advisory's fixed 3.54.0; distribution backports were not verified. The affected
+bundled source is also present in vendor, although not selected by this build.
+Fixed crate versions are unavailable in the current vendor tree. Updating them
+requires reviewing upstream migrations: current Arti dependencies constrain RSA
+to 0.9 and rusqlite below 0.41. The inactive elliptic-curve dependencies and
+unmaintained packages also require dependency maintenance.
+
+These findings block the configured `cargo audit --deny warnings` CI check and
+public-release readiness. No dependency updates or advisory suppressions were
+performed. Restricted network access blocked a fresh database fetch, and the
+automatic approval reviewer returned an account/API error for the escalation.
+The cached run also could not lock the crates.io index, so it provides neither
+current advisory coverage nor yanked-release coverage. A fresh online audit is
+still required after remediation.
+
+### Cached recheck on 2026-11-21
+
+`cargo audit --deny warnings --no-fetch --no-yanked` reproduced the same three
+vulnerabilities and two warnings against the November 15 advisory snapshot.
+Fetching a fresh snapshot failed because this environment could not resolve
+GitHub. The cached result neither checks yanked releases nor reflects advisories
+added after the snapshot. No dependencies or audit exclusions were changed.
+
+### Fresh online audit on 2026-11-21
+
+A subsequent online `cargo audit --deny warnings --db
+/tmp/kryptos-release-advisory-db` successfully fetched 1,555 advisories at commit
+`f291af9b1cc0d21dfcea1709d6b037963cef262b`, updated the crates.io index, and
+scanned all 589 locked packages. It exited with status 1: the same three
+vulnerabilities and **four** denied unmaintained warnings. In addition to
+`bincode` and `paste`, these include `chrono 0.4.45`
+(`RUSTSEC-2026-0543`) and `humantime 2.4.0` (`RUSTSEC-2026-0542`).
+`cargo tree --locked --offline -i humantime` confirms active Arti paths;
+`chrono` is absent from the default host dependency tree, which does not
+establish its absence on other targets or feature selections.
+
+This fresh online result supersedes the cached recheck for release status.
+The configured audit remains a release blocker. No dependencies, vendor sources,
+lockfile entries, or advisory exclusions were changed by this audit.
+
+## RandomX binding generation
+
+Keep bindgen 0.58.1 and enable only its `runtime` feature. The build script uses
+the Rust builder API and dynamic libclang, not bindgen's command-line parser,
+logging frontend, or PATH search for rustfmt. Disabling those default features
+removes clap 2, env_logger, ansi_term and atty from the lockfile. This closes
+`RUSTSEC-2021-0139`, `RUSTSEC-2024-0375` and `RUSTSEC-2021-0145` for this dependency
+graph without changing the generator version or native ABI.
+
+## RedDSA feature selection
+
+Keep reddsa 0.5.2 and select `alloc` and `zeroize` explicitly instead of its
+default `std` feature. `alloc` keeps the existing batch verification and
+multiscalar multiplication paths. `zeroize` remains enabled. Kryptos uses its
+own canonical signature/key bytes and maps RedDSA errors into its own error
+type; it does not need RedDSA's serde derives or `std::error::Error` implementation.
+
+In reddsa 0.5.2, `std` enables `serde`, whose weak optional FROST feature edge
+retains frost-core, postcard, heapless 0.7 and atomic-polyfill in the lockfile.
+Those FROST dependencies were not in Kryptos's active target build graph.
+Removing unused serde/std integration removes that dormant path and
+`RUSTSEC-2023-0089`. No signing or verification source is patched, and no package
+version is upgraded. The account/key derivation and network activation rules
+remain unchanged.
+
+## Verification
+
+Check generated RandomX binding declarations against the previous output,
+build the native dependency, and verify a published RandomX hash vector. Run
+the crypto tests to cover signatures, malformed inputs, batching and basepoints,
+then run the workspace checks with the committed lockfile. Run `cargo audit
+--deny warnings` against a freshly fetched advisory database, including yanked
+release checks. A no-fetch cached check is useful during development but does
+not replace that final online audit.
+
+The feature-only update passed `cargo check -p crypto -p chain --all-targets
+--offline` on Rust 1.90.0. Generated RandomX FFI declarations match the previous
+output; differences are formatting/trailing commas and a stale generated doc
+comment, not types or function signatures. The regression test
+`pow::tests::native_bindings_match_the_published_randomx_vectors` uses upstream
+`test_a` and `test_b` from `../dependency/patches/randomx-bindings-sys/randomx/src/tests/tests.cpp`
+(relative to the Kryptos repository root).
+
+A fresh `cargo audit --deny warnings` fetched 1,509 RustSec advisories and
+checked 214 locked packages successfully, including yanked-release checking.
+The advisory result is a point-in-time check; CI refreshes it on every audit
+run. The local bindgen 0.58.1 future-incompatibility fix and its vendor checksum must
+be preserved. A future generator update should recheck the ABI and RandomX
+vectors. Historical audit results above predate the embedded Arti graph; refresh
+RustSec rather than treating them as current coverage.
+
+## Unused vendor source cleanup
+
+The [vendor usage audit](../reports/vendor-usage-audit.md) identified 15 unused source
+directories by exact package identity, including obsolete versions. The authorized
+cleanup removed those directories (38.49 MiB of logical file bytes), retaining
+579 active vendor packages, platform-specific dependencies and local patches.
+Locked offline all-features resolution still contains 589 packages, including the
+ten workspace crates, with an unchanged dependency graph. The excluded fuzz
+workspace still requires a separate `libfuzzer-sys` vendoring step.

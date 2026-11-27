@@ -1,4 +1,4 @@
-//! Selecting coins and building a payment.
+//! Selecting capsules and building a payment.
 
 use std::collections::BTreeSet;
 
@@ -13,28 +13,28 @@ use rand_core::{CryptoRng, RngCore};
 use transaction_proof::ProvingKey;
 
 use crate::operations::{Operation, OperationStatus};
-use crate::scan::OwnedCoin;
+use crate::scan::OwnedCapsule;
 use crate::wallet::Wallet;
 use crate::{Error, Result};
 
-/// Picks the fewest largest coins covering `amount` for a transaction with
+/// Picks the fewest largest capsules covering `amount` for a transaction with
 /// `outputs` outputs (recipients plus change).
 ///
 /// # Errors
-/// Returns [`Error::InsufficientFunds`] when the coins cannot cover it,
+/// Returns [`Error::InsufficientFunds`] when the capsules cannot cover it,
 /// or a protocol error if the spends would exceed the largest class.
-pub fn select_coins<'a>(
-    unspent: &[&'a OwnedCoin],
+pub fn select_capsules<'a>(
+    unspent: &[&'a OwnedCapsule],
     amount: RawCoin,
     outputs: usize,
-) -> Result<Vec<&'a OwnedCoin>> {
-    let mut sorted: Vec<&OwnedCoin> = unspent.to_vec();
-    sorted.sort_by_key(|n| core::cmp::Reverse(n.coin.value().raw()));
+) -> Result<Vec<&'a OwnedCapsule>> {
+    let mut sorted: Vec<&OwnedCapsule> = unspent.to_vec();
+    sorted.sort_by_key(|n| core::cmp::Reverse(n.capsule.value().raw()));
     let mut chosen = Vec::new();
     let mut total = 0u64;
-    for coin in sorted {
-        chosen.push(coin);
-        total = total.saturating_add(coin.coin.value().raw());
+    for capsule in sorted {
+        chosen.push(capsule);
+        total = total.saturating_add(capsule.capsule.value().raw());
         action_class(chosen.len(), outputs)?;
         if total >= amount.raw() {
             return Ok(chosen);
@@ -56,33 +56,33 @@ fn action_class(spends: usize, outputs: usize) -> Result<usize> {
 }
 
 /// Selects inputs for one payment, excluding locked or insufficiently
-/// confirmed coins.
+/// confirmed capsules.
 fn plan<'a>(
-    unspent: &'a [OwnedCoin],
+    unspent: &'a [OwnedCapsule],
     payment: &Payment,
     fee: RawCoin,
     excluded: &[u64],
-    max_coin_height: u32,
-) -> Result<Vec<&'a OwnedCoin>> {
-    let refs: Vec<&OwnedCoin> = unspent
+    max_capsule_height: u32,
+) -> Result<Vec<&'a OwnedCapsule>> {
+    let refs: Vec<&OwnedCapsule> = unspent
         .iter()
-        .filter(|n| !excluded.contains(&n.position) && n.height <= max_coin_height)
+        .filter(|n| !excluded.contains(&n.position) && n.height <= max_capsule_height)
         .collect();
     let needed = payment.amount.checked_add(fee)?;
-    select_coins(&refs, needed, 2)
+    select_capsules(&refs, needed, 2)
 }
 
-/// Finds a stable coin selection and fee, accounting for fee bytes possibly
+/// Finds a stable capsule selection and fee, accounting for fee bytes possibly
 /// requiring one more input and therefore a larger action class.
 fn plan_with_default_fee<'a>(
-    unspent: &'a [OwnedCoin],
+    unspent: &'a [OwnedCapsule],
     payment: &Payment,
     excluded: &[u64],
-    max_coin_height: u32,
-) -> Result<(Vec<&'a OwnedCoin>, RawCoin)> {
+    max_capsule_height: u32,
+) -> Result<(Vec<&'a OwnedCapsule>, RawCoin)> {
     let mut fee = RawCoin::ZERO;
     for _ in 0..=protocol::consensus::ACTION_CLASSES.len() {
-        let chosen = plan(unspent, payment, fee, excluded, max_coin_height)?;
+        let chosen = plan(unspent, payment, fee, excluded, max_capsule_height)?;
         let actions = action_class(chosen.len(), 2)?;
         let required = Transaction::default_fee_for_actions(actions)?;
         if required == fee {
@@ -104,12 +104,12 @@ pub struct Payment {
     pub amount: RawCoin,
 }
 
-/// A built transaction and the coins it spends.
+/// A built transaction and the capsules it spends.
 #[derive(Clone, Debug)]
 pub struct Built {
     /// The transaction, proved and signed.
     pub transaction: Transaction,
-    /// Positions of the coins it spends, to set aside until it is mined.
+    /// Positions of the capsules it spends, to set aside until it is mined.
     pub spent: Vec<u64>,
 }
 
@@ -117,8 +117,8 @@ pub struct Built {
 ///
 /// An identical recipient and amount identify a retry, even after confirmation.
 /// Set `new_payment` only for an intentional additional payment. The build
-/// callback must honor the excluded coin positions and must never broadcast.
-/// Coin selection, proving and recording are serialized for this wallet; the
+/// callback must honor the excluded capsule positions and must never broadcast.
+/// Capsule selection, proving and recording are serialized for this wallet; the
 /// lock is released before this function returns, before any network operation.
 /// A recorded transaction is always returned unchanged, including after expiry.
 ///
@@ -216,7 +216,7 @@ pub fn prepare_payment_operation(
 }
 
 fn reserved_payment_positions(wallet: &Wallet) -> Result<Vec<u64>> {
-    let coins = wallet.coins()?;
+    let capsules = wallet.capsules()?;
     let mut positions: BTreeSet<_> = wallet.locked_positions()?.into_iter().collect();
     for operation in wallet
         .operations()?
@@ -235,11 +235,11 @@ fn reserved_payment_positions(wallet: &Wallet) -> Result<Vec<u64>> {
             {
                 return Err(Error::Corrupt("saved payment transaction/status mismatch"));
             }
-            // A reorganization may move an input coin to another tree position.
+            // A reorganization may move an input capsule to another tree position.
             // Nullifiers remain stable; keep both old and reconstructed locks.
-            for coin in &coins {
-                if transaction.nullifiers().any(|nf| nf == &coin.nullifier) {
-                    positions.insert(coin.position);
+            for capsule in &capsules {
+                if transaction.nullifiers().any(|nf| nf == &capsule.nullifier) {
+                    positions.insert(capsule.position);
                 }
             }
         }
@@ -247,7 +247,7 @@ fn reserved_payment_positions(wallet: &Wallet) -> Result<Vec<u64>> {
     Ok(positions.into_iter().collect())
 }
 
-/// Builds `payment` from the wallet's unspent coins, returning change to
+/// Builds `payment` from the wallet's unspent capsules, returning change to
 /// a newly reserved diversified address. The anchor is the wallet's current tree root, so
 /// the wallet must be scanned up to a recent block first.
 ///
@@ -270,15 +270,15 @@ pub fn build_payment_with_options(
     pk: &ProvingKey,
     branch: BranchId,
     excluded: &[u64],
-    max_coin_height: u32,
+    max_capsule_height: u32,
     rng: &mut (impl RngCore + CryptoRng),
 ) -> Result<Built> {
-    let unspent = spendable_coins(wallet)?;
-    let (chosen, fee) = plan_with_default_fee(&unspent, &payment, excluded, max_coin_height)?;
+    let unspent = spendable_capsules(wallet)?;
+    let (chosen, fee) = plan_with_default_fee(&unspent, &payment, excluded, max_capsule_height)?;
     build_selected(wallet, payment, fee, &chosen, pk, branch, rng)
 }
 
-fn spendable_coins(wallet: &Wallet) -> Result<Vec<OwnedCoin>> {
+fn spendable_capsules(wallet: &Wallet) -> Result<Vec<OwnedCapsule>> {
     wallet.unspent()
 }
 
@@ -286,7 +286,7 @@ fn build_selected(
     wallet: &Wallet,
     payment: Payment,
     fee: RawCoin,
-    chosen: &[&OwnedCoin],
+    chosen: &[&OwnedCapsule],
     pk: &ProvingKey,
     branch: BranchId,
     rng: &mut (impl RngCore + CryptoRng),
@@ -299,8 +299,8 @@ fn build_selected(
     let mut builder = Builder::new(anchor);
     let mut total = 0u64;
     for (owned, path) in chosen.iter().zip(paths) {
-        builder.add_spend(SpendInfo::new(sk.clone(), owned.coin.clone(), path))?;
-        total = total.saturating_add(owned.coin.value().raw());
+        builder.add_spend(SpendInfo::new(sk.clone(), owned.capsule.clone(), path))?;
+        total = total.saturating_add(owned.capsule.value().raw());
     }
     builder.add_output(OutputInfo::new(payment.recipient, payment.amount))?;
     let change = total
@@ -323,7 +323,7 @@ mod tests {
     use crypto::keys::SpendingKey;
     use crypto::pallas;
     use protocol::amount::RawCoin;
-    use protocol::coin::{Coin, RandomSeed, Rho};
+    use protocol::capsule::{Capsule, RandomSeed, Rho};
     use protocol::nullifier::Nullifier;
     use rand::SeedableRng;
     use rand_chacha::ChaCha20Rng;
@@ -339,7 +339,7 @@ mod tests {
         use crypto::encoding::ENCODED_LEN;
         use protocol::action::{ACTION_BODY_LEN, ACTION_LEN};
         use protocol::consensus::{TRANSFER_KIND, TX_VERSION};
-        use protocol::encryption::ENCRYPTED_COIN_VERSION;
+        use protocol::encryption::ENCRYPTED_CAPSULE_VERSION;
         use protocol::transaction::{ACTION_PROOF_MAGIC, TRANSACTION_HEADER_LEN};
 
         let actions = 2;
@@ -350,7 +350,7 @@ mod tests {
         bytes[TRANSACTION_HEADER_LEN - 1] = u8::try_from(actions).unwrap();
         for index in 0..actions {
             bytes[TRANSACTION_HEADER_LEN + index * ACTION_BODY_LEN + 4 * ENCODED_LEN] =
-                ENCRYPTED_COIN_VERSION;
+                ENCRYPTED_CAPSULE_VERSION;
         }
         let proof = TRANSACTION_HEADER_LEN + actions * ACTION_LEN;
         bytes[proof..proof + ACTION_PROOF_MAGIC.len()].copy_from_slice(ACTION_PROOF_MAGIC);
@@ -368,27 +368,27 @@ mod tests {
     }
 
     #[test]
-    fn payment_reservations_follow_stable_nullifiers_when_reorg_moves_coin_positions() {
+    fn payment_reservations_follow_stable_nullifiers_when_reorg_moves_capsule_positions() {
         use protocol::compact::{CompactAction, CompactBlock};
-        use protocol::encryption::{encrypt_coin, COMPACT_COIN_LEAD};
+        use protocol::encryption::{encrypt_capsule, COMPACT_CAPSULE_LEAD};
         use protocol::transaction::TRANSACTION_HEADER_LEN;
 
         fn received_action(address: &KryptosAddress, marker: u64) -> CompactAction {
             let mut rng = ChaCha20Rng::seed_from_u64(marker);
             let nullifier = Nullifier::from_base(&pallas::Base::from(marker));
-            let coin = Coin::new(
+            let capsule = Capsule::new(
                 *address.diversifier(),
                 *address.pk_d(),
                 RawCoin::from_raw(1_000_000).unwrap(),
                 Rho::from_nullifier(&nullifier).unwrap(),
                 RandomSeed::random(&mut rng),
             );
-            let encrypted = encrypt_coin(&coin, address.kem_key(), &mut rng).unwrap();
-            let mut enc_lead = [0; COMPACT_COIN_LEAD];
-            enc_lead.copy_from_slice(&encrypted.enc_ciphertext()[..COMPACT_COIN_LEAD]);
+            let encrypted = encrypt_capsule(&capsule, address.kem_key(), &mut rng).unwrap();
+            let mut enc_lead = [0; COMPACT_CAPSULE_LEAD];
+            enc_lead.copy_from_slice(&encrypted.enc_ciphertext()[..COMPACT_CAPSULE_LEAD]);
             CompactAction {
                 nullifier,
-                cmx: coin.cmx().unwrap(),
+                cmx: capsule.cmx().unwrap(),
                 kem_ciphertext: encrypted.kem_ciphertext().clone(),
                 enc_lead,
             }
@@ -536,7 +536,7 @@ mod tests {
     }
 
     #[test]
-    fn concurrent_additional_payments_observe_durable_coin_reservations() {
+    fn concurrent_additional_payments_observe_durable_capsule_reservations() {
         let directory = tempfile::tempdir().unwrap();
         let wallet = payment_wallet(&directory.path().join("wallet.redb"));
         let payment = pay(wallet.keys(), 789);
@@ -633,8 +633,8 @@ mod tests {
         assert_eq!(wallet.locked_positions().unwrap(), vec![1]);
     }
 
-    fn owned(rng: &mut ChaCha20Rng, keys: &WalletKeys, value: u64, position: u32) -> OwnedCoin {
-        let coin = Coin::new(
+    fn owned(rng: &mut ChaCha20Rng, keys: &WalletKeys, value: u64, position: u32) -> OwnedCapsule {
+        let capsule = Capsule::new(
             *keys.default_address().unwrap().diversifier(),
             *keys.default_address().unwrap().pk_d(),
             RawCoin::from_raw(value).unwrap(),
@@ -642,9 +642,9 @@ mod tests {
             RandomSeed::random(rng),
         );
         let nullifier = Nullifier::from_base(&pallas::Base::from(u64::from(position)));
-        OwnedCoin {
+        OwnedCapsule {
             legacy_address: false,
-            coin,
+            capsule,
             position: u64::from(position),
             nullifier,
             height: 1,
@@ -655,28 +655,28 @@ mod tests {
     }
 
     #[test]
-    fn selection_prefers_large_coins_without_a_fee() {
+    fn selection_prefers_large_capsules_without_a_fee() {
         let mut rng = ChaCha20Rng::seed_from_u64(1);
         let keys = WalletKeys::from_spending_key(SpendingKey::random(&mut rng)).unwrap();
-        let coins = [
+        let capsules = [
             owned(&mut rng, &keys, 100, 0),
             owned(&mut rng, &keys, 5_000_000, 1),
             owned(&mut rng, &keys, 3_000_000, 2),
         ];
-        let refs: Vec<&OwnedCoin> = coins.iter().collect();
-        let chosen = select_coins(&refs, RawCoin::from_raw(4_000_000).unwrap(), 2).unwrap();
-        assert_eq!(chosen.len(), 1, "the largest coin covers the amount");
+        let refs: Vec<&OwnedCapsule> = capsules.iter().collect();
+        let chosen = select_capsules(&refs, RawCoin::from_raw(4_000_000).unwrap(), 2).unwrap();
+        assert_eq!(chosen.len(), 1, "the largest capsule covers the amount");
         assert_eq!(chosen[0].position, 1);
 
-        let chosen = select_coins(&refs, RawCoin::from_raw(6_000_000).unwrap(), 2).unwrap();
-        assert_eq!(chosen.len(), 2, "two coins needed");
+        let chosen = select_capsules(&refs, RawCoin::from_raw(6_000_000).unwrap(), 2).unwrap();
+        assert_eq!(chosen.len(), 2, "two capsules needed");
 
-        let err = select_coins(&refs, RawCoin::from_raw(100_000_000).unwrap(), 2).unwrap_err();
+        let err = select_capsules(&refs, RawCoin::from_raw(100_000_000).unwrap(), 2).unwrap_err();
         assert!(matches!(err, Error::InsufficientFunds { .. }));
 
         // Three recipients plus change need the four-action class even
-        // from one coin.
-        let chosen = select_coins(&refs, RawCoin::from_raw(1_000).unwrap(), 4).unwrap();
+        // from one capsule.
+        let chosen = select_capsules(&refs, RawCoin::from_raw(1_000).unwrap(), 4).unwrap();
         assert_eq!(chosen.len(), 1);
     }
 
@@ -688,29 +688,36 @@ mod tests {
     }
 
     #[test]
-    fn single_payment_selection_uses_fewest_largest_coins() {
+    fn single_payment_selection_uses_fewest_largest_capsules() {
         let mut rng = ChaCha20Rng::seed_from_u64(2);
         let keys = WalletKeys::from_spending_key(SpendingKey::random(&mut rng)).unwrap();
-        let coins: Vec<OwnedCoin> = (0..6)
+        let capsules: Vec<OwnedCapsule> = (0..6)
             .map(|i| owned(&mut rng, &keys, 1_000_000, i))
             .collect();
 
-        let one = plan(&coins, &pay(&keys, 500_000), RawCoin::ZERO, &[], u32::MAX).unwrap();
+        let one = plan(
+            &capsules,
+            &pay(&keys, 500_000),
+            RawCoin::ZERO,
+            &[],
+            u32::MAX,
+        )
+        .unwrap();
         assert_eq!(one.len(), 1);
     }
 
     #[test]
-    fn selection_skips_excluded_and_unconfirmed_coins() {
+    fn selection_skips_excluded_and_unconfirmed_capsules() {
         let mut rng = ChaCha20Rng::seed_from_u64(3);
         let keys = WalletKeys::from_spending_key(SpendingKey::random(&mut rng)).unwrap();
-        let mut coins: Vec<OwnedCoin> = (0..2)
+        let mut capsules: Vec<OwnedCapsule> = (0..2)
             .map(|i| owned(&mut rng, &keys, 1_000_000, i))
             .collect();
-        coins[1].height = 10;
+        capsules[1].height = 10;
         let payment = pay(&keys, 1_500_000);
-        assert!(plan(&coins, &payment, RawCoin::ZERO, &[], u32::MAX).is_ok());
+        assert!(plan(&capsules, &payment, RawCoin::ZERO, &[], u32::MAX).is_ok());
         for (excluded, max_height) in [(&[0][..], u32::MAX), (&[][..], 9)] {
-            let err = plan(&coins, &payment, RawCoin::ZERO, excluded, max_height).unwrap_err();
+            let err = plan(&capsules, &payment, RawCoin::ZERO, excluded, max_height).unwrap_err();
             assert!(matches!(err, Error::InsufficientFunds { .. }));
         }
     }

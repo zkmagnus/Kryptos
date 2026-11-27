@@ -249,6 +249,19 @@ mod tests {
     }
 
     #[test]
+    fn raw_encoding_contains_both_ownership_parts_and_the_encryption_key() {
+        let addr = address(27);
+        let raw = addr.to_bytes();
+        assert_eq!(ADDRESS_LEN, 11 + 32 + KEM_ENCAPSULATION_KEY_LEN);
+        let (diversifier, rest) = raw.split_at(DIVERSIFIER_LEN);
+        let (pk_d, kem_key) = rest.split_at(ENCODED_LEN);
+        assert_eq!(diversifier, addr.diversifier().as_bytes());
+        assert_eq!(pk_d, addr.pk_d().to_bytes());
+        assert_eq!(kem_key, addr.kem_key().to_bytes());
+        assert!(KryptosAddress::from_bytes(&addr.kem_key().to_bytes()).is_err());
+    }
+
+    #[test]
     fn encodable_matches_raw_encoding() {
         let addr = address(9);
         assert_eq!(addr.to_vec(), addr.to_bytes().to_vec());

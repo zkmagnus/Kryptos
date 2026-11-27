@@ -317,7 +317,7 @@ mod tests {
         let hex = crypto::encoding::to_hex(&digest);
         assert_eq!(
             hex, PINNED_VK_HASH,
-            "verifying key changed; see docs/circuit.md before updating"
+            "verifying key changed; see docs/protocol/circuit.md before updating"
         );
     }
 
@@ -356,7 +356,7 @@ mod tests {
         assert!(envelope.as_bytes().starts_with(b"RHA1"));
         let decoded = ActionProofEnvelope::from_bytes(envelope.as_bytes().to_vec()).unwrap();
         assert_eq!(decoded.proof().unwrap(), proof);
-        for old in [b"RHV1", b"RHV2"] {
+        for old in [b"RHA2", b"RHV1", b"RHV2"] {
             let mut bytes = envelope.as_bytes().to_vec();
             bytes[..old.len()].copy_from_slice(old);
             assert!(matches!(

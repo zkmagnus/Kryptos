@@ -9,12 +9,12 @@
 /// The current private transaction circuit backend.
 pub mod halo2 {
     pub use circuit::action::{
-        ActionCircuit, ActionWitness, CoinWitness, PublicInputs, SpendWitness, K,
+        ActionCircuit, ActionWitness, CapsuleWitness, PublicInputs, SpendWitness, K,
     };
     pub use circuit::{Error, Fp};
 }
 
-pub use halo2::{ActionWitness, CoinWitness, Error, Fp, PublicInputs, SpendWitness};
+pub use halo2::{ActionWitness, CapsuleWitness, Error, Fp, PublicInputs, SpendWitness};
 
 /// Version of the circuit adapter API, not the consensus version.
-pub const API_VERSION: u16 = 1;
+pub const API_VERSION: u16 = 2;

@@ -260,8 +260,7 @@ pub enum Command {
         /// prompted. A fresh phrase is generated and printed if not given.
         #[arg(long, requires = "restore_through")]
         phrase: bool,
-        /// Highest new-scheme address index to recover, inclusive (0..4095).
-        /// Use zero for legacy-only recovery; all legacy addresses are scanned.
+        /// Highest address index to recover, inclusive (0..4095).
         /// Required when restoring a phrase/key; scan costs grow with this range.
         #[arg(long, value_parser = clap::value_parser!(u64).range(0..4096))]
         restore_through: Option<u64>,
@@ -536,12 +535,12 @@ async fn balance(wallet: &WalletArgs, rpc: &RpcArgs, light: bool) -> Result<()> 
     let _network = network_of(&genesis)?;
     let wallet = open_wallet(wallet, genesis)?;
     let scanned = sync_wallet(&mut client, &wallet, light).await?;
-    for coin in wallet.unspent()? {
+    for capsule in wallet.unspent()? {
         println!(
-            "coin at height {} position {}: {}",
-            coin.height,
-            coin.position,
-            coin.coin.value().raw()
+            "capsule at height {} position {}: {}",
+            capsule.height,
+            capsule.position,
+            capsule.capsule.value().raw()
         );
     }
     println!("scanned to height {scanned}, balance {}", wallet.balance()?);
@@ -569,24 +568,7 @@ async fn send(
     drop(client);
     let branch = params.branch_at(next_height(scanned)?);
     let payment = Payment { recipient, amount };
-    let operation = prepare_payment_operation(
-        &wallet,
-        payment.clone(),
-        new_payment,
-        crate::now(),
-        |excluded| {
-            let pk = ProvingKey::build().map_err(protocol::Error::from)?;
-            build_payment_with_options(
-                &wallet,
-                payment,
-                &pk,
-                branch,
-                excluded,
-                u32::MAX,
-                &mut rand::rngs::OsRng,
-            )
-        },
-    )?;
+    let operation = prepare_wallet_payment(&wallet, payment, branch, new_payment)?;
     let transaction = saved_payment_transaction(&operation)?;
     println!(
         "saved payment operation {} transaction {} (fee {} raw units)",
@@ -603,6 +585,33 @@ async fn send(
     let txid = submit_saved_payment(&mut client, &wallet, operation).await?;
     println!("payment transaction {txid}");
     Ok(())
+}
+
+/// Prepares or recovers a payment using the persistent wallet journal.
+pub(crate) fn prepare_wallet_payment(
+    wallet: &Wallet,
+    payment: Payment,
+    branch: BranchId,
+    new_payment: bool,
+) -> Result<Operation> {
+    Ok(prepare_payment_operation(
+        wallet,
+        payment.clone(),
+        new_payment,
+        crate::now(),
+        |excluded| {
+            let pk = ProvingKey::build().map_err(protocol::Error::from)?;
+            build_payment_with_options(
+                wallet,
+                payment,
+                &pk,
+                branch,
+                excluded,
+                u32::MAX,
+                &mut rand::rngs::OsRng,
+            )
+        },
+    )?)
 }
 
 async fn retry_send(wallet: &WalletArgs, id: u64, rpc: &RpcArgs) -> Result<()> {
@@ -854,7 +863,7 @@ fn payment_error(operation: &Operation, error: Error) -> Error {
     }
 }
 
-fn saved_payment_transaction(operation: &Operation) -> Result<Transaction> {
+pub(crate) fn saved_payment_transaction(operation: &Operation) -> Result<Transaction> {
     let bytes = operation.transaction.as_deref().ok_or_else(|| {
         Error::Argument(
             "no recorded signed payment; rerun the original send to finish building".into(),
@@ -874,7 +883,7 @@ fn saved_payment_transaction(operation: &Operation) -> Result<Transaction> {
 // Every request uses a transaction already committed together with its input
 // reservations. An unknown status, expired anchor or rejected submit never
 // authorizes building another payment or releasing its reservations.
-async fn submit_saved_payment(
+pub(crate) async fn submit_saved_payment(
     client: &mut impl Control,
     wallet: &Wallet,
     operation: Operation,
@@ -1035,10 +1044,7 @@ fn create_wallet(
         .end
         .checked_sub(1)
         .ok_or_else(|| Error::Argument("wallet address scan range is empty".into()))?;
-    println!(
-        "scan_address_indices: {}..={} (plus all legacy addresses)",
-        range.start, last_index
-    );
+    println!("scan_address_indices: {}..={}", range.start, last_index);
     println!("next_address_index: {}", range.end);
     println!("birthday_height: {}", created.birthday_height()?);
     match receiving {
@@ -1332,7 +1338,7 @@ async fn fetch_scan_checkpoint(
 }
 
 /// The genesis hash, over the cheap `hash` request.
-async fn fetch_genesis(client: &mut impl Control) -> Result<BlockHash> {
+pub(crate) async fn fetch_genesis(client: &mut impl Control) -> Result<BlockHash> {
     fetch_hash(client, 0)
         .await?
         .ok_or_else(|| Error::Argument("node has no genesis".into()))
@@ -1418,7 +1424,7 @@ mod tests {
         use crypto::encoding::ENCODED_LEN;
         use protocol::action::{ACTION_BODY_LEN, ACTION_LEN};
         use protocol::consensus::{TRANSFER_KIND, TX_VERSION};
-        use protocol::encryption::ENCRYPTED_COIN_VERSION;
+        use protocol::encryption::ENCRYPTED_CAPSULE_VERSION;
         use protocol::transaction::{ACTION_PROOF_MAGIC, TRANSACTION_HEADER_LEN};
         // Dummy authorization, only for journal/transport recovery tests.
         let mut bytes = vec![0; Transaction::encoded_len_for_actions(2).unwrap()];
@@ -1427,7 +1433,7 @@ mod tests {
         bytes[TRANSACTION_HEADER_LEN - 1] = 2;
         for index in 0..2 {
             bytes[TRANSACTION_HEADER_LEN + index * ACTION_BODY_LEN + 4 * ENCODED_LEN] =
-                ENCRYPTED_COIN_VERSION;
+                ENCRYPTED_CAPSULE_VERSION;
         }
         let proof = TRANSACTION_HEADER_LEN + 2 * ACTION_LEN;
         bytes[proof..proof + ACTION_PROOF_MAGIC.len()].copy_from_slice(ACTION_PROOF_MAGIC);
@@ -1848,7 +1854,7 @@ mod tests {
 
         fn call(&mut self, line: &str) -> impl std::future::Future<Output = Result<String>> {
             std::future::ready((|| {
-                // Invariant: no note scanning or database update between requests.
+                // Invariant: no capsule scanning or database update between requests.
                 assert_eq!(self.wallet.next_height().unwrap(), self.expected_next);
                 if line == "status" {
                     return Ok(format!("height={}", self.blocks.len().saturating_sub(1)));
@@ -1960,7 +1966,8 @@ mod tests {
                 commitment[0] = 1;
                 old_tree
                     .append(
-                        &protocol::coin::ExtractedCoinCommitment::from_bytes(&commitment).unwrap(),
+                        &protocol::capsule::ExtractedCapsuleCommitment::from_bytes(&commitment)
+                            .unwrap(),
                     )
                     .unwrap();
                 let old_base = protocol::block::empty_header(1, first.hash(), old_tree.root());

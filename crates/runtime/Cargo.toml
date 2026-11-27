@@ -14,6 +14,10 @@ path = "src/main.rs"
 name = "kryptoscan"
 path = "src/bin/kryptoscan.rs"
 
+[[bin]]
+name = "kryptos-wallet-api"
+path = "src/bin/kryptos-wallet-api.rs"
+
 [dependencies]
 crypto.workspace = true
 transaction-proof.workspace = true

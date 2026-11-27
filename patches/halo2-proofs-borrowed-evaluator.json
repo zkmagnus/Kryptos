@@ -1,0 +1,33 @@
+{
+  "package": {
+    "name": "halo2_proofs",
+    "version": "0.3.5"
+  },
+  "patch_sha256": "e8bdcfbfaa4e69fb48531412bfbbba1fed3db13da415ec1826a00e895cc42fbc",
+  "files": {
+    "registry/halo2_proofs/.cargo-checksum.json": {
+      "before_sha256": "f854a7b444a76f099ba2949fc43f011cfe420f92aa54e5d46e1b1c6b704d9121",
+      "after_sha256": "d07943634d02c5dcfe9eb46e7b5991e427c4c30ac2b0f832ce0945f6822eccce"
+    },
+    "registry/halo2_proofs/src/plonk/lookup/prover.rs": {
+      "before_sha256": "3750b7080287e1b818a50b7752c319ddb82ae0800ce7c5b8860fcc996e4b0755",
+      "after_sha256": "6435c7c2f57500da4530f5ca051d82518ec5c5e5dc53772a38e818b0511afd06"
+    },
+    "registry/halo2_proofs/src/plonk/permutation/prover.rs": {
+      "before_sha256": "24121fafae11b939a9ab8fe8a7bb30109b52a60824e514744cef2eac51358a7b",
+      "after_sha256": "daf6eb0fc8e81c6ba5d05a1790ed5b1a2ec273d8529af8d5e69d9b6925599c91"
+    },
+    "registry/halo2_proofs/src/plonk/prover.rs": {
+      "before_sha256": "44eba7c114b1cca0b5b266d8fe8a2fc7d0a2d09a453914b816d1124f87cda0ac",
+      "after_sha256": "97d654d0bdaacb66915d6d25fec404ece68c4e2db3a9502a643189799b489b86"
+    },
+    "registry/halo2_proofs/src/plonk/vanishing/prover.rs": {
+      "before_sha256": "bea9581f93d9a5ac55dbe3aac703a92ab45b878e6cdb2ce7b85db5749892ca6e",
+      "after_sha256": "46dd52175df3c70d7007603310c7158b0236abbdede0b8232ee6fe7908c17b6f"
+    },
+    "registry/halo2_proofs/src/poly/evaluator.rs": {
+      "before_sha256": "8fe4a7ae0b148ff3adeed35f8dcaffc655a06a8fb65bb1f1ea4e65ba0421d73b",
+      "after_sha256": "52783c3ac782cf5b487a9756165456bf0da2841fc6a462f076712f59f6263821"
+    }
+  }
+}

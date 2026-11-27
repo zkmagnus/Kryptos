@@ -841,7 +841,7 @@ pub(crate) mod tests {
         use crypto::encoding::ENCODED_LEN;
         use protocol::action::{ACTION_BODY_LEN, ACTION_LEN};
         use protocol::consensus::{TRANSFER_KIND, TX_VERSION};
-        use protocol::encryption::ENCRYPTED_COIN_VERSION;
+        use protocol::encryption::ENCRYPTED_CAPSULE_VERSION;
         use protocol::transaction::{ACTION_PROOF_MAGIC, TRANSACTION_HEADER_LEN};
 
         let mut bytes = vec![0; Transaction::encoded_len_for_actions(actions).unwrap()];
@@ -849,8 +849,9 @@ pub(crate) mod tests {
         bytes[1] = TRANSFER_KIND;
         bytes[TRANSACTION_HEADER_LEN - 1] = u8::try_from(actions).unwrap();
         for index in 0..actions {
-            let encrypted_coin = TRANSACTION_HEADER_LEN + index * ACTION_BODY_LEN + 4 * ENCODED_LEN;
-            bytes[encrypted_coin] = ENCRYPTED_COIN_VERSION;
+            let encrypted_capsule =
+                TRANSACTION_HEADER_LEN + index * ACTION_BODY_LEN + 4 * ENCODED_LEN;
+            bytes[encrypted_capsule] = ENCRYPTED_CAPSULE_VERSION;
         }
         let proof = TRANSACTION_HEADER_LEN + actions * ACTION_LEN;
         bytes[proof..proof + ACTION_PROOF_MAGIC.len()].copy_from_slice(ACTION_PROOF_MAGIC);

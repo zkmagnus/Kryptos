@@ -33,11 +33,17 @@ do not deploy incompatible rules under an existing revision.
 
 ## Current security boundaries
 
-- ML-KEM establishes keys for coin-payload encryption. The proof system and
+- ML-KEM establishes keys for capsule-payload encryption. The proof system and
   spending authorization are not fully post-quantum.
-- New addresses derive separate ML-KEM keys. Legacy addresses still share a
-  linkable key, and using the same address again still reveals address reuse.
-  See [the address derivation and recovery design](docs/diversified-ml-kem-addresses.md).
+- Capsule ownership is proved through the Pallas diversified transmission
+  key relation. ML-KEM key generation is outside the proof circuit and does not
+  establish spending authority. A full viewing key supports bounded scanning
+  without granting the spend-authorizing key.
+- New composite addresses derive separate ML-KEM keys. Historical shared-key
+  addresses retain their linkable key, and using the same address again still
+  reveals address reuse. The current wallet does not recover shared-key legacy
+  address schemes or the reverted ek-only format.
+  See [the address derivation and recovery design](docs/wallet/diversified-ml-kem-addresses.md).
   Scanning cost grows with the number of address keys times the number of
   outputs; the wallet applies a local bound and needs an explicit recovery range.
 - Wallet files and JSON backups currently contain plaintext secrets. Unix
@@ -47,7 +53,7 @@ do not deploy incompatible rules under an existing revision.
   onion service. The node does not expose an HTTP/JSON-RPC endpoint.
 - Network transport encryption and transaction relay do not guarantee anonymity
   against all traffic analysis. Review the documented scan-timing limitations
-  in [the audit-fix notes](docs/crypto-audit-fixes.md).
+  in [the audit-fix notes](docs/reports/crypto-audit-fixes.md).
 
-See [operations and release readiness](docs/operations.md) for deployment
+See [operations and release readiness](docs/guides/operations.md) for deployment
 boundaries, current verification blockers, and review requirements.

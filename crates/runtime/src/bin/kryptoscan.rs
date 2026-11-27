@@ -27,7 +27,7 @@ struct Args {
     wallet: Option<PathBuf>,
     #[arg(long)]
     light: bool,
-    /// Print each coin found while scanning.
+    /// Print each capsule found while scanning.
     #[arg(long)]
     verbose: bool,
 }
@@ -80,16 +80,16 @@ fn run(args: Args) -> runtime::Result<()> {
             wallet.scan(&block)?;
         }
         if args.verbose {
-            for coin in wallet
-                .coins()?
+            for capsule in wallet
+                .capsules()?
                 .into_iter()
-                .filter(|coin| coin.height == height && coin.txid.is_some())
+                .filter(|capsule| capsule.height == height && capsule.txid.is_some())
             {
                 println!(
-                    "found coin: height={} position={} value={}",
-                    coin.height,
-                    coin.position,
-                    coin.coin.value().raw()
+                    "found capsule: height={} position={} value={}",
+                    capsule.height,
+                    capsule.position,
+                    capsule.capsule.value().raw()
                 );
             }
         }
@@ -103,7 +103,7 @@ fn run(args: Args) -> runtime::Result<()> {
         tip.height.saturating_add(1).saturating_sub(start)
     );
     println!("balance: {} raw", wallet.balance()?);
-    println!("unspent coins: {}", wallet.unspent()?.len());
+    println!("unspent capsules: {}", wallet.unspent()?.len());
     Ok(())
 }
 

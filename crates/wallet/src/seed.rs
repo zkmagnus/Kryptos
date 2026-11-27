@@ -1,14 +1,14 @@
-//! BIP 39 seed phrases on top of the ZIP 32 style derivation.
+//! BIP 39 seed phrases on top of Kryptos's ZIP 32-inspired derivation.
 //!
 //! A phrase is 24 English words carrying 256 bits of entropy. The BIP 39
 //! seed is derived from it with the standard empty BIP 39 passphrase, and the account
 //! spending key is `m / 32' / 1' / account'` of that seed as in
-//! [`crypto::rip1`]. The phrase is the backup: anyone holding it
+//! [`crypto::kryptos_hd`]. The phrase is the backup: anyone holding it
 //! holds every account.
 
 use bip39::{Language, Mnemonic};
 use crypto::keys::SpendingKey;
-use crypto::rip1::ExtendedSpendingKey;
+use crypto::kryptos_hd::ExtendedSpendingKey;
 use rand_core::{CryptoRng, RngCore};
 use zeroize::Zeroizing;
 
@@ -82,7 +82,7 @@ impl SeedPhrase {
 #[cfg(test)]
 mod tests {
     use crypto::encoding::to_hex;
-    use crypto::rip1::ChildIndex;
+    use crypto::kryptos_hd::ChildIndex;
     use rand::SeedableRng;
     use rand_chacha::ChaCha20Rng;
 
@@ -130,7 +130,7 @@ mod tests {
         assert_ne!(sk0.to_bytes(), sk1.to_bytes());
         assert!(phrase.spending_key(1 << 31).is_err());
         // Independently checked with Python hashlib; see
-        // docs/seed-derivation-compatibility.md and scripts/check_seed_vectors.py.
+        // docs/wallet/seed-derivation-compatibility.md and scripts/checks/check_seed_vectors.py.
         // Keep production derivation stable so existing wallets retain keys.
         assert_eq!(
             to_hex(&sk0.to_bytes()),

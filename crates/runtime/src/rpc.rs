@@ -41,6 +41,8 @@ use zeroize::{Zeroize, ZeroizeOnDrop};
 use crate::node::{Event, Request, Response, TxStatus};
 use crate::{Error, Result};
 
+pub mod api;
+
 /// File name of the token in a node's data directory.
 pub const TOKEN_FILE: &str = "rpc.token";
 /// How long a client waits for one reply before giving up.
@@ -50,6 +52,10 @@ const CALL_TIMEOUT: Duration = Duration::from_secs(120);
 const CONNECT_ATTEMPTS: usize = 2;
 const CONNECT_RETRY_DELAY: Duration = Duration::from_millis(250);
 const SESSION_TIMEOUT: Duration = Duration::from_secs(240);
+/// Maximum wait for space in the node's bounded event queue.
+pub const QUEUE_TIMEOUT: Duration = Duration::from_secs(2);
+/// Maximum wait for an admitted request's answer. Started writes may finish later.
+pub const DISPATCH_TIMEOUT: Duration = Duration::from_secs(30);
 /// Largest reply a client will buffer. A full block's hex is tens of
 /// megabytes; past this the node is misbehaving and the client bails
 /// rather than allocating without bound.
@@ -280,6 +286,9 @@ async fn read_bounded_line<R: tokio::io::AsyncBufRead + Unpin>(
 
 /// Parses, dispatches and formats one authorized request line.
 async fn answer(events: &mpsc::Sender<Event>, line: &str) -> String {
+    if let Some(json) = api::request_json(line) {
+        return api::answer(events, json).await;
+    }
     match parse(line) {
         Ok(request) => match dispatch(events, request).await {
             Ok(response) => format(&response),
@@ -290,12 +299,42 @@ async fn answer(events: &mpsc::Sender<Event>, line: &str) -> String {
 }
 
 async fn dispatch(events: &mpsc::Sender<Event>, request: Request) -> Result<Response> {
+    dispatch_with_timeouts(events, request, QUEUE_TIMEOUT, DISPATCH_TIMEOUT).await
+}
+
+async fn dispatch_with_timeouts(
+    events: &mpsc::Sender<Event>,
+    request: Request,
+    queue_timeout: Duration,
+    execution_timeout: Duration,
+) -> Result<Response> {
+    let mutating = matches!(
+        &request,
+        Request::Submit(_)
+            | Request::SubmitBlock(_)
+            | Request::Stop
+            | Request::Api(crate::api::Query::Submit { .. })
+    );
     let (reply, response) = oneshot::channel();
-    events
-        .send(Event::Rpc { request, reply })
+    let permit = tokio::time::timeout(queue_timeout, events.reserve())
         .await
+        .map_err(|_| crate::api::ApiError::new("busy", "node request queue is busy", true))?
         .map_err(|_| Error::Stopped)?;
-    response.await.map_err(|_| Error::Stopped)
+    permit.send(Event::Rpc { request, reply });
+    tokio::time::timeout(execution_timeout, response)
+        .await
+        .map_err(|_| {
+            if mutating {
+                crate::api::ApiError::new(
+                    "outcome_unknown",
+                    "request outcome unknown; check transaction status before resubmitting",
+                    false,
+                )
+            } else {
+                crate::api::ApiError::new("timeout", "node request deadline exceeded", true)
+            }
+        })?
+        .map_err(|_| Error::Stopped)
 }
 
 /// Parses one request line.
@@ -305,7 +344,11 @@ async fn dispatch(events: &mpsc::Sender<Event>, request: Request) -> Result<Resp
 pub fn parse(line: &str) -> Result<Request> {
     let mut words = line.split_whitespace();
     let command = words.next().unwrap_or_default();
-    let argument = words.next().unwrap_or_default();
+    let argument = words.next();
+    if words.next().is_some() || (command == "status" && argument.is_some()) {
+        return Err(Error::Argument("unexpected arguments".into()));
+    }
+    let argument = argument.unwrap_or_default();
     match command {
         "status" => Ok(Request::Status),
         "block" => argument
@@ -345,7 +388,7 @@ pub fn parse(line: &str) -> Result<Request> {
                 .map_err(|_| Error::Argument("nullifier".into()))?;
             Ok(Request::IsSpent(Nullifier::from_bytes(&bytes)?))
         }
-        other => Err(Error::Argument(format!("unknown command {other}"))),
+        _ => Err(Error::Argument("unknown command".into())),
     }
 }
 
@@ -393,6 +436,7 @@ pub fn format(response: &Response) -> String {
             format!("ok {}", crate::metrics::render(metrics).replace('\n', " "))
         }
         Response::Failed(reason) => format!("err {reason}"),
+        Response::Api(result) => api::format_result(0, result.clone()),
         Response::Stopping => "ok stopping".into(),
         Response::Peers(_) | Response::BlockSubmitted(_) => "err unsupported".into(),
     }
@@ -484,6 +528,9 @@ impl Control for Connection {
         match self {
             Self::Remote(client) => client.call(line).await,
             Self::Embedded(events) => {
+                if let Some(json) = api::request_json(line) {
+                    return decode_reply(&api::answer(events, json).await);
+                }
                 let response = dispatch(events, parse(line)?).await?;
                 decode_reply(&format(&response))
             }
@@ -653,6 +700,9 @@ impl Client {
 }
 
 fn read_only_request(line: &str) -> bool {
+    if let Some(json) = api::request_json(line) {
+        return api::read_only(json);
+    }
     matches!(
         line.split_whitespace().next(),
         Some(
@@ -1365,6 +1415,69 @@ mod tests {
         assert!(parse("submit zz").is_err());
         assert!(parse("spent 00").is_err());
         assert!(parse("dance").is_err());
+        for line in [
+            "status junk",
+            "status junk extra",
+            "block 7 junk",
+            "compact 7 junk",
+            "hash 7 junk",
+            "scancheckpoint 7 junk",
+            "coinbase 7 junk",
+            "txstatus 00 junk",
+            "spent 00 junk",
+            "submit 00 junk",
+        ] {
+            assert!(parse(line).is_err(), "accepted trailing arguments: {line}");
+        }
+    }
+
+    #[tokio::test]
+    async fn queue_deadline_does_not_admit_a_cancelled_request() {
+        let (events, mut receiver) = mpsc::channel(1);
+        let (reply, _response) = oneshot::channel();
+        events
+            .send(Event::Rpc {
+                request: Request::Status,
+                reply,
+            })
+            .await
+            .unwrap();
+        let result = dispatch_with_timeouts(
+            &events,
+            Request::Status,
+            Duration::from_millis(2),
+            Duration::from_millis(2),
+        )
+        .await;
+        assert!(
+            matches!(result, Err(Error::Api(error)) if error.code == "busy" && error.retryable)
+        );
+        assert!(receiver.try_recv().is_ok());
+        assert!(receiver.try_recv().is_err());
+    }
+
+    #[tokio::test]
+    async fn dispatch_deadlines_distinguish_reads_from_unknown_writes() {
+        for (request, code, retryable) in [
+            (Request::Status, "timeout", true),
+            (Request::Stop, "outcome_unknown", false),
+        ] {
+            let (events, mut receiver) = mpsc::channel(1);
+            let result = dispatch_with_timeouts(
+                &events,
+                request,
+                Duration::from_millis(20),
+                Duration::from_millis(2),
+            )
+            .await;
+            assert!(
+                matches!(result, Err(Error::Api(error)) if error.code == code && error.retryable == retryable)
+            );
+            match receiver.try_recv().unwrap() {
+                Event::Rpc { reply, .. } => assert!(reply.is_closed()),
+                _ => panic!("unexpected event"),
+            }
+        }
     }
 
     #[test]

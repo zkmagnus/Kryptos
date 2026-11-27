@@ -86,7 +86,7 @@ must include canonical encoding, txid/sighash, and public-effect vectors.
 
 The repository CI checks formatting, all-target compilation, workspace tests,
 and dependency advisories. Use the pinned toolchain and commands in the
-[operations guide](docs/operations.md). Existing failures must remain visible;
+[operations guide](docs/guides/operations.md). Existing failures must remain visible;
 do not skip a failing test or broadly ignore advisories to make a change pass.
 
 Do not claim an implementation is audited or secure because tests pass.

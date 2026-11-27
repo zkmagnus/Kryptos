@@ -1,9 +1,9 @@
-//! Trial decryption of one block into owned coins.
+//! Trial decryption of one block into owned capsules.
 
 use protocol::amount::RawCoin;
 use protocol::block::Block;
 use protocol::bytes::{Encodable, Reader, Writer};
-use protocol::coin::{Coin, RandomSeed, Rho};
+use protocol::capsule::{Capsule, RandomSeed, Rho};
 use protocol::compact::CompactBlock;
 use protocol::nullifier::Nullifier;
 use protocol::transaction::{Transaction, TxId};
@@ -11,11 +11,11 @@ use protocol::transaction::{Transaction, TxId};
 use crate::keys::{ScanKeys, WalletKeys};
 use crate::Result;
 
-/// A coin the wallet owns.
+/// A capsule the wallet owns.
 #[derive(Clone, Debug)]
-pub struct OwnedCoin {
-    /// The coin.
-    pub coin: Coin,
+pub struct OwnedCapsule {
+    /// The capsule.
+    pub capsule: Capsule,
     /// Its position in the commitment tree.
     pub position: u64,
     /// The nullifier spending it reveals.
@@ -28,13 +28,14 @@ pub struct OwnedCoin {
     pub txid: Option<TxId>,
     /// The transaction that spent it, once seen in a full scan.
     pub spent_by: Option<TxId>,
-    /// Whether the payment used the old shared ML-KEM address key.
+    /// Whether the stored payment used the old shared ML-KEM address key.
+    /// Decoding this flag does not enable scanning or restoring that scheme.
     pub legacy_address: bool,
 }
 
-impl Encodable for OwnedCoin {
+impl Encodable for OwnedCapsule {
     fn write(&self, w: &mut Writer) {
-        self.coin.write(w);
+        self.capsule.write(w);
         w.put_u64_le(self.position);
         self.nullifier.write(w);
         w.put(&self.height.to_le_bytes());
@@ -52,7 +53,7 @@ impl Encodable for OwnedCoin {
     }
 
     fn read(r: &mut Reader<'_>) -> protocol::Result<Self> {
-        let coin = Coin::read(r)?;
+        let capsule = Capsule::read(r)?;
         let position = r.take_u64_le()?;
         let nullifier = Nullifier::read(r)?;
         let height = u32::from_le_bytes(r.take_array()?);
@@ -71,11 +72,11 @@ impl Encodable for OwnedCoin {
             _ => match r.take_u8()? {
                 0 => true,
                 1 => false,
-                _ => return Err(protocol::Error::Malformed("coin address scheme")),
+                _ => return Err(protocol::Error::Malformed("capsule address scheme")),
             },
         };
         Ok(Self {
-            coin,
+            capsule,
             position,
             nullifier,
             height,
@@ -112,26 +113,26 @@ fn read_txid(r: &mut Reader<'_>) -> protocol::Result<Option<TxId>> {
 pub struct BlockScan {
     /// Every commitment in the block, in transaction order.
     pub leaves: Vec<crypto::pallas::Base>,
-    /// Coins the wallet owns, with positions relative to `first_position`.
-    pub found: Vec<OwnedCoin>,
+    /// Capsules the wallet owns, with positions relative to `first_position`.
+    pub found: Vec<OwnedCapsule>,
     /// Every nullifier the block spent, with the spending transaction
     /// when the scan knew it.
     pub spent: Vec<(Nullifier, Option<TxId>)>,
 }
 
-/// A valid coin used for the nullifier computation on failed trial decryption.
+/// A valid capsule used for the nullifier computation on failed trial decryption.
 /// Receiver decryption itself always derives a recipient and commitment;
 /// both outcomes then compute a nullifier here. This balances cryptographic
 /// work, but allocations and persistence can still depend on ownership.
 struct StandIn {
-    coin: Coin,
+    capsule: Capsule,
 }
 
 impl StandIn {
     fn new(keys: &WalletKeys) -> Result<Self> {
         let address = keys.default_address()?;
         Ok(Self {
-            coin: Coin::new(
+            capsule: Capsule::new(
                 *address.diversifier(),
                 *address.pk_d(),
                 RawCoin::ZERO,
@@ -142,11 +143,13 @@ impl StandIn {
     }
 
     /// Computes one nullifier, regardless of whether trial decryption matched.
-    fn nullifier(&self, keys: &WalletKeys, coin: Option<&Coin>) -> Result<Nullifier> {
+    fn nullifier(&self, keys: &WalletKeys, capsule: Option<&Capsule>) -> Result<Nullifier> {
         // The non-match result is discarded by the caller. Keep the work from
         // being optimized away, including in builds with link-time optimization.
         Ok(std::hint::black_box(
-            coin.unwrap_or(&self.coin).nullifier(keys.nullifier_key())?,
+            capsule
+                .unwrap_or(&self.capsule)
+                .nullifier(keys.nullifier_key())?,
         ))
     }
 }
@@ -159,7 +162,7 @@ impl StandIn {
 /// foreign notes. Network fetch timing must still be isolated from scanning.
 ///
 /// # Errors
-/// Fails if a decrypted coin cannot derive its nullifier.
+/// Fails if a decrypted capsule cannot derive its nullifier.
 /// This convenience wrapper scans the default address. Use [`scan_block_with_keys`] for other new address indices.
 pub fn scan_block(
     keys: &WalletKeys,
@@ -175,7 +178,7 @@ pub fn scan_block(
 /// Every candidate key active at this height is tried, including after a match.
 ///
 /// # Errors
-/// Rejects a context for another wallet and propagates coin/nullifier errors.
+/// Rejects a context for another wallet and propagates capsule/nullifier errors.
 pub fn scan_block_with_keys(
     keys: &WalletKeys,
     scan_keys: &ScanKeys,
@@ -203,17 +206,18 @@ pub fn scan_block_with_keys(
             scan.leaves.push(*body.cmx().inner());
             let rho = Rho::from_nullifier(body.nullifier())?;
             let decrypted = scan_keys.trial_decrypt(block.header().height, |ivk, receiver_key| {
-                ivk.decrypt_coin(receiver_key, body.encrypted_coin(), rho, body.cmx())
+                ivk.decrypt_capsule(receiver_key, body.encrypted_capsule(), rho, body.cmx())
             });
-            let nullifier = stand_in.nullifier(keys, decrypted.as_ref().map(|(coin, _)| coin))?;
-            let Some((coin, legacy_address)) = decrypted else {
+            let nullifier =
+                stand_in.nullifier(keys, decrypted.as_ref().map(|(capsule, _)| capsule))?;
+            let Some((capsule, legacy_address)) = decrypted else {
                 continue;
             };
-            if coin.value().raw() == 0 {
+            if capsule.value().raw() == 0 {
                 continue;
             }
-            scan.found.push(OwnedCoin {
-                coin,
+            scan.found.push(OwnedCapsule {
+                capsule,
                 position,
                 nullifier,
                 height: block.header().height,
@@ -227,14 +231,14 @@ pub fn scan_block_with_keys(
     Ok(scan)
 }
 
-/// Detects owned coins in one compact block. Produces the same leaves as
-/// [`scan_block`] and the same owned coins, without transaction identifiers,
+/// Detects owned capsules in one compact block. Produces the same leaves as
+/// [`scan_block`] and the same owned capsules, without transaction identifiers,
 /// since a compact block omits them. Its spent nullifiers are those
 /// of its block-order actions. It includes the coinbase, which differs only
-/// in dummy spends that never match a wallet coin.
+/// in dummy spends that never match a wallet capsule.
 ///
 /// # Errors
-/// Fails if a detected coin cannot derive its nullifier.
+/// Fails if a detected capsule cannot derive its nullifier.
 /// This convenience wrapper scans the default address. Use [`scan_compact_block_with_keys`] for other new indices.
 pub fn scan_compact_block(
     keys: &WalletKeys,
@@ -246,10 +250,10 @@ pub fn scan_compact_block(
 }
 
 /// Scans a compact block using a previously derived address range. Every
-/// candidate must reconstruct and check the commitment before accepting a coin.
+/// candidate must reconstruct and check the commitment before accepting a capsule.
 ///
 /// # Errors
-/// Rejects a context for another wallet and propagates coin/nullifier errors.
+/// Rejects a context for another wallet and propagates capsule/nullifier errors.
 pub fn scan_compact_block_with_keys(
     keys: &WalletKeys,
     scan_keys: &ScanKeys,
@@ -266,7 +270,7 @@ pub fn scan_compact_block_with_keys(
         scan.spent.push((action.nullifier, None));
         let rho = Rho::from_nullifier(&action.nullifier)?;
         let detected = scan_keys.trial_decrypt(block.height, |ivk, receiver_key| {
-            ivk.detect_coin(
+            ivk.detect_capsule(
                 receiver_key,
                 &action.kem_ciphertext,
                 &action.enc_lead,
@@ -274,15 +278,15 @@ pub fn scan_compact_block_with_keys(
                 &action.cmx,
             )
         });
-        let nullifier = stand_in.nullifier(keys, detected.as_ref().map(|(coin, _)| coin))?;
-        let Some((coin, legacy_address)) = detected else {
+        let nullifier = stand_in.nullifier(keys, detected.as_ref().map(|(capsule, _)| capsule))?;
+        let Some((capsule, legacy_address)) = detected else {
             continue;
         };
-        if coin.value().raw() == 0 {
+        if capsule.value().raw() == 0 {
             continue;
         }
-        scan.found.push(OwnedCoin {
-            coin,
+        scan.found.push(OwnedCapsule {
+            capsule,
             position,
             nullifier,
             height: block.height,
@@ -313,7 +317,7 @@ mod tests {
         use protocol::action::ActionBody;
         use protocol::block::{empty_header, BlockHash};
         use protocol::compact::CompactAction;
-        use protocol::encryption::{encrypt_coin, COMPACT_COIN_LEAD};
+        use protocol::encryption::{encrypt_capsule, COMPACT_CAPSULE_LEAD};
         use protocol::transaction::Anchor;
         use transaction_proof::{ActionProofEnvelope, Proof};
 
@@ -326,23 +330,23 @@ mod tests {
             hash: BlockHash::ZERO,
             actions: Vec::new(),
         };
-        let mut expected_coin = None;
+        let mut expected_capsule = None;
         for (index, (recipient, value)) in [(&keys, 42), (&foreign, 43), (&keys, 0), (&keys, 44)]
             .into_iter()
             .enumerate()
         {
             let address = recipient.default_address().unwrap();
             let nf = Nullifier::from_base(&crypto::pallas::Base::from(index as u64 + 1));
-            let coin = Coin::new(
+            let capsule = Capsule::new(
                 *address.diversifier(),
                 *address.pk_d(),
                 RawCoin::from_raw(value).unwrap(),
                 Rho::from_nullifier(&nf).unwrap(),
                 RandomSeed::random(&mut rng),
             );
-            let cmx = coin.cmx().unwrap();
+            let cmx = capsule.cmx().unwrap();
             let cv = ValueCommitment::commit(0, &ValueCommitTrapdoor::random(&mut rng));
-            let encrypted = encrypt_coin(&coin, address.kem_key(), &mut rng).unwrap();
+            let encrypted = encrypt_capsule(&capsule, address.kem_key(), &mut rng).unwrap();
             let rk = RandomizedSigningKey::new(
                 &SpendAuthorizingKey::derive(keys.spending_key()).unwrap(),
                 &SpendAuthRandomizer::random(&mut rng),
@@ -356,8 +360,8 @@ mod tests {
             } else {
                 nf
             };
-            let mut lead = [0; COMPACT_COIN_LEAD];
-            lead.copy_from_slice(&encrypted.enc_ciphertext()[..COMPACT_COIN_LEAD]);
+            let mut lead = [0; COMPACT_CAPSULE_LEAD];
+            lead.copy_from_slice(&encrypted.enc_ciphertext()[..COMPACT_CAPSULE_LEAD]);
             compact.actions.push(CompactAction {
                 nullifier: action_nf,
                 cmx,
@@ -369,7 +373,7 @@ mod tests {
                     .sign(SpendAuthSignature::from_bytes([0; 64])),
             );
             if index == 0 {
-                expected_coin = Some(coin);
+                expected_capsule = Some(capsule);
             }
         }
         let tx = Transaction::new(
@@ -398,11 +402,11 @@ mod tests {
             assert_eq!(scan.found.len(), 1);
             let found = &scan.found[0];
             assert_eq!(found.position, 20);
-            assert_eq!(found.coin.value().raw(), 42);
+            assert_eq!(found.capsule.value().raw(), 42);
             assert!(!found.legacy_address);
             assert_eq!(
                 found.nullifier,
-                expected_coin
+                expected_capsule
                     .as_ref()
                     .unwrap()
                     .nullifier(keys.nullifier_key())
@@ -414,12 +418,12 @@ mod tests {
     }
 
     #[test]
-    fn owned_coin_rows_preserve_the_address_scheme_and_read_legacy_rows() {
+    fn owned_capsule_rows_preserve_the_address_scheme_and_read_legacy_rows() {
         let keys = WalletKeys::from_spending_key(SpendingKey::from_bytes([91; 32])).unwrap();
-        let coin = StandIn::new(&keys).unwrap().coin;
-        let mut row = OwnedCoin {
-            nullifier: coin.nullifier(keys.nullifier_key()).unwrap(),
-            coin,
+        let capsule = StandIn::new(&keys).unwrap().capsule;
+        let mut row = OwnedCapsule {
+            nullifier: capsule.nullifier(keys.nullifier_key()).unwrap(),
+            capsule,
             position: 10,
             height: 3,
             spent_at: Some(4),
@@ -428,23 +432,27 @@ mod tests {
             legacy_address: false,
         };
         let encoded = row.to_vec();
-        let decoded = OwnedCoin::from_slice(&encoded).unwrap();
+        let decoded = OwnedCapsule::from_slice(&encoded).unwrap();
         assert!(!decoded.legacy_address);
         assert_eq!(decoded.to_vec(), encoded);
 
         let legacy_bytes = &encoded[..encoded.len() - 1];
-        let legacy = OwnedCoin::from_slice(legacy_bytes).unwrap();
+        let legacy = OwnedCapsule::from_slice(legacy_bytes).unwrap();
         assert!(legacy.legacy_address);
         row.legacy_address = true;
         assert_eq!(legacy.to_vec(), row.to_vec());
-        assert!(OwnedCoin::from_slice(&row.to_vec()).unwrap().legacy_address);
+        assert!(
+            OwnedCapsule::from_slice(&row.to_vec())
+                .unwrap()
+                .legacy_address
+        );
 
         let mut unknown = legacy_bytes.to_vec();
         unknown.push(2);
-        assert!(OwnedCoin::from_slice(&unknown).is_err());
+        assert!(OwnedCapsule::from_slice(&unknown).is_err());
         let mut trailing = encoded;
         trailing.push(0);
-        assert!(OwnedCoin::from_slice(&trailing).is_err());
+        assert!(OwnedCapsule::from_slice(&trailing).is_err());
     }
 
     #[test]
@@ -455,8 +463,8 @@ mod tests {
         let stand_in = StandIn::new(&keys).unwrap();
         assert_eq!(
             stand_in.nullifier(&keys, None).unwrap(),
-            stand_in.coin.nullifier(keys.nullifier_key()).unwrap(),
+            stand_in.capsule.nullifier(keys.nullifier_key()).unwrap(),
         );
-        assert_eq!(stand_in.coin.value().raw(), 0);
+        assert_eq!(stand_in.capsule.value().raw(), 0);
     }
 }
