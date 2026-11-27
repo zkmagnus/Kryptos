@@ -2,10 +2,10 @@
 
 `backupwallet` exports the complete version-1 plaintext wallet JSON under
 the `kryptos-wallet-plaintext-backup` format identifier. Current wallets use
-composite diversified addresses with address scheme marker 1. Version-2
-ek-only exports and exports with an old format identifier are rejected.
-There is no automatic conversion of the reverted ek-only wallet format.
-`restorewallet` restores that export to a new database for the selected network:
+composite diversified addresses with address scheme marker 1.
+`restorewallet` restores that export to a new encrypted database for the selected
+network. Export prompts for the installed wallet's password; restore prompts for
+a new password and confirmation. The new password can differ from the original:
 
 ```sh
 kryptos backupwallet --network test --wallet wallet.redb --out wallet-backup.json
@@ -17,6 +17,10 @@ the source database and backup until restoration has been verified. Synchronize 
 spending. Avoid running the original and restored copies concurrently: independent
 copies share spending keys and address counters but cannot coordinate new address
 allocation or pending payments.
+
+The chain has not launched, so there is no wallet migration path or plaintext
+database conversion command. Restoration accepts only complete current-format
+JSON backups; older formats or missing required metadata are rejected.
 
 The export contains the spending key and its fingerprint, network genesis,
 address scheme and allocation counters, labels, active receiving address and
@@ -69,16 +73,19 @@ structural checks do not prove its provenance or independently validate its bloc
 node. Use only your own trusted backup and protect it against replacement or
 editing.
 
-Neither JSON exports nor wallet databases encrypt secrets. Anyone with read
-access can recover the spending key. Store copies offline in protected storage.
-The restored version-1 format preserves the existing format identifier. It
-does not implement password encryption or recovery without explicit address
-metadata. A portable encrypted backup and recovery without external address
-metadata require a separate design and review.
+Installed wallet databases, including restore staging files, encrypt their
+contents with the wallet password; see [wallet encryption](wallet-encryption.md).
+JSON exports remain plaintext and include the spending key. The wallet password
+does not protect the exported JSON. Store JSON copies offline in protected
+storage. A portable encrypted backup format and recovery without explicit
+address metadata require a separate design and review.
 
 The focused tests exercise a wallet with received and spent capsules, surviving
 witnesses, pending operations and address reservations; spending after import
-checks the rebuilt nullifier index. They also cover empty wallets and rejection of legacy address metadata, wrong networks, malformed state, existing files/symlinks and staging
+checks the rebuilt nullifier index. They also verify that a new restore password
+is required, the old password cannot unlock the restored file, and secrets are
+absent from the stored bytes. They cover empty wallets and rejection of incomplete
+or unsupported address metadata, wrong networks, malformed state, existing files/symlinks and staging
 cleanup. Corrupt-checkpoint and contradictory operation-status regressions are
 paired with successful restoration of a pruned checkpoint suffix after rollback
 and a pending operation retaining older attempts and stale position metadata.

@@ -9,12 +9,13 @@ use serde::Deserialize;
 
 use super::{
     decode_height, decode_meta_height, decode_u64, read_address_range, read_auto_rotate_receive,
-    read_meta_height, read_receive_index, Anchor, BlockHash, Database, Encodable, Error, Operation,
-    OwnedCapsule, Path, ReadableDatabase, ReadableTable, Result, Wallet, ADDRESSES,
-    ADDRESS_BIRTHDAY_PREFIX, ADDRESS_KEY_SCHEME, ADDRESS_KEY_START, BACKUP_FORMAT, BACKUP_VERSION,
-    BIRTHDAY_HEIGHT, CAP, CAPSULES, CAPSULE_INDEX_VERSION, CHECKPOINTS, CURRENT_RECEIVE_ADDRESS,
-    FINGERPRINT, GENESIS, HEIGHTS, META, NEXT_ADDRESS, NEXT_OPERATION, OPERATIONS, SCAN_BASE_HASH,
-    SCAN_BASE_HEIGHT, SCAN_START_HEIGHT, SHARDS, SPENDING_KEY,
+    read_meta_height, read_receive_index, Anchor, BlockHash, Database, Encodable, EncryptedFile,
+    Error, Operation, OwnedCapsule, Path, ReadableDatabase, ReadableTable, Result, Wallet,
+    ADDRESSES, ADDRESS_BIRTHDAY_PREFIX, ADDRESS_KEY_SCHEME, ADDRESS_KEY_START, AUTO_ROTATE_RECEIVE,
+    BACKUP_FORMAT, BACKUP_VERSION, BIRTHDAY_HEIGHT, CAP, CAPSULES, CAPSULES_BY_NULLIFIER,
+    CAPSULE_INDEX_VERSION, CHECKPOINTS, CURRENT_RECEIVE_ADDRESS, FINGERPRINT, GENESIS, HEIGHTS,
+    META, NEXT_ADDRESS, NEXT_OPERATION, OPERATIONS, SCAN_BASE_HASH, SCAN_BASE_HEIGHT,
+    SCAN_START_HEIGHT, SHARDS, SPENDING_KEY,
 };
 
 #[derive(Deserialize)]
@@ -49,7 +50,7 @@ struct Backup {
 }
 
 impl Wallet {
-    /// Restores a version-1 plaintext JSON backup to a new wallet file.
+    /// Restores a version-1 plaintext JSON backup into a new encrypted wallet.
     ///
     /// Keys, address reservations, capsules, witnesses, scan history and pending
     /// operations are preserved. The derived nullifier index is rebuilt.
@@ -58,8 +59,8 @@ impl Wallet {
     /// Existing files (including symlinks) are never overwritten.
     ///
     /// A backup is trusted local wallet state, not authenticated chain data.
-    /// Only restore your own backup, then synchronize before spending. Neither
-    /// the JSON nor the restored database encrypts secret key material.
+    /// Only restore your own backup, then synchronize before spending.
+    /// The JSON remains plaintext and must be protected separately.
     ///
     /// # Errors
     /// Rejects malformed, inconsistent, unsupported or wrong-network backups,
@@ -69,6 +70,7 @@ impl Wallet {
         path: impl AsRef<Path>,
         bytes: &[u8],
         genesis: BlockHash,
+        password: &[u8],
     ) -> Result<()> {
         let path = path.as_ref();
         match std::fs::symlink_metadata(path) {
@@ -92,7 +94,8 @@ impl Wallet {
             .prefix(".kryptos-wallet-restore-")
             .tempfile_in(parent)?;
         {
-            let db = Database::builder().create_file(temporary.reopen()?)?;
+            let backend = EncryptedFile::create(temporary.reopen()?, password)?;
+            let db = Database::builder().create_with_backend(backend)?;
             let tx = db.begin_write()?;
             let tables = backup.tables;
             macro_rules! restore_rows {
@@ -117,7 +120,7 @@ impl Wallet {
             restore_rows!(ADDRESSES, tables.addresses, |key: &u64| *key);
             restore_rows!(OPERATIONS, tables.operations, |key: &u64| *key);
             {
-                let mut meta = tx.open_table(META)?;
+                let meta = tx.open_table(META)?;
                 // Opening the restored wallet must not invent missing
                 // derivation or address-allocation metadata.
                 for name in [
@@ -128,6 +131,10 @@ impl Wallet {
                     ADDRESS_KEY_START,
                     NEXT_ADDRESS,
                     CURRENT_RECEIVE_ADDRESS,
+                    AUTO_ROTATE_RECEIVE,
+                    BIRTHDAY_HEIGHT,
+                    SCAN_START_HEIGHT,
+                    CAPSULE_INDEX_VERSION,
                 ] {
                     if meta.get(name)?.is_none() {
                         return Err(Error::Corrupt("missing wallet backup metadata"));
@@ -135,17 +142,43 @@ impl Wallet {
                 }
                 if meta
                     .get(CAPSULE_INDEX_VERSION)?
-                    .is_some_and(|value| value.value() != [1])
+                    .is_none_or(|value| value.value() != [1])
                 {
                     return Err(Error::Corrupt("unsupported backup nullifier index version"));
                 }
-                // Derived indexes are deliberately not trusted or exported.
-                meta.remove(CAPSULE_INDEX_VERSION)?;
+                // Reject unsupported address layouts before decoding any
+                // capsule records with the current format.
+                let range = read_address_range(&meta)?;
+                if range.start != 0
+                    || meta
+                        .get(ADDRESS_KEY_SCHEME)?
+                        .is_none_or(|value| value.value() != [1])
+                {
+                    return Err(Error::Corrupt("unsupported address key scheme"));
+                }
+                read_receive_index(&meta, range)?;
+                read_auto_rotate_receive(&meta)?;
+            }
+            // The logical export omits derived index rows. Reconstruct them
+            // here so opening a wallet never upgrades or repairs old formats.
+            {
+                let capsules = tx.open_table(CAPSULES)?;
+                let mut index = tx.open_table(CAPSULES_BY_NULLIFIER)?;
+                for row in capsules.iter()? {
+                    let (position, value) = row?;
+                    let capsule = OwnedCapsule::from_slice(value.value())?;
+                    if index
+                        .insert(&capsule.nullifier.to_bytes(), position.value())?
+                        .is_some()
+                    {
+                        return Err(Error::Corrupt("duplicate wallet nullifier"));
+                    }
+                }
             }
             tx.commit()?;
         }
         {
-            let restored = Self::open(temporary.path(), genesis)?;
+            let restored = Self::open(temporary.path(), genesis, password)?;
             // Positions can change under a reorganization while a transaction's
             // nullifiers remain stable. Rebuild recorded-operation reservations
             // against the restored capsules rather than trusting stale positions.
@@ -465,6 +498,7 @@ mod tests {
             path,
             &SpendingKey::random(&mut rng),
             BlockHash::ZERO,
+            b"wallet test password",
             &mut rng,
         )
         .unwrap();
@@ -516,8 +550,24 @@ mod tests {
         let source = fixture(&directory.path().join("source.redb"));
         let destination = directory.path().join("restored.redb");
         let backup = source.backup_json().unwrap();
-        Wallet::restore_backup_json(&destination, &backup, BlockHash::ZERO).unwrap();
-        let restored = Wallet::open(&destination, BlockHash::ZERO).unwrap();
+        let restored_password = b"independent restored wallet password";
+        assert!(Wallet::restore_backup_json(&destination, &backup, BlockHash::ZERO, b"").is_err());
+        assert!(!destination.exists());
+        Wallet::restore_backup_json(&destination, &backup, BlockHash::ZERO, restored_password)
+            .unwrap();
+        assert!(matches!(
+            Wallet::open(&destination, BlockHash::ZERO, b"wallet test password"),
+            Err(Error::WrongPassword)
+        ));
+        let stored = std::fs::read(&destination).unwrap();
+        let spending_key = source.keys().spending_key().to_bytes();
+        assert!(!stored
+            .windows(spending_key.len())
+            .any(|bytes| bytes == spending_key));
+        assert!(!stored
+            .windows(b"savings".len())
+            .any(|bytes| bytes == b"savings"));
+        let restored = Wallet::open(&destination, BlockHash::ZERO, restored_password).unwrap();
         assert_eq!(restored.backup_json().unwrap(), backup);
         assert_eq!(
             restored.keys().spending_key().to_bytes(),
@@ -572,7 +622,7 @@ mod tests {
         let next = source.address_scan_range().unwrap().end;
         assert_eq!(restored.new_address("after restore").unwrap().0, next);
         drop(restored);
-        assert!(Wallet::open(&destination, BlockHash::ZERO).is_ok());
+        assert!(Wallet::open(&destination, BlockHash::ZERO, restored_password).is_ok());
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
@@ -595,6 +645,7 @@ mod tests {
             &destination,
             &serde_json::to_vec(backup).unwrap(),
             BlockHash::ZERO,
+            b"wallet test password"
         )
         .is_err());
         assert!(!destination.exists());
@@ -613,6 +664,7 @@ mod tests {
             directory.path().join("source.redb"),
             &SpendingKey::random(&mut rng),
             BlockHash::ZERO,
+            b"wallet test password",
             2,
             &mut rng,
         )
@@ -623,8 +675,14 @@ mod tests {
         assert_rejected_without_destination(directory.path(), &backup);
 
         let destination = directory.path().join("restored.redb");
-        Wallet::restore_backup_json(&destination, &bytes, BlockHash::ZERO).unwrap();
-        let restored = Wallet::open(destination, BlockHash::ZERO).unwrap();
+        Wallet::restore_backup_json(
+            &destination,
+            &bytes,
+            BlockHash::ZERO,
+            b"wallet test password",
+        )
+        .unwrap();
+        let restored = Wallet::open(destination, BlockHash::ZERO, b"wallet test password").unwrap();
         assert_eq!(restored.next_height().unwrap(), 2);
         assert_eq!(restored.scan_base().unwrap(), None);
     }
@@ -667,8 +725,14 @@ mod tests {
             assert_rejected_without_destination(directory.path(), &invalid);
         }
         let destination = directory.path().join("restored.redb");
-        Wallet::restore_backup_json(&destination, &bytes, BlockHash::ZERO).unwrap();
-        let restored = Wallet::open(destination, BlockHash::ZERO).unwrap();
+        Wallet::restore_backup_json(
+            &destination,
+            &bytes,
+            BlockHash::ZERO,
+            b"wallet test password",
+        )
+        .unwrap();
+        let restored = Wallet::open(destination, BlockHash::ZERO, b"wallet test password").unwrap();
         assert_eq!(restored.backup_json().unwrap(), bytes);
         // The original heights retain both earlier capsules during rollback,
         // resurrect the spent one, and discard the actual later receipt.
@@ -751,8 +815,14 @@ mod tests {
         assert_eq!(source.oldest_checkpoint().unwrap(), Some(oldest));
         let backup = source.backup_json().unwrap();
         let destination = directory.path().join("restored.redb");
-        Wallet::restore_backup_json(&destination, &backup, BlockHash::ZERO).unwrap();
-        let restored = Wallet::open(destination, BlockHash::ZERO).unwrap();
+        Wallet::restore_backup_json(
+            &destination,
+            &backup,
+            BlockHash::ZERO,
+            b"wallet test password",
+        )
+        .unwrap();
+        let restored = Wallet::open(destination, BlockHash::ZERO, b"wallet test password").unwrap();
         assert_eq!(restored.backup_json().unwrap(), backup);
         restored.rollback_to(oldest).unwrap();
         assert_eq!(restored.scanned_height().unwrap(), Some(oldest));
@@ -864,9 +934,10 @@ mod tests {
             &destination,
             &source.backup_json().unwrap(),
             BlockHash::ZERO,
+            b"wallet test password",
         )
         .unwrap();
-        let restored = Wallet::open(destination, BlockHash::ZERO).unwrap();
+        let restored = Wallet::open(destination, BlockHash::ZERO, b"wallet test password").unwrap();
         let actual = restored.operation(operation.id).unwrap();
         let mut expected = operation.clone();
         expected.locked = vec![0, 1];
@@ -915,6 +986,14 @@ mod tests {
         changed["tables"]["coins"][0]["key"] = 100.into();
         invalid.push(changed);
         let mut changed = valid.clone();
+        let mut duplicate_nullifier = changed["tables"]["coins"][0].clone();
+        duplicate_nullifier["key"] = 100.into();
+        changed["tables"]["coins"]
+            .as_array_mut()
+            .unwrap()
+            .push(duplicate_nullifier);
+        invalid.push(changed);
+        let mut changed = valid.clone();
         changed["tables"]["shards"][0]["value_hex"] = "ff".into();
         invalid.push(changed);
         let mut changed = valid.clone();
@@ -936,7 +1015,8 @@ mod tests {
                 Wallet::restore_backup_json(
                     &destination,
                     &serde_json::to_vec(&bad).unwrap(),
-                    BlockHash::ZERO
+                    BlockHash::ZERO,
+                    b"wallet test password"
                 )
                 .is_err(),
                 "case {index}"
@@ -948,11 +1028,18 @@ mod tests {
                 "case {index}"
             );
         }
-        assert!(Wallet::restore_backup_json(&destination, b"{broken", BlockHash::ZERO).is_err());
+        assert!(Wallet::restore_backup_json(
+            &destination,
+            b"{broken",
+            BlockHash::ZERO,
+            b"wallet test password"
+        )
+        .is_err());
         assert!(Wallet::restore_backup_json(
             &destination,
             &source.backup_json().unwrap(),
-            BlockHash::from_bytes([9; 32])
+            BlockHash::from_bytes([9; 32]),
+            b"wallet test password"
         )
         .is_err());
         assert!(!destination.exists());
@@ -966,13 +1053,25 @@ mod tests {
         let bytes = source.backup_json().unwrap();
         let destination = directory.path().join("existing");
         std::fs::write(&destination, b"original").unwrap();
-        assert!(Wallet::restore_backup_json(&destination, &bytes, BlockHash::ZERO).is_err());
+        assert!(Wallet::restore_backup_json(
+            &destination,
+            &bytes,
+            BlockHash::ZERO,
+            b"wallet test password"
+        )
+        .is_err());
         assert_eq!(std::fs::read(&destination).unwrap(), b"original");
         #[cfg(unix)]
         {
             let symlink = directory.path().join("symlink");
             std::os::unix::fs::symlink(&destination, &symlink).unwrap();
-            assert!(Wallet::restore_backup_json(&symlink, &bytes, BlockHash::ZERO).is_err());
+            assert!(Wallet::restore_backup_json(
+                &symlink,
+                &bytes,
+                BlockHash::ZERO,
+                b"wallet test password"
+            )
+            .is_err());
             assert_eq!(std::fs::read(&destination).unwrap(), b"original");
         }
     }
@@ -986,45 +1085,58 @@ mod tests {
             &path,
             &SpendingKey::random(&mut rng),
             BlockHash::ZERO,
+            b"wallet test password",
             &mut rng,
         )
         .unwrap();
         let empty = source.backup_json().unwrap();
         let destination = directory.path().join("empty.redb");
-        Wallet::restore_backup_json(&destination, &empty, BlockHash::ZERO).unwrap();
+        Wallet::restore_backup_json(
+            &destination,
+            &empty,
+            BlockHash::ZERO,
+            b"wallet test password",
+        )
+        .unwrap();
         assert_eq!(
-            Wallet::open(destination, BlockHash::ZERO)
+            Wallet::open(destination, BlockHash::ZERO, b"wallet test password")
                 .unwrap()
                 .backup_json()
                 .unwrap(),
             empty
         );
-        // A missing automatic-rotation preference defaults to enabled.
-        let mut old_backup: serde_json::Value = serde_json::from_slice(&empty).unwrap();
-        old_backup["tables"]["meta"]
-            .as_array_mut()
-            .unwrap()
-            .retain(|row| row["key"] != crate::wallet::AUTO_ROTATE_RECEIVE);
-        let old_backup = serde_json::to_vec(&old_backup).unwrap();
-        let old_destination = directory.path().join("old-empty.redb");
-        Wallet::restore_backup_json(&old_destination, &old_backup, BlockHash::ZERO).unwrap();
-        let old_restored = Wallet::open(&old_destination, BlockHash::ZERO).unwrap();
-        assert!(old_restored.auto_rotate_receive().unwrap());
-        assert_eq!(
-            serde_json::from_slice::<serde_json::Value>(&old_restored.backup_json().unwrap())
-                .unwrap(),
-            serde_json::from_slice::<serde_json::Value>(&old_backup).unwrap()
-        );
+        for name in [
+            AUTO_ROTATE_RECEIVE,
+            BIRTHDAY_HEIGHT,
+            SCAN_START_HEIGHT,
+            CAPSULE_INDEX_VERSION,
+        ] {
+            let mut incomplete: serde_json::Value = serde_json::from_slice(&empty).unwrap();
+            incomplete["tables"]["meta"]
+                .as_array_mut()
+                .unwrap()
+                .retain(|row| row["key"] != name);
+            assert_rejected_without_destination(directory.path(), &incomplete);
+        }
 
         source.set_auto_rotate_receive(false).unwrap();
         let rotation_backup = source.backup_json().unwrap();
         let rotation_destination = directory.path().join("rotation-off.redb");
-        Wallet::restore_backup_json(&rotation_destination, &rotation_backup, BlockHash::ZERO)
-            .unwrap();
-        assert!(!Wallet::open(&rotation_destination, BlockHash::ZERO)
-            .unwrap()
-            .auto_rotate_receive()
-            .unwrap());
+        Wallet::restore_backup_json(
+            &rotation_destination,
+            &rotation_backup,
+            BlockHash::ZERO,
+            b"wallet test password",
+        )
+        .unwrap();
+        assert!(!Wallet::open(
+            &rotation_destination,
+            BlockHash::ZERO,
+            b"wallet test password"
+        )
+        .unwrap()
+        .auto_rotate_receive()
+        .unwrap());
 
         let tx = source.db.begin_write().unwrap();
         {
@@ -1036,6 +1148,6 @@ mod tests {
         }
         tx.commit().unwrap();
         drop(source);
-        assert!(Wallet::open(&path, BlockHash::ZERO).is_err());
+        assert!(Wallet::open(&path, BlockHash::ZERO, b"wallet test password").is_err());
     }
 }

@@ -25,20 +25,20 @@ pub const DEFAULT_P2P_PORT: u16 = 19000;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Network {
     /// Provisional main network parameters.
-    Main,
+    Mainnet,
     /// Separate `RandomX` key and short block interval for local testing.
-    Test,
+    Testnet,
 }
 
 impl Network {
     /// Every network.
-    pub const ALL: [Self; 2] = [Self::Main, Self::Test];
+    pub const ALL: [Self; 2] = [Self::Mainnet, Self::Testnet];
 
     /// The chain parameters.
     pub fn params(self) -> ChainParams {
         match self {
-            Self::Main => ChainParams::mainnet(),
-            Self::Test => ChainParams::test(),
+            Self::Mainnet => ChainParams::mainnet(),
+            Self::Testnet => ChainParams::test(),
         }
     }
 
@@ -71,8 +71,8 @@ impl Network {
 impl core::fmt::Display for Network {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str(match self {
-            Self::Main => "main",
-            Self::Test => "test",
+            Self::Mainnet => "main",
+            Self::Testnet => "test",
         })
     }
 }
@@ -81,8 +81,8 @@ impl core::str::FromStr for Network {
     type Err = String;
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         match s {
-            "main" => Ok(Self::Main),
-            "test" => Ok(Self::Test),
+            "main" => Ok(Self::Mainnet),
+            "test" => Ok(Self::Testnet),
             other => Err(format!("unknown network {other}, expected main or test")),
         }
     }
@@ -188,7 +188,7 @@ impl Config {
             NEXT_TEST_DATADIR.fetch_add(1, Ordering::Relaxed)
         ));
         Self {
-            network: Network::Test,
+            network: Network::Testnet,
             datadir,
             cleanup_datadir: true,
             offline: true,
@@ -241,7 +241,7 @@ mod tests {
 
     #[test]
     fn the_test_network_has_no_public_seeds() {
-        assert_eq!(Network::Test.seeds().len(), 0);
+        assert_eq!(Network::Testnet.seeds().len(), 0);
     }
 
     #[test]

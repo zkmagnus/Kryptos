@@ -1,0 +1,36 @@
+alias b := build
+alias c := check
+alias f := fmt
+alias r := run
+alias rr := run-release
+alias t := test
+
+_default:
+    @just --list
+
+# Build Kryptos
+build:
+    cargo build --locked --offline -p kryptos-desktop
+
+# Check formatting, compilation, linting, and tests
+check:
+    cargo fmt --all -- --check
+    cargo check --locked --offline -p kryptos-desktop
+    cargo clippy --locked --offline -p kryptos-desktop --all-targets -- -D warnings
+    cargo test --locked --offline -p kryptos-desktop
+
+# Format the client with stable rustfmt
+fmt:
+    cargo fmt --all
+
+# Run the desktop client
+run:
+    cargo run --locked --offline -p kryptos-desktop
+
+# Run the desktop client in release mode
+run-release:
+    cargo run --release --locked --offline -p kryptos-desktop
+
+# Run unit and local RPC fixture tests
+test:
+    cargo test --locked --offline -p kryptos-desktop

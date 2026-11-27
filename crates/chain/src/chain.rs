@@ -1,13 +1,13 @@
 //! The chain: imports blocks onto the best chain, keeping side chains and
 //! reorganizing to whichever has the most work, with a stable hash tie-break.
 
+use circuit::proof::VerifyingKey;
 use crypto::hash::{blake2b_short, RULES};
 use protocol::block::{Block, BlockHash};
 use protocol::bytes::Writer;
 use rand_core::{CryptoRng, RngCore};
 use std::sync::{Arc, Mutex, MutexGuard};
 use storage::store::{SnapshotInstall, SnapshotInstallMode, Store, Tip};
-use transaction_proof::VerifyingKey;
 
 use crate::genesis::genesis_with_tree;
 use crate::mempool::RevertedBlocks;
@@ -609,6 +609,24 @@ fn rules_digest_with_block_size_limit(
     tail_fee_offset: bool,
     max_block_size: Option<usize>,
 ) -> [u8; 32] {
+    rules_digest_with_fee_rate(
+        params,
+        vk,
+        revision,
+        tail_fee_offset,
+        max_block_size,
+        protocol::fee::FEE_PER_BYTE,
+    )
+}
+
+fn rules_digest_with_fee_rate(
+    params: &ChainParams,
+    vk: &VerifyingKey,
+    revision: u32,
+    tail_fee_offset: bool,
+    max_block_size: Option<usize>,
+    fee_per_byte: u64,
+) -> [u8; 32] {
     let mut w = Writer::default();
     w.put(&revision.to_le_bytes());
     w.put(b"kryptos-header-v1-state-roots-tx-merkle-body-merkle-parent-header-mmr");
@@ -639,6 +657,8 @@ fn rules_digest_with_block_size_limit(
     }
     w.put(&[protocol::encryption::ENCRYPTED_CAPSULE_VERSION]);
     w.put(protocol::transaction::ACTION_PROOF_MAGIC);
+    w.put(b"kryptos-fee-per-byte");
+    w.put(&fee_per_byte.to_le_bytes());
     w.put(&protocol::amount::DECIMAL.to_le_bytes());
     w.put(&protocol::amount::RAWCOIN.to_le_bytes());
     w.put(&protocol::consensus::INITIAL_EMISSION.to_le_bytes());
@@ -690,7 +710,7 @@ fn rules_digest_with_block_size_limit(
     )
 }
 
-/// Hash of the block at `height` on the main chain, for tests and tools.
+/// Hash of the block at `height` on the mainnet chain, for tests and tools.
 ///
 /// # Errors
 /// Fails on a storage error.
@@ -989,6 +1009,35 @@ mod tests {
                 Some(protocol::consensus::MAX_BLOCK_SIZE + 1),
             ),
             "the exact byte limit is part of the validating profile"
+        );
+    }
+
+    #[test]
+    fn rules_digest_binds_the_fee_rate() {
+        let params = ChainParams::test();
+        let vk = VerifyingKey::build().unwrap();
+        let current = rules_digest(&params, &vk);
+        assert_eq!(
+            current,
+            rules_digest_with_fee_rate(
+                &params,
+                &vk,
+                CONSENSUS_REVISION,
+                true,
+                Some(protocol::consensus::MAX_BLOCK_SIZE),
+                protocol::fee::FEE_PER_BYTE,
+            )
+        );
+        assert_ne!(
+            current,
+            rules_digest_with_fee_rate(
+                &params,
+                &vk,
+                CONSENSUS_REVISION,
+                true,
+                Some(protocol::consensus::MAX_BLOCK_SIZE),
+                1,
+            )
         );
     }
 

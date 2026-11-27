@@ -1,0 +1,45 @@
+[package]
+name = "kryptos-cli"
+description = "Kryptos node and wallet command-line applications"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+default-run = "kryptos"
+
+[[bin]]
+name = "kryptos"
+path = "src/main.rs"
+
+[[bin]]
+name = "kryptoscan"
+path = "src/bin/kryptoscan.rs"
+
+[[bin]]
+name = "kryptos-wallet-api"
+path = "src/bin/kryptos-wallet-api.rs"
+
+[dependencies]
+chain.workspace = true
+circuit.workspace = true
+clap.workspace = true
+crypto.workspace = true
+p2p.workspace = true
+protocol.workspace = true
+rand.workspace = true
+rpassword.workspace = true
+runtime.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+storage.workspace = true
+tempfile.workspace = true
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "signal"] }
+wallet.workspace = true
+zeroize.workspace = true
+
+[dev-dependencies]
+rand_chacha.workspace = true
+tracing.workspace = true
+
+[lints]
+workspace = true

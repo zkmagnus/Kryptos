@@ -26,7 +26,8 @@ sudo apt install --yes \
 ```
 
 This is the native dependency set used by the Linux build configuration. OpenSSL
-supports Arti's TLS backend; the SQLite and compression development packages
+supports Arti's relay TLS backend. P2P hybrid TLS also builds AWS-LC through
+Rustls using the native build tools above. The SQLite and compression packages
 cover native dependency builds. Repository verification scripts require
 **Python 3.11 or newer** (`check_tor_network.py` uses `tomllib`). Check
 `python3 --version` on older Ubuntu releases; the native Rust build itself does

@@ -309,6 +309,7 @@ mod tests {
 
     #[test]
     fn full_and_compact_scans_agree_for_owned_foreign_zero_and_mismatched_notes() {
+        use circuit::proof::{ActionProofEnvelope, Proof};
         use crypto::commitment::{ValueCommitTrapdoor, ValueCommitment};
         use crypto::keys::SpendAuthorizingKey;
         use crypto::signature::{
@@ -319,7 +320,6 @@ mod tests {
         use protocol::compact::CompactAction;
         use protocol::encryption::{encrypt_capsule, COMPACT_CAPSULE_LEAD};
         use protocol::transaction::Anchor;
-        use transaction_proof::{ActionProofEnvelope, Proof};
 
         let mut rng = ChaCha20Rng::seed_from_u64(70);
         let keys = WalletKeys::from_spending_key(SpendingKey::random(&mut rng)).unwrap();

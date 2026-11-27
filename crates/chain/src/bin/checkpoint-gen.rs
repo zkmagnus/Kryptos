@@ -7,9 +7,9 @@ use chain::chain::Chain;
 use chain::genesis::genesis;
 use chain::params::ChainParams;
 use chain::target::ChainWork;
+use circuit::proof::VerifyingKey;
 use protocol::block::BlockHash;
 use storage::store::Store;
-use transaction_proof::VerifyingKey;
 
 fn main() {
     if let Err(error) = run() {

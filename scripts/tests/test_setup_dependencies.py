@@ -5,12 +5,14 @@ from __future__ import annotations
 import difflib
 import hashlib
 import importlib.util
+import io
 import json
 import os
 from pathlib import Path
 import shutil
 import subprocess
 import sys
+import tarfile
 import tempfile
 import unittest
 from unittest import mock
@@ -89,6 +91,39 @@ class SetupDependenciesTests(unittest.TestCase):
 
     def prepare(self, **kwargs):
         return setup.prepare(root=self.root, dependency=self.dependency, **kwargs)
+
+    def make_registry_addition(self, *, name="gamma", version="1.2.3", extra=(), identity=None):
+        """Create a locally served crate and matching supplementary/lock pins."""
+        prefix = f"{name}-{version}"
+        archive = io.BytesIO()
+        actual_name, actual_version = identity or (name, version)
+        files = [
+            (f"{prefix}/Cargo.toml", f'[package]\nname = "{actual_name}"\nversion = "{actual_version}"\n'.encode()),
+            (f"{prefix}/src/lib.rs", b"pub fn downloaded_fixture() {}\n"),
+            (f"{prefix}/LICENSE", b"Fixture archive license\n"),
+        ]
+        with tarfile.open(fileobj=archive, mode="w:gz") as stream:
+            for path, payload in files:
+                member = tarfile.TarInfo(path)
+                member.size, member.mode = len(payload), 0o644
+                stream.addfile(member, io.BytesIO(payload))
+            for path, kind in extra:
+                member = tarfile.TarInfo(path)
+                member.type, member.linkname = kind, "../../outside"
+                stream.addfile(member, io.BytesIO())
+        payload = archive.getvalue()
+        checksum = hashlib.sha256(payload).hexdigest()
+        with (self.root / "Cargo.lock").open("a", encoding="utf-8") as stream:
+            stream.write(
+                f'\n[[package]]\nname = "{name}"\nversion = "{version}"\n'
+                f'source = "{setup.CRATES_IO_SOURCE}"\nchecksum = "{checksum}"\n',
+            )
+        path = self.root / "patches" / setup.REGISTRY_ADDITIONS
+        path.parent.mkdir(exist_ok=True)
+        metadata = json.loads(path.read_text()) if path.exists() else {"version": 1, "packages": []}
+        metadata["packages"].append({"name": name, "version": version, "archive_sha256": checksum})
+        path.write_text(json.dumps(metadata), encoding="utf-8")
+        return payload
 
     def make_halo2_overlay(self):
         self.make_legacy()
@@ -444,6 +479,200 @@ class SetupDependenciesTests(unittest.TestCase):
         before = self.snapshot(self.dependency)
         with self.assertRaisesRegex(setup.SetupError, "patch file list"):
             self.prepare()
+        self.assertEqual(self.snapshot(self.dependency), before)
+
+    def test_supplementary_registry_installs_into_flat_snapshot_before_normalizing(self):
+        revision = self.make_legacy()
+        payload = self.make_registry_addition()
+        pins = {name: (self.root / name).read_bytes() for name in ("DEPENDENCY_REV", "Cargo.lock")}
+        with mock.patch.object(setup.urllib.request, "urlopen", return_value=io.BytesIO(payload)) as download:
+            result = self.prepare()
+        download.assert_called_once_with(
+            "https://static.crates.io/crates/gamma/gamma-1.2.3.crate", timeout=60,
+        )
+        self.assertTrue(result["normalized"])
+        self.assertEqual(result["registry_added"], 1)
+        self.assertEqual(result["registry_packages"], 4)
+        self.assertEqual(self.git(self.dependency, "rev-parse", "HEAD"), revision)
+        directory = self.dependency / "registry/gamma-1.2.3"
+        checksums = json.loads((directory / ".cargo-checksum.json").read_text())
+        self.assertEqual(checksums["package"], hashlib.sha256(payload).hexdigest())
+        self.assertEqual(set(checksums["files"]), {"Cargo.toml", "src/lib.rs", "LICENSE"})
+        for path, checksum in checksums["files"].items():
+            self.assertEqual(checksum, hashlib.sha256((directory / path).read_bytes()).hexdigest())
+        for name, before in pins.items():
+            self.assertEqual((self.root / name).read_bytes(), before)
+
+    def test_wallet_registry_manifest_installs_without_tls_manifest(self):
+        self.make_legacy()
+        payload = self.make_registry_addition()
+        manifest = self.root / "patches" / setup.REGISTRY_ADDITIONS
+        manifest.rename(manifest.with_name(setup.WALLET_REGISTRY_ADDITIONS))
+        with mock.patch.object(setup.urllib.request, "urlopen", return_value=io.BytesIO(payload)):
+            self.assertEqual(self.prepare()["registry_added"], 1)
+        with mock.patch.object(setup.urllib.request, "urlopen", side_effect=AssertionError("No network")):
+            self.assertEqual(self.prepare(check=True)["registry_added"], 0)
+
+    def test_duplicate_registry_package_across_manifests_is_rejected_before_network(self):
+        self.make_legacy()
+        self.make_registry_addition()
+        manifest = self.root / "patches" / setup.REGISTRY_ADDITIONS
+        manifest.with_name(setup.WALLET_REGISTRY_ADDITIONS).write_bytes(manifest.read_bytes())
+        before = self.snapshot(self.dependency)
+        with mock.patch.object(setup.urllib.request, "urlopen", side_effect=AssertionError("No network")):
+            with self.assertRaisesRegex(setup.SetupError, "Duplicate supplementary"):
+                self.prepare()
+        self.assertEqual(self.snapshot(self.dependency), before)
+
+    def test_supplementary_registry_grouped_install_and_repeated_runs_keep_local_edits(self):
+        self.make_legacy()
+        self.prepare()
+        original = self.snapshot(self.dependency)
+        payload = self.make_registry_addition()
+        with mock.patch.object(setup.urllib.request, "urlopen", return_value=io.BytesIO(payload)):
+            self.assertEqual(self.prepare()["registry_added"], 1)
+        for path, before in original.items():
+            current = self.dependency / path
+            self.assertEqual((current.read_bytes(), current.stat().st_mode, current.stat().st_mtime_ns), before)
+        source = self.dependency / "registry/gamma-1.2.3/src/lib.rs"
+        source.write_text("// Keep this local source change\n")
+        (source.parent / "local-note.txt").write_text("Untracked local work\n")
+        before = self.snapshot(self.dependency)
+        with mock.patch.object(setup.urllib.request, "urlopen", side_effect=AssertionError("No network")):
+            self.assertEqual(self.prepare()["registry_added"], 0)
+            self.assertEqual(self.prepare(check=True)["registry_added"], 0)
+        self.assertEqual(self.snapshot(self.dependency), before)
+
+    def test_supplementary_registry_check_missing_is_offline_and_read_only(self):
+        self.make_legacy()
+        self.prepare()
+        self.make_registry_addition()
+        before = self.snapshot(self.dependency)
+        with mock.patch.object(setup.urllib.request, "urlopen", side_effect=AssertionError("No network")):
+            with self.assertRaisesRegex(setup.SetupError, "packages are missing"):
+                self.prepare(check=True)
+        self.assertEqual(self.snapshot(self.dependency), before)
+        self.assertFalse(list(self.base.glob("kryptos-registry-additions-*")))
+
+    def test_supplementary_registry_check_flat_missing_does_not_normalize(self):
+        self.make_legacy()
+        self.make_registry_addition()
+        before = self.snapshot(self.dependency)
+        with mock.patch.object(setup.urllib.request, "urlopen", side_effect=AssertionError("No network")):
+            with self.assertRaisesRegex(setup.SetupError, "packages are missing"):
+                self.prepare(check=True)
+        self.assertEqual(self.snapshot(self.dependency), before)
+        self.assertFalse((self.dependency / "registry").exists())
+
+    def test_supplementary_archive_checksum_failure_precedes_extraction(self):
+        self.make_legacy()
+        payload = self.make_registry_addition()
+        before = self.snapshot(self.dependency)
+        with mock.patch.object(setup.urllib.request, "urlopen", return_value=io.BytesIO(payload + b"changed")):
+            with self.assertRaisesRegex(setup.SetupError, "archive checksum mismatch"):
+                self.prepare()
+        self.assertEqual(self.snapshot(self.dependency), before)
+        self.assertFalse(list(self.base.glob("kryptos-registry-additions-*")))
+
+    def test_supplementary_archive_rejects_unsafe_members_before_writes(self):
+        self.make_legacy()
+        baseline_lock = (self.root / "Cargo.lock").read_bytes()
+        manifest = self.root / "patches" / setup.REGISTRY_ADDITIONS
+        bad_members = [
+            ("gamma-1.2.3/../../escaped", tarfile.REGTYPE),
+            ("/absolute-escape", tarfile.REGTYPE),
+            ("gamma-1.2.3/src\\escape", tarfile.REGTYPE),
+            ("gamma-1.2.3/src/link", tarfile.SYMTYPE),
+            ("gamma-1.2.3/src/hard-link", tarfile.LNKTYPE),
+            ("gamma-1.2.3/src/fifo", tarfile.FIFOTYPE),
+            ("gamma-1.2.3/src/lib.rs", tarfile.REGTYPE),
+            ("gamma-1.2.3/.cargo-checksum.json", tarfile.REGTYPE),
+        ]
+        for member in bad_members:
+            with self.subTest(member=member):
+                (self.root / "Cargo.lock").write_bytes(baseline_lock)
+                if manifest.exists():
+                    manifest.unlink()
+                payload = self.make_registry_addition(extra=[member])
+                before = self.snapshot(self.dependency)
+                with mock.patch.object(setup.urllib.request, "urlopen", return_value=io.BytesIO(payload)):
+                    with self.assertRaisesRegex(setup.SetupError, "Unsafe|Duplicate or reserved"):
+                        self.prepare()
+                self.assertEqual(self.snapshot(self.dependency), before)
+                self.assertFalse((self.base / "escaped").exists())
+
+    def test_supplementary_manifest_must_match_cargo_lock_before_network(self):
+        self.make_legacy()
+        self.make_registry_addition()
+        path = self.root / "patches" / setup.REGISTRY_ADDITIONS
+        metadata = json.loads(path.read_text())
+        metadata["packages"][0]["archive_sha256"] = "0" * 64
+        path.write_text(json.dumps(metadata))
+        before = self.snapshot(self.dependency)
+        with mock.patch.object(setup.urllib.request, "urlopen", side_effect=AssertionError("No network")):
+            with self.assertRaisesRegex(setup.SetupError, "does not match Cargo.lock"):
+                self.prepare()
+        self.assertEqual(self.snapshot(self.dependency), before)
+
+    def test_supplementary_archive_identity_must_match_pin(self):
+        self.make_legacy()
+        payload = self.make_registry_addition(identity=("gamma", "9.0.0"))
+        before = self.snapshot(self.dependency)
+        with mock.patch.object(setup.urllib.request, "urlopen", return_value=io.BytesIO(payload)):
+            with self.assertRaisesRegex(setup.SetupError, "identity does not match"):
+                self.prepare()
+        self.assertEqual(self.snapshot(self.dependency), before)
+
+    def test_supplementary_packages_are_all_validated_before_first_install(self):
+        self.make_legacy()
+        first = self.make_registry_addition()
+        second = self.make_registry_addition(name="delta")
+        before = self.snapshot(self.dependency)
+        with mock.patch.object(setup.urllib.request, "urlopen", side_effect=[io.BytesIO(first), io.BytesIO(second + b"changed")]):
+            with self.assertRaisesRegex(setup.SetupError, "archive checksum mismatch"):
+                self.prepare()
+        self.assertEqual(self.snapshot(self.dependency), before)
+
+    def test_supplementary_package_never_overwrites_an_existing_path(self):
+        self.make_legacy()
+        self.prepare()
+        self.make_registry_addition()
+        reserved = self.dependency / "registry/gamma-1.2.3"
+        reserved.mkdir()
+        (reserved / "local-note.txt").write_text("Preserve this directory\n")
+        before = self.snapshot(self.dependency)
+        with mock.patch.object(setup.urllib.request, "urlopen", side_effect=AssertionError("No network")):
+            with self.assertRaises(setup.SetupError):
+                self.prepare()
+        self.assertEqual(self.snapshot(self.dependency), before)
+
+    def test_supplementary_package_refuses_dangling_symlink_destination(self):
+        self.make_legacy()
+        self.prepare()
+        self.make_registry_addition()
+        reserved = self.dependency / "registry/gamma-1.2.3"
+        outside = self.base / "must-not-be-created"
+        try:
+            reserved.symlink_to(outside, target_is_directory=True)
+        except (OSError, NotImplementedError):
+            self.skipTest("Creating symlinks is unavailable on this platform")
+        with mock.patch.object(setup.urllib.request, "urlopen", side_effect=AssertionError("No network")):
+            with self.assertRaisesRegex(setup.SetupError, "Refusing to overwrite"):
+                self.prepare()
+        self.assertTrue(reserved.is_symlink())
+        self.assertFalse(outside.exists())
+
+    def test_supplementary_package_refuses_unknown_vendor_checksum(self):
+        self.make_legacy()
+        payload = self.make_registry_addition()
+        with mock.patch.object(setup.urllib.request, "urlopen", return_value=io.BytesIO(payload)):
+            self.prepare()
+        checksum = self.dependency / "registry/gamma-1.2.3/.cargo-checksum.json"
+        checksum.write_text(json.dumps({"files": {}, "package": "0" * 64}))
+        before = self.snapshot(self.dependency)
+        with mock.patch.object(setup.urllib.request, "urlopen", side_effect=AssertionError("No network")):
+            with self.assertRaisesRegex(setup.SetupError, "Unrecognized supplementary vendor checksum"):
+                self.prepare(check=True)
         self.assertEqual(self.snapshot(self.dependency), before)
 
 

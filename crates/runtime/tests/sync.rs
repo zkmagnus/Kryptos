@@ -11,6 +11,7 @@ mod common;
 
 use std::time::{Duration, Instant};
 
+use circuit::proof::ProvingKey;
 use common::TorFixture;
 use crypto::keys::SpendingKey;
 use protocol::amount::RawCoin;
@@ -18,7 +19,6 @@ use rand::SeedableRng;
 use rand_chacha::ChaCha20Rng;
 use runtime::config::{Config, Network};
 use runtime::node::{Handle, Request, Response};
-use transaction_proof::ProvingKey;
 use wallet::keys::WalletKeys;
 use wallet::spend::{build_payment, Payment};
 use wallet::wallet::Wallet;
@@ -88,6 +88,7 @@ async fn follower_syncs_from_miner_and_relays_a_payment() {
         test_dir.path().join("wallet.redb"),
         &miner_sk,
         genesis.hash(),
+        b"wallet test password",
         &mut rng,
     )
     .unwrap();
@@ -103,7 +104,9 @@ async fn follower_syncs_from_miner_and_relays_a_payment() {
     };
     // The test network schedules no upgrades, so the genesis branch is in
     // force at every height.
-    let branch = Network::Test.params().branch_at(height(&miner).await + 1);
+    let branch = Network::Testnet
+        .params()
+        .branch_at(height(&miner).await + 1);
     let tx = build_payment(&wallet, payment, &pk, branch, &mut rng).unwrap();
     let nullifier = *tx.actions()[0].body().nullifier();
     let Response::Submitted(_) = follower

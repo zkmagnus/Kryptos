@@ -234,10 +234,10 @@ mod tests {
     use chain::genesis::genesis;
     use chain::params::{ChainParams, Checkpoint};
     use chain::target::Target;
+    use circuit::proof::VerifyingKey;
     use protocol::block::empty_header;
     use protocol::transaction::Anchor;
     use storage::store::Store;
-    use transaction_proof::VerifyingKey;
 
     use super::*;
 

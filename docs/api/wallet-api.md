@@ -39,6 +39,8 @@ not command-line arguments, logs, or application telemetry.
 Only one process should open the wallet at a time. Stop this service before
 using another wallet command or making a stopped-file backup. Use the existing
 [backup and restoration procedure](../wallet/wallet-backup.md) for recovery.
+The service starts with the wallet locked. Unlock it over the child's private
+input pipe after authentication; it never reads a terminal password prompt.
 
 ## Session and framing
 
@@ -46,6 +48,8 @@ Send the wallet-service token over the child's private input pipe first:
 
 ```text
 > auth <wallet-token>
+< ok
+> unlock "<wallet-password>"
 < ok
 > api {"version":1,"id":1,"method":"operations","params":{"limit":50}}
 < ok {"version":1,"id":1,"result":{"operations":[],"next_cursor":null}}
@@ -58,7 +62,16 @@ contains protocol replies; startup diagnostics go to standard error.
 
 Before authentication, invalid credentials or other commands receive
 `err unauthorized`. Three refusals end the session. After authentication, send
-only `api <JSON>` lines. The JSON envelope is shared with the node API:
+`unlock <JSON string>` with the wallet password. Use a JSON serializer to encode
+quotes, backslashes, and other characters in the password. An empty password,
+malformed JSON, wrong password, or unusable wallet returns
+`err cannot unlock wallet`; three failed unlock attempts end the session.
+Successful unlocking returns `ok`. API calls before unlocking return
+`err wallet is locked`, and another unlock after success returns
+`err wallet already unlocked`. Keep passwords and authentication frames out of
+logs and telemetry, and send them only through the private parent/child pipe.
+
+Once unlocked, send `api <JSON>` lines. The JSON envelope is shared with the node API:
 `version` is `1`, `id` is an integer from `0` through `9,007,199,254,740,991`,
 `method` is case-sensitive, and omitted `params` defaults to `{}`. Unknown
 fields and invalid method parameter types are rejected.
@@ -70,8 +83,9 @@ human-readable `message`, and Boolean `retryable`. Use
 and parameter definitions. A malformed envelope whose ID cannot be recovered
 uses response ID `0`.
 
-Input is limited to `256` bytes per line before authentication and `1 MiB`
-after authentication, including the newline. Invalid UTF-8, incomplete lines,
+Input is limited to `256` bytes per line before authentication, `4096` bytes
+while authenticated but locked, and `1 MiB` after unlocking, including the
+newline. Invalid UTF-8, incomplete lines,
 or an oversized line produce `err invalid request framing` and end the session.
 The local pipe processes calls sequentially; scanning and proving can take
 longer than simple address or operation queries.
@@ -88,7 +102,7 @@ longer than simple address or operation queries.
 | `send` | `to`, positive decimal-string `amount_raw`; optional `new_payment` and `light`, both default `false` | Recorded payment identity, txid, raw fee, and operation status |
 | `retry_send` | Decimal-string `operation_id` | Reconcile/retry the saved signed payment and return its identity/status |
 
-The service uses raw smallest units: `100,000,000` raw units equal one coin.
+The service uses raw smallest units: `1,000,000,000` raw units equal one coin.
 Amounts, fees, timestamps, operation IDs, address indices, and pagination
 cursors are canonical unsigned decimal strings. Leading zeroes, signs,
 fractional values, and values above `u64` are rejected where parsed as inputs.

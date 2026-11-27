@@ -2,8 +2,9 @@
 """Prepare Kryptos' sibling dependency checkout without discarding local work.
 
 Run from any directory. DEPENDENCY_REV pins the published source snapshot. The
-initial published snapshot used a flat layout; this helper moves whole package
-directories into registry/ and patches/, then applies checked source overlays.
+initial published snapshot used a flat layout; this helper adds checksum-pinned
+supplementary crates, moves whole package directories into registry/ and
+patches/, then applies checked source overlays. Existing sources are retained.
 """
 
 from __future__ import annotations
@@ -14,10 +15,14 @@ import json
 import os
 from pathlib import Path, PurePosixPath
 import re
+import shutil
 import subprocess
 import sys
+import tarfile
 import tempfile
 import tomllib
+import urllib.error
+import urllib.request
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -26,6 +31,11 @@ ORIGIN = "https://github.com/zkmagnus/kryptos-dependency.git"
 PATCH_NAME = "randomx-bindings-sys"
 HALO2_OVERLAY = "halo2-proofs-borrowed-evaluator"
 HALO2_PACKAGE = ("halo2_proofs", "0.3.5")
+REGISTRY_ADDITIONS = "mlkem-tls-dependencies.json"
+WALLET_REGISTRY_ADDITIONS = "wallet-encryption-dependencies.json"
+CRATES_IO_SOURCE = "registry+https://github.com/rust-lang/crates.io-index"
+MAX_CRATE_ARCHIVE_BYTES = 128 * 1024 * 1024
+MAX_CRATE_EXPANDED_BYTES = 512 * 1024 * 1024
 
 
 class SetupError(Exception):
@@ -115,15 +125,8 @@ def validate_packages(
         raise SetupError(f"Local RandomX patch does not match Cargo.lock: {patch_directory}.")
 
 
-def validate_layout(
-    dependency: Path, expected_registry: set[tuple[str, str]],
-    expected_patch: tuple[str, str], *, check: bool,
-) -> bool:
-    """Validate the tree and, when allowed, normalize a legacy flat snapshot.
-
-    Returns whether package directories were moved. Existing grouped sources,
-    including dirty source files, are never rewritten or checked out here.
-    """
+def package_layout(dependency: Path) -> tuple[list[Path], Path, bool]:
+    """Inspect either supported source layout without changing it."""
     legacy = sorted(
         directory for directory in dependency.iterdir()
         if directory.is_dir() and (directory / "Cargo.toml").is_file()
@@ -137,17 +140,7 @@ def validate_layout(
         if patch not in legacy:
             raise SetupError("Legacy snapshot is missing its local RandomX patch.")
         sources = [directory for directory in legacy if directory != patch]
-        validate_packages(sources, patch, expected_registry, expected_patch)
-        if check:
-            raise SetupError("Dependency uses the legacy flat layout; run setup_dependencies.py without --check first.")
-        # Validate everything before the first write. Every rename retains the
-        # package's complete files, permissions, metadata, and local edits.
-        registry.mkdir()
-        patches.mkdir()
-        for directory in sources:
-            directory.rename(registry / directory.name)
-        patch.rename(patches / PATCH_NAME)
-        return True
+        return sources, patch, True
     if not registry.is_dir() or not patches.is_dir():
         raise SetupError("Expected dependency/registry/ and dependency/patches/ directories.")
     patch_directories = sorted(directory for directory in patches.iterdir() if directory.is_dir())
@@ -155,8 +148,215 @@ def validate_layout(
     if patch_directories != [patch]:
         raise SetupError("Expected exactly one local patch directory: patches/randomx-bindings-sys/.")
     sources = sorted(directory for directory in registry.iterdir() if directory.is_dir())
+    return sources, patch, False
+
+
+def validate_layout(
+    dependency: Path, expected_registry: set[tuple[str, str]],
+    expected_patch: tuple[str, str], *, check: bool,
+) -> bool:
+    """Validate the tree and normalize a legacy snapshot without rewriting files."""
+    sources, patch, legacy = package_layout(dependency)
     validate_packages(sources, patch, expected_registry, expected_patch)
-    return False
+    if not legacy:
+        return False
+    if check:
+        raise SetupError("Dependency uses the legacy flat layout; run setup_dependencies.py without --check first.")
+    registry, patches = dependency / "registry", dependency / "patches"
+    registry.mkdir()
+    patches.mkdir()
+    for directory in sources:
+        directory.rename(registry / directory.name)
+    patch.rename(patches / PATCH_NAME)
+    return True
+
+
+def registry_additions(root: Path) -> list[dict[str, str]]:
+    """Read optional supplementary archive pins and match them to Cargo.lock."""
+    packages = []
+    try:
+        for filename in (REGISTRY_ADDITIONS, WALLET_REGISTRY_ADDITIONS):
+            path = root / "patches" / filename
+            if not path.exists():
+                continue
+            metadata = json.loads(path.read_text(encoding="utf-8"))
+            if (
+                not isinstance(metadata, dict) or set(metadata) != {"version", "packages"}
+                or type(metadata["version"]) is not int or metadata["version"] != 1
+                or not isinstance(metadata["packages"], list)
+            ):
+                raise SetupError("Supplementary registry manifest must contain version 1 and a packages list.")
+            packages.extend(metadata["packages"])
+        if not packages:
+            return []
+        with (root / "Cargo.lock").open("rb") as stream:
+            locked = tomllib.load(stream)["package"]
+    except (OSError, UnicodeError, ValueError, KeyError) as error:
+        raise SetupError(f"Cannot read supplementary registry pins: {error}") from error
+    checksums = {
+        (package["name"], package["version"]): package.get("checksum")
+        for package in locked if package.get("source") == CRATES_IO_SOURCE
+    }
+    seen = set()
+    for package in packages:
+        if (
+            not isinstance(package, dict) or set(package) != {"name", "version", "archive_sha256"}
+            or not isinstance(package["name"], str)
+            or not re.fullmatch(r"[A-Za-z0-9_-]+", package["name"])
+            or not isinstance(package["version"], str)
+            or not re.fullmatch(r"[0-9][A-Za-z0-9.+-]*", package["version"])
+            or not isinstance(package["archive_sha256"], str)
+            or not re.fullmatch(r"[0-9a-f]{64}", package["archive_sha256"])
+        ):
+            raise SetupError("Supplementary registry manifest has an invalid package pin.")
+        identity = (package["name"], package["version"])
+        if identity in seen:
+            raise SetupError(f"Duplicate supplementary registry package: {identity}.")
+        if checksums.get(identity) != package["archive_sha256"]:
+            raise SetupError(f"Supplementary registry checksum does not match Cargo.lock: {identity}.")
+        seen.add(identity)
+    return packages
+
+
+def download_crate(package: dict[str, str], destination: Path) -> None:
+    """Fetch an exact official archive and check its checksum before extraction."""
+    name, version = package["name"], package["version"]
+    url = f"https://static.crates.io/crates/{name}/{name}-{version}.crate"
+    digest = hashlib.sha256()
+    size = 0
+    try:
+        with urllib.request.urlopen(url, timeout=60) as response, destination.open("xb") as stream:
+            while block := response.read(1024 * 1024):
+                size += len(block)
+                if size > MAX_CRATE_ARCHIVE_BYTES:
+                    raise SetupError(f"Registry archive is too large: {name} {version}.")
+                digest.update(block)
+                stream.write(block)
+    except (OSError, urllib.error.URLError) as error:
+        raise SetupError(f"Cannot download {name} {version} from crates.io: {error}") from error
+    if digest.hexdigest() != package["archive_sha256"]:
+        raise SetupError(f"Registry archive checksum mismatch: {name} {version}.")
+
+
+def unpack_crate(archive: Path, directory: Path, package: dict[str, str]) -> None:
+    """Extract only ordinary files/directories after validating every tar member."""
+    prefix = f"{package['name']}-{package['version']}"
+    try:
+        with tarfile.open(archive, "r:gz") as source:
+            members = source.getmembers()
+            if len(members) > 100_000:
+                raise SetupError("Registry archive contains too many entries.")
+            paths = set()
+            files = set()
+            expanded = 0
+            validated = []
+            for member in members:
+                name = member.name.removesuffix("/")
+                path = PurePosixPath(name)
+                if (
+                    path.is_absolute() or path.as_posix() != name or ".." in path.parts
+                    or not path.parts or path.parts[0] != prefix
+                    or any(character in name for character in "\\:\t\r\n\0")
+                    or not (member.isfile() or member.isdir()) or member.issparse()
+                    or member.size < 0
+                ):
+                    raise SetupError(f"Unsafe registry archive member: {member.name!r}.")
+                relative = PurePosixPath(*path.parts[1:])
+                if relative == PurePosixPath("."):
+                    if member.isdir():
+                        continue
+                    raise SetupError("Registry archive root must be a directory.")
+                if relative.as_posix() == ".cargo-checksum.json" or relative in paths:
+                    raise SetupError(f"Duplicate or reserved registry archive path: {member.name!r}.")
+                paths.add(relative)
+                if member.isfile():
+                    files.add(relative)
+                    expanded += member.size
+                if expanded > MAX_CRATE_EXPANDED_BYTES:
+                    raise SetupError("Registry archive expands beyond the size limit.")
+                validated.append((member, relative))
+            if any(parent in files for path in paths for parent in path.parents):
+                raise SetupError("Registry archive has conflicting file/directory paths.")
+            directory.mkdir()
+            hashes = {}
+            for member, relative in validated:
+                target = directory.joinpath(*relative.parts)
+                if member.isdir():
+                    target.mkdir(parents=True, exist_ok=True)
+                    continue
+                target.parent.mkdir(parents=True, exist_ok=True)
+                extracted = source.extractfile(member)
+                if extracted is None:
+                    raise SetupError(f"Cannot read registry archive file: {member.name!r}.")
+                with extracted, target.open("xb") as output:
+                    shutil.copyfileobj(extracted, output)
+                target.chmod(0o755 if member.mode & 0o111 else 0o644)
+                hashes[relative.as_posix()] = hashlib.sha256(target.read_bytes()).hexdigest()
+    except (tarfile.TarError, OSError) as error:
+        raise SetupError(f"Cannot safely unpack registry archive: {error}") from error
+    if package_identity(directory) != (package["name"], package["version"]):
+        raise SetupError("Registry archive package identity does not match its pin.")
+    with (directory / ".cargo-checksum.json").open("x", encoding="utf-8") as stream:
+        json.dump({"files": hashes, "package": package["archive_sha256"]}, stream, sort_keys=True)
+        stream.write("\n")
+
+
+def prepare_registry_additions(
+    root: Path, dependency: Path, expected_registry: set[tuple[str, str]],
+    expected_patch: tuple[str, str], *, check: bool,
+) -> int:
+    """Add only missing pinned packages; keep existing sources and edits intact."""
+    packages = registry_additions(root)
+    if not packages:
+        return 0
+    sources, patch, legacy = package_layout(dependency)
+    parent = dependency if legacy else dependency / "registry"
+    if parent.is_symlink():
+        raise SetupError("Supplementary registry refuses a symlinked package directory.")
+    present = {package_identity(path): path for path in sources}
+    missing = []
+    for package in packages:
+        identity = (package["name"], package["version"])
+        if identity not in present:
+            destination = parent / f"{identity[0]}-{identity[1]}"
+            if destination.exists() or destination.is_symlink():
+                raise SetupError(f"Refusing to overwrite supplementary package path: {destination}.")
+            missing.append((package, destination))
+            continue
+        existing = present[identity]
+        checksum = existing / ".cargo-checksum.json"
+        if existing.is_symlink() or checksum.is_symlink():
+            raise SetupError(f"Supplementary registry refuses a symlinked package: {existing}.")
+        try:
+            current = json.loads(checksum.read_text(encoding="utf-8"))
+        except (OSError, UnicodeError, ValueError) as error:
+            raise SetupError(f"Cannot read supplementary vendor checksum in {existing}: {error}") from error
+        if not isinstance(current, dict) or current.get("package") != package["archive_sha256"]:
+            raise SetupError(f"Unrecognized supplementary vendor checksum in {existing}; files were left untouched.")
+    absent = {(package["name"], package["version"]) for package, _ in missing}
+    # Reject unrelated layout problems before any download or package write.
+    validate_packages(sources, patch, expected_registry - absent, expected_patch)
+    if missing and check:
+        raise SetupError("Supplementary registry packages are missing; run setup_dependencies.py without --check first.")
+    if not missing:
+        return 0
+    with tempfile.TemporaryDirectory(prefix="kryptos-registry-additions-", dir=dependency.parent) as temporary:
+        scratch = Path(temporary)
+        staged = []
+        for index, (package, destination) in enumerate(missing):
+            archive = scratch / f"{index}.crate"
+            directory = scratch / f"{index}-source"
+            download_crate(package, archive)
+            unpack_crate(archive, directory, package)
+            staged.append((directory, destination))
+        # copytree exclusively creates each destination, including empty ones;
+        # it never merges downloaded files into existing user-owned directories.
+        for directory, destination in staged:
+            try:
+                shutil.copytree(directory, destination)
+            except OSError as error:
+                raise SetupError(f"Cannot add supplementary package without overwriting files: {destination}: {error}") from error
+    return len(staged)
 
 
 def apply_halo2_overlay(
@@ -325,12 +525,16 @@ def prepare(
             git("fetch", "--no-tags", "origin", pin, cwd=dependency)
         git("switch", "--detach", pin, cwd=dependency)
         updated = True
+    registry_added = prepare_registry_additions(
+        root, dependency, expected_registry, expected_patch, check=check,
+    )
     normalized = validate_layout(dependency, expected_registry, expected_patch, check=check)
     overlay_applied = apply_halo2_overlay(root, dependency, expected_registry, check=check)
     return {
         "path": str(dependency), "revision": pin, "registry_packages": len(expected_registry),
         "local_patches": 1, "cloned": cloned, "updated": updated, "normalized": normalized,
         "source_overlays": int(HALO2_PACKAGE in expected_registry), "overlay_applied": overlay_applied,
+        "registry_added": registry_added,
     }
 
 
@@ -352,6 +556,8 @@ def main(argv: list[str] | None = None) -> int:
     )
     if result["normalized"]:
         print("Organized the legacy snapshot into registry/ and patches/; package contents were retained.")
+    if result["registry_added"]:
+        print(f"Added {result['registry_added']} checksum-pinned registry packages from crates.io.")
     if result["source_overlays"]:
         action = "Applied" if result["overlay_applied"] else "Verified"
         print(f"{action} the Halo2 borrowed-evaluator source overlay.")

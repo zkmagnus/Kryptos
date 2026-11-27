@@ -24,8 +24,8 @@ use runtime::miner::Template;
 use runtime::node::{Handle, Request, Response};
 use storage::store::Store;
 mod common;
+use circuit::proof::ProvingKey;
 use common::TorFixture;
-use transaction_proof::ProvingKey;
 use wallet::keys::WalletKeys;
 
 const DEADLINE: Duration = Duration::from_secs(20);

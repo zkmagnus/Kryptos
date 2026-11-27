@@ -5,7 +5,6 @@
 //! - [`net`]: listener, dialer and per-connection tasks.
 //! - [`miner`]: the block template and mining task.
 //! - [`rpc`]: the local line-oriented control socket.
-//! - [`cli`]: the `kryptos` commands.
 //! - [`paths`]: per-user storage locations on Linux, macOS and Windows.
 //! - [`shutdown`]: stop requests from Ctrl-C, service managers and Windows.
 #![cfg_attr(
@@ -19,7 +18,6 @@
 )]
 
 pub mod api;
-pub mod cli;
 pub mod config;
 mod discovery;
 mod error;
@@ -35,7 +33,6 @@ pub mod rpc;
 pub mod shutdown;
 mod sync_bodies;
 pub mod tor;
-pub mod wallet_api;
 
 pub use error::Error;
 

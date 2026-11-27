@@ -144,9 +144,12 @@ mod tests {
         );
         let keys = WalletKeys::from_spending_key(sk0).unwrap();
         let address = keys.default_address().unwrap();
-        let encoded = address.encode(protocol::address::Network::Main);
+        let encoded = address.encode(protocol::address::Network::Mainnet);
         assert_eq!(
-            protocol::address::KryptosAddress::decode(&encoded, protocol::address::Network::Main),
+            protocol::address::KryptosAddress::decode(
+                &encoded,
+                protocol::address::Network::Mainnet
+            ),
             Ok(address),
             "account 0 address of the all-zero phrase did not round-trip"
         );

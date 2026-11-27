@@ -42,10 +42,6 @@ pub const POW_SOLUTION_LEN: usize = 32;
 /// Maximum canonical serialized block size, including its header and body.
 pub const MAX_BLOCK_SIZE: usize = 5 * 1024 * 1024;
 
-/// Defensive parser bound on transaction-list allocations. Valid blocks are
-/// constrained by [`MAX_BLOCK_SIZE`], which is tighter for the current format.
-pub const MAX_BLOCK_TRANSACTIONS: usize = 512;
-
 /// Initial block reward: 25 coins.
 pub const INITIAL_EMISSION: u64 = 25 * RAWCOIN;
 /// Tail subsidy ceiling before the per-block fee offset: 0.25 coins.
@@ -91,7 +87,7 @@ pub const MAX_ACTIONS: usize = 16;
 /// # Errors
 /// Returns [`Error::InvalidTransaction`] if `actions` is not a class.
 pub fn proof_len(actions: usize) -> Result<usize> {
-    transaction_proof::proof_len(actions).ok_or(Error::InvalidTransaction(
+    circuit::proof::proof_len(actions).ok_or(Error::InvalidTransaction(
         "action count is not an allowed class",
     ))
 }
@@ -168,10 +164,10 @@ mod tests {
     #[test]
     fn emission_switches_to_the_tail_after_the_target_initial_issuance() {
         assert_eq!(subsidy(0), RawCoin::ZERO);
-        assert_eq!(INITIAL_EMISSION, 2_500_000_000);
-        assert_eq!(TAIL_EMISSION, 25_000_000);
+        assert_eq!(INITIAL_EMISSION, 25_000_000_000);
+        assert_eq!(TAIL_EMISSION, 250_000_000);
         assert_eq!(TAIL_HEIGHT, 525_600);
-        assert_eq!(TARGET_MINED, 1_314_000_000_000_000);
+        assert_eq!(TARGET_MINED, 13_140_000_000_000_000);
         assert_eq!(INITIAL_EMISSION * TAIL_HEIGHT, TARGET_MINED);
         assert_eq!(subsidy(1).raw(), INITIAL_EMISSION);
         assert_eq!(subsidy(525_599).raw(), INITIAL_EMISSION);

@@ -197,6 +197,16 @@ OS packages or missing compiler components still needs the relevant build access
 If replacing the named volume with a host bind mount, provide a directory owned by
 the container's UID/GID with private permissions and test access before deployment.
 
+## Wallet passwords
+
+Wallet files require a nonempty password. Creation and seed recovery prompt for
+it twice without terminal echo; wallet commands, mining with a wallet, and
+`kryptoscan` prompt once to unlock. Keep the password separately from the wallet:
+there is no password reset or conversion of old development wallets. See
+[wallet encryption](../wallet/wallet-encryption.md) for storage and recovery limits.
+JSON backups still contain plaintext secrets; restoring one creates a new
+encrypted wallet with a newly chosen password.
+
 ## Wallet address rotation
 
 Use the wallet's current receive address for new payment requests. By default,
@@ -215,7 +225,7 @@ kryptos set-receive-rotation --network main --wallet wallet.redb --enabled false
 ```
 
 The setting is saved in wallet metadata and version-1 plaintext backups.
-It defaults to enabled when the field is absent. Manual allocation and the
+New wallets default to enabled; incomplete metadata is rejected. Manual allocation and the
 existing send/change address behavior are unchanged.
 
 Sending uses the recipient address supplied by the caller. Change, when present,

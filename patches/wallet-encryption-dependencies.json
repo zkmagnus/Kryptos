@@ -1,0 +1,25 @@
+{
+  "version": 1,
+  "packages": [
+    {
+      "name": "argon2",
+      "version": "0.5.3",
+      "archive_sha256": "3c3610892ee6e0cbce8ae2700349fcf8f98adb0dbfbee85aec3c9179d29cc072"
+    },
+    {
+      "name": "blake2",
+      "version": "0.10.6",
+      "archive_sha256": "46502ad458c9a52b69d4d4d32775c788b7a1b85e8bc9d482d92250fc0e3f8efe"
+    },
+    {
+      "name": "rpassword",
+      "version": "7.5.5",
+      "archive_sha256": "1fa2c5d9304b618df61ff17f3d3485c6e1854a3d94902a49abbb8d43dfbe0464"
+    },
+    {
+      "name": "rtoolbox",
+      "version": "0.0.6",
+      "archive_sha256": "9a1efe12a1469752d0e6ff5ebec0b6ef4924cc5c4c71046b0ec730040535819d"
+    }
+  ]
+}

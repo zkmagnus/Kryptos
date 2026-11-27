@@ -6,8 +6,8 @@
 
 use crypto::hash::{blake2b_short, SHORT_OUTPUT_LEN, TX_ROOT};
 
+use crate::block::max_block_transactions;
 use crate::bytes::{Encodable, Reader, Writer};
-use crate::consensus::MAX_BLOCK_TRANSACTIONS;
 use crate::transaction::TxId;
 use crate::{Error, Result};
 
@@ -108,7 +108,7 @@ impl TxMerklePath {
         let Ok(count_usize) = usize::try_from(self.count) else {
             return false;
         };
-        if self.count == 0 || count_usize > MAX_BLOCK_TRANSACTIONS || self.index >= self.count {
+        if self.count == 0 || count_usize > max_block_transactions() || self.index >= self.count {
             return false;
         }
         let Some(width) = count_usize.checked_next_power_of_two() else {
@@ -154,7 +154,7 @@ impl Encodable for TxMerklePath {
         let depth = usize::from(reader.take_u8()?);
         let count_usize =
             usize::try_from(count).map_err(|_| Error::Malformed("transaction path count"))?;
-        if count_usize == 0 || count_usize > MAX_BLOCK_TRANSACTIONS || index >= count {
+        if count_usize == 0 || count_usize > max_block_transactions() || index >= count {
             return Err(Error::Malformed("transaction path metadata"));
         }
         let width = count_usize
@@ -182,7 +182,7 @@ impl Encodable for TxMerklePath {
 
 /// Builds a v1 block transaction inclusion path at `index`.
 pub fn tx_merkle_path(txids: &[TxId], index: usize) -> Option<TxMerklePath> {
-    if txids.is_empty() || txids.len() > MAX_BLOCK_TRANSACTIONS || index >= txids.len() {
+    if txids.is_empty() || txids.len() > max_block_transactions() || index >= txids.len() {
         return None;
     }
     let count = u64::try_from(txids.len()).ok()?;
@@ -223,7 +223,7 @@ mod tests {
 
     #[test]
     fn transaction_paths_roundtrip_with_bounded_canonical_metadata() {
-        for count in [1, 2, 3, 5, MAX_BLOCK_TRANSACTIONS] {
+        for count in [1, 2, 3, 5, max_block_transactions()] {
             let ids = (0..count)
                 .map(|position| {
                     let mut bytes = [0; 32];
@@ -262,7 +262,7 @@ mod tests {
         let mut trailing = bytes;
         trailing.push(0);
         assert!(TxMerklePath::from_slice(&trailing).is_err());
-        let oversized = [TxId::from_bytes([1; 32]); MAX_BLOCK_TRANSACTIONS + 1];
+        let oversized = vec![TxId::from_bytes([1; 32]); max_block_transactions() + 1];
         assert!(tx_merkle_path(&oversized, 0).is_none());
     }
 

@@ -15,6 +15,7 @@
 
 use std::collections::BTreeSet;
 
+use circuit::proof::{ProofBatch, VerifyingKey};
 use crypto::signature::BatchVerifier;
 use protocol::amount::RawCoin;
 use protocol::block::{Block, BlockHeader};
@@ -27,7 +28,6 @@ use protocol::validate as tx_validate;
 use rand_core::{CryptoRng, RngCore};
 use storage::store::{BlockStateViolation, Store};
 use storage::tree::CommitmentTree;
-use transaction_proof::{ProofBatch, VerifyingKey};
 
 use crate::difficulty::{next_target, Sample};
 use crate::params::ChainParams;

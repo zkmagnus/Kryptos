@@ -6,9 +6,9 @@ use core::ops::{Add, Sub};
 use crate::{Error, Result};
 
 /// Number of decimal places in one coin.
-pub const DECIMAL: u32 = 8;
-/// Smallest unit: one hundred-millionth of a coin.
-pub const RAWCOIN: u64 = 100_000_000;
+pub const DECIMAL: u32 = 9;
+/// Smallest unit: one billionth of a coin.
+pub const RAWCOIN: u64 = 1_000_000_000;
 
 /// A non-negative amount represented as a `u64`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]

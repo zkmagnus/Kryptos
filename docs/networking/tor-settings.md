@@ -12,7 +12,7 @@ Durations supplied through the CLI are seconds.
 | CLI option | Default | Behavior |
 | --- | ---: | --- |
 | `--connect-timeout` | 60 | Total onion destination connection deadline; also passed to Arti's stream connect timeout. |
-| `--handshake-timeout` | 60 | Application Version exchange and incoming rendezvous acceptance deadline. |
+| `--handshake-timeout` | 60 | Independent deadline for P2P TLS, subsequent Version exchange, and incoming rendezvous acceptance. |
 | `--idle-timeout` | 900 | Maximum silence while waiting for the first byte of a peer frame. |
 | `--message-timeout` | 120 | Deadline for a frame after its first byte, and for a queued message's actual write. |
 | `--sync-response-timeout` | 300 | Deadline for a requested headers message or block body, starting after its request is flushed. |
@@ -32,10 +32,16 @@ within a bounded range even at the cap. Jitter changes retry timing, not the
 configured peer count. Active streams are not rotated when a circuit becomes
 ineligible for new streams; long-lived duplex connections retain their circuit.
 
-Protocol version 1 completes the application handshake on receipt of a valid
+P2P first requires an onion-key-authenticated TLS 1.3 session using
+X25519 + ML-KEM-768 and ALPN `kryptos-p2p/1`, with no plaintext or classical-only
+fallback. Eight simultaneous inbound TLS handshakes are allowed per network
+instance. RPC uses its existing separate protocol. See
+[ML-KEM sessions over Tor](ml-kem-over-tor.md).
+
+After TLS, protocol version 1 completes the application handshake on receipt of a valid
 Version. The listener queues its Version reply and first application messages
 in the same flight. There is no Verack wait, user-agent string, per-node protocol
-version, or additional application authentication exchange. Version still checks
+version, or further authentication exchange inside Version. Version still checks
 the network genesis, shared protocol number and anti-self nonce.
 
 An onion connection authenticates its destination service. It does **not**

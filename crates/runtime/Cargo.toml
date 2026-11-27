@@ -1,32 +1,19 @@
 [package]
 name = "runtime"
-description = "The node daemon: event loop, miner, local RPC and command line"
+description = "Node services: event loop, miner, networking and local RPC"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 
-[[bin]]
-name = "kryptos"
-path = "src/main.rs"
-
-[[bin]]
-name = "kryptoscan"
-path = "src/bin/kryptoscan.rs"
-
-[[bin]]
-name = "kryptos-wallet-api"
-path = "src/bin/kryptos-wallet-api.rs"
-
 [dependencies]
+circuit.workspace = true
 crypto.workspace = true
-transaction-proof.workspace = true
 protocol.workspace = true
 storage.workspace = true
 chain.workspace = true
 p2p.workspace = true
 wallet.workspace = true
-clap.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true

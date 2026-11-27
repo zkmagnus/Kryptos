@@ -43,11 +43,13 @@ Run shell examples from the repository root unless an example says otherwise.
 - [Diversified Pallas addresses with ML-KEM encryption](wallet/diversified-ml-kem-addresses.md)
 - [Seed derivation compatibility](wallet/seed-derivation-compatibility.md)
 - [Wallet backup and restoration](wallet/wallet-backup.md)
+- [Password-encrypted wallet storage](wallet/wallet-encryption.md)
 
 ## Networking
 
 - [Embedded Tor networking](networking/tor-only-networking.md)
 - [Tor transport settings](networking/tor-settings.md)
+- [ML-KEM P2P sessions over Tor](networking/ml-kem-over-tor.md)
 
 ## Development and maintenance
 

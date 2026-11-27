@@ -2,6 +2,7 @@
 
 use std::collections::BTreeSet;
 
+use circuit::proof::ProvingKey;
 use protocol::address::KryptosAddress;
 use protocol::amount::RawCoin;
 use protocol::builder::{Builder, OutputInfo, SpendInfo};
@@ -10,7 +11,6 @@ use protocol::consensus::action_class_for;
 use protocol::consensus::BranchId;
 use protocol::transaction::Transaction;
 use rand_core::{CryptoRng, RngCore};
-use transaction_proof::ProvingKey;
 
 use crate::operations::{Operation, OperationStatus};
 use crate::scan::OwnedCapsule;
@@ -362,6 +362,7 @@ mod tests {
             path,
             &SpendingKey::from_bytes([91; 32]),
             protocol::block::BlockHash::ZERO,
+            b"wallet test password",
             &mut rand::rngs::OsRng,
         )
         .unwrap()
@@ -456,7 +457,12 @@ mod tests {
         assert_eq!(wallet.locked_positions().unwrap(), vec![7]);
         drop(wallet);
 
-        let wallet = Wallet::open(&path, protocol::block::BlockHash::ZERO).unwrap();
+        let wallet = Wallet::open(
+            &path,
+            protocol::block::BlockHash::ZERO,
+            b"wallet test password",
+        )
+        .unwrap();
         let retry = prepare_payment_operation(&wallet, payment.clone(), false, 10_000, |_| {
             panic!("a recorded transaction must never be rebuilt, even after expiry")
         })
@@ -487,7 +493,12 @@ mod tests {
         interrupted.locked = vec![3];
         wallet.put_operation(&interrupted).unwrap();
         drop(wallet);
-        let wallet = Wallet::open(&path, protocol::block::BlockHash::ZERO).unwrap();
+        let wallet = Wallet::open(
+            &path,
+            protocol::block::BlockHash::ZERO,
+            b"wallet test password",
+        )
+        .unwrap();
         let resumed = prepare_payment_operation(&wallet, payment, false, 2, |excluded| {
             assert!(
                 excluded.is_empty(),

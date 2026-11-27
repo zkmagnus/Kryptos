@@ -4,7 +4,8 @@ Kryptos uses `arti-client = 0.48.0` and `tor-hsservice = 0.48.0` in the
 application process. Peer and remote RPC destinations must be valid Tor v3 onion
 endpoints. There is no external Tor daemon, SOCKS proxy, process supervision,
 torrc generation, hostname-file lookup, direct transport, or local DNS fallback.
-The compiler and toolchain are pinned to Rust 1.100.0.
+The compiler and toolchain are pinned to Rust 1.100.0. P2P additionally requires
+the application TLS session described below; Arti's relay TLS is a separate layer.
 
 The [preflight](../reports/embedded-arti-preflight.md) records the source audit and verified
 upstream APIs. The workspace upgrade was authorized after the audit identified
@@ -15,7 +16,7 @@ Arti's Rust 1.92 minimum. Dependency versions and sources are locked and vendore
 | Area | Behavior |
 | --- | --- |
 | `p2p::address` | `NetAddr::TorV3([u8; 32])`, with Arti `HsId` text parsing and formatting; no duplicate SHA3/base32 implementation. |
-| `p2p::transport` | Shared embedded Tor client, service lifecycle, isolated outbound streams, bounded inbound admission and application framing over `DataStream`. |
+| `p2p::transport`, `session` | Shared embedded Tor client, isolated streams, bounded admission, onion-key-authenticated hybrid ML-KEM TLS and application framing. |
 | `p2p::message`, `peer` | Version/genesis/nonce/services handshake includes an optional onion endpoint claim. An inbound claim remains unverified until dial-back. |
 | `p2p::addrbook` | Onion identity bans/scores, own-address exclusion, persisted retry state and verified anchors. |
 | `runtime::node`, `net`, `tor` | Virtual-port dispatch replaces P2P sockets. Arti status gates dialing and advertisement; failures suspend traffic and trigger backoff. |
@@ -34,7 +35,13 @@ invalid onion checksum/version and port zero are rejected. Names use the standar
 v3 encoding supplied by `tor_hscrypto::pk::HsId`. Peer tables and gossip exclude
 the local onion identity across all ports.
 
-The application protocol is version 1. The one-round-trip handshake verifies
+Before application traffic, P2P requires TLS 1.3 with X25519 + ML-KEM-768,
+256-bit AEAD, ALPN `kryptos-p2p/1`, and a raw public key pinned to the destination
+onion identity. There is no plaintext or classical-only fallback. This is a P2P
+transport compatibility break; RPC retains its existing protocol. See
+[ML-KEM sessions over Tor](ml-kem-over-tor.md) for authentication and rollout limits.
+
+The application protocol is version 1. Its subsequent one-round-trip handshake verifies
 version, genesis/network identity and anti-self nonce, and carries service flags
 plus a claimed onion endpoint. An inbound connection replies with its Version
 and immediately queues its first application messages; Version receipt completes
@@ -53,7 +60,8 @@ receive distinct isolation groups through `StreamPrefs::new_isolation_group()`.
 Only parsed onion targets are passed to `connect_with_prefs`; no generic host or
 IP dial path exists. Isolation separates circuits, not necessarily every guard
 relay. `DataStream` implements Tokio's I/O traits directly, so no compatibility
-adapter is needed. Framed writes are flushed and message bounds are preserved.
+adapter is needed. P2P wraps that stream in its required TLS session. Framed
+writes are flushed and message bounds are preserved.
 
 Client readiness uses `bootstrap_status`, `bootstrap_events` and
 `ready_for_traffic()`. Service readiness is checked separately through the running

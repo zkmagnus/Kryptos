@@ -1,0 +1,36 @@
+[package]
+name = "kryptos-desktop"
+description = "Desktop application with an embedded Kryptos node"
+version.workspace = true
+edition = "2024"
+rust-version.workspace = true
+authors = ["Luis Schwab <dev@luisschwab.net>"]
+repository = "https://github.com/zkmagnus/Kryptos"
+readme = "README.md"
+license.workspace = true
+keywords = ["blockchain", "desktop", "privacy", "wallet"]
+
+[[bin]]
+name = "kryptos-desktop"
+path = "src/main.rs"
+
+[features]
+hot-reloading = ["iced/hot"]
+
+[package.metadata.bundle]
+name = "Kryptos"
+
+[dependencies]
+crypto.workspace = true
+dirs.workspace = true
+iced.workspace = true
+open.workspace = true
+protocol.workspace = true
+runtime.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio = { workspace = true, features = ["rt-multi-thread", "macros"] }
+toml.workspace = true
+
+[lints]
+workspace = true

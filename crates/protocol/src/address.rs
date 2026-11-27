@@ -19,24 +19,24 @@ use crate::{Error, Result};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Network {
     /// The main network.
-    Main,
+    Mainnet,
     /// A test network.
-    Test,
+    Testnet,
 }
 
 impl Network {
     /// The text prefix for this network's payment addresses.
     pub const fn prefix(self) -> &'static str {
         match self {
-            Self::Main => "kr",
-            Self::Test => "tkr",
+            Self::Mainnet => "kr",
+            Self::Testnet => "tkr",
         }
     }
 
     const fn tag(self) -> u8 {
         match self {
-            Self::Main => b'd',
-            Self::Test => b't',
+            Self::Mainnet => b'd',
+            Self::Testnet => b't',
         }
     }
 }
@@ -277,53 +277,53 @@ mod tests {
     #[test]
     fn text_encoding_roundtrips_as_network_bound_hex() {
         let addr = address(2);
-        let main = addr.encode(Network::Main);
-        let test = addr.encode(Network::Test);
-        assert_eq!(main.len(), 2 + (ADDRESS_LEN + 4) * 2);
+        let mainnet = addr.encode(Network::Mainnet);
+        let test = addr.encode(Network::Testnet);
+        assert_eq!(mainnet.len(), 2 + (ADDRESS_LEN + 4) * 2);
         assert_eq!(test.len(), 3 + (ADDRESS_LEN + 4) * 2);
-        assert!(main.starts_with("kr"));
+        assert!(mainnet.starts_with("kr"));
         assert!(test.starts_with("tkr"));
-        assert!(main
+        assert!(mainnet
             .strip_prefix("kr")
             .unwrap()
             .chars()
             .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase()));
-        assert_ne!(main, test);
+        assert_ne!(mainnet, test);
         assert_eq!(
-            KryptosAddress::decode(&main, Network::Main),
+            KryptosAddress::decode(&mainnet, Network::Mainnet),
             Ok(addr.clone())
         );
-        assert_eq!(KryptosAddress::decode(&test, Network::Test), Ok(addr));
+        assert_eq!(KryptosAddress::decode(&test, Network::Testnet), Ok(addr));
     }
 
     #[test]
     fn hex_addresses_reject_the_other_network() {
         let addr = address(2);
-        let main = addr.encode(Network::Main);
-        assert!(KryptosAddress::decode(&main, Network::Test).is_err());
+        let mainnet = addr.encode(Network::Mainnet);
+        assert!(KryptosAddress::decode(&mainnet, Network::Testnet).is_err());
     }
 
     #[test]
     fn decoder_rejects_missing_or_replaced_prefix() {
-        let main = address(2).encode(Network::Main);
-        let payload = main.strip_prefix("kr").unwrap();
-        assert!(KryptosAddress::decode(payload, Network::Main).is_err());
-        assert!(KryptosAddress::decode(&format!("tkr{payload}"), Network::Test).is_err());
+        let mainnet = address(2).encode(Network::Mainnet);
+        let payload = mainnet.strip_prefix("kr").unwrap();
+        assert!(KryptosAddress::decode(payload, Network::Mainnet).is_err());
+        assert!(KryptosAddress::decode(&format!("tkr{payload}"), Network::Testnet).is_err());
     }
 
     #[test]
     fn text_encoding_rejects_invalid_hex() {
-        let mut text = address(3).encode(Network::Main);
+        let mut text = address(3).encode(Network::Mainnet);
         let last = text.len().saturating_sub(1);
         text.replace_range(last.., "!");
-        assert!(KryptosAddress::decode(&text, Network::Main).is_err());
+        assert!(KryptosAddress::decode(&text, Network::Mainnet).is_err());
     }
 
     #[test]
     fn decoder_rejects_uppercase_hex_addresses() {
         let address = address(32);
-        let uppercase = address.encode(Network::Main).to_uppercase();
-        assert!(KryptosAddress::decode(&uppercase, Network::Main).is_err());
+        let uppercase = address.encode(Network::Mainnet).to_uppercase();
+        assert!(KryptosAddress::decode(&uppercase, Network::Mainnet).is_err());
     }
 
     #[test]
@@ -339,8 +339,8 @@ mod tests {
             .map(|byte| format!("{byte:02x}"))
             .collect::<String>();
         let legacy = format!("{diversifier}:{pk_d}");
-        assert!(KryptosAddress::decode(&legacy, Network::Main).is_err());
-        assert!(KryptosAddress::decode(&legacy, Network::Test).is_err());
+        assert!(KryptosAddress::decode(&legacy, Network::Mainnet).is_err());
+        assert!(KryptosAddress::decode(&legacy, Network::Testnet).is_err());
     }
 
     #[test]

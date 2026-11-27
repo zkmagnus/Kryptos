@@ -18,6 +18,25 @@ by relocating intact package directories, then applies the application-owned
 Halo2 source overlay described below. Publish a new dependency commit before
 updating the root pin to that revision.
 
+### Supplementary registry packages
+
+The P2P session layer adds eleven registry packages beyond the base dependency
+snapshot. Wallet encryption adds Argon2, Blake2, rpassword and rtoolbox, pinned in
+`patches/wallet-encryption-dependencies.json`. `patches/mlkem-tls-dependencies.json` pins their exact official crate
+archive SHA-256 values, which must also match `Cargo.lock`. Normal setup downloads
+only missing archives from crates.io, verifies each hash, safely extracts regular
+files/directories and generates Cargo vendor checksum metadata. Existing package
+sources are preserved. This supplement works with either supported snapshot
+layout and does not change `DEPENDENCY_REV` or require an unpublished dependency
+commit.
+
+`--check` remains offline and read-only: it reports missing additions rather than
+fetching them. Refresh the manifest and lockfile together when these packages
+change. The setup-dependency unit tests cover checksum failures, unsafe archive
+paths, duplicate entries, idempotency and read-only checks. Future published base
+snapshots can include these same packages; existing matching identities are not
+downloaded again.
+
 ### Halo2 borrowed-evaluator overlay
 
 The application keeps `patches/halo2-proofs-borrowed-evaluator.patch` and its JSON

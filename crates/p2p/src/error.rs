@@ -24,6 +24,9 @@ pub enum Error {
     /// The embedded Tor client or service failed.
     #[error("embedded Tor failed: {0}")]
     Tor(String),
+    /// The required hybrid TLS session could not be established or authenticated.
+    #[error("secure P2P session failed: {0}")]
+    SecureSession(String),
     /// The socket failed.
     #[error(transparent)]
     Io(#[from] std::io::Error),

@@ -13,6 +13,7 @@ use chain::mempool::{authorize_transfer, AuthorizedTransfer, Mempool};
 use chain::params::ChainParams;
 use chain::snapshot::{verify_payload, SnapshotManifest, SnapshotPayload};
 use chain::validate::{header_lookback, recent_headers};
+use circuit::proof::VerifyingKey;
 use crypto::encoding::to_hex;
 use crypto::hash::{blake2b_short, SNAPSHOT_ID};
 use p2p::addrbook::AddressBook;
@@ -28,10 +29,10 @@ use p2p::snapshot::{
 };
 use p2p::sync::{locator, BlockSync, MIN_CHAIN_WORK};
 use protocol::address::KryptosAddress;
-use protocol::block::{Block, BlockHash, BlockHeader};
+use protocol::block::{max_block_transactions, Block, BlockHash, BlockHeader};
 use protocol::bytes::Encodable;
 use protocol::compact::CompactBlock as LightBlock;
-use protocol::consensus::{next_height, MAX_BLOCK_TRANSACTIONS};
+use protocol::consensus::next_height;
 use protocol::nullifier::Nullifier;
 use protocol::transaction::{Transaction, TxId};
 use rand::rngs::StdRng;
@@ -41,7 +42,6 @@ use storage::store::Store;
 use tokio::net::TcpListener;
 use tokio::sync::{mpsc, oneshot, watch};
 use tokio::task::{JoinHandle, JoinSet};
-use transaction_proof::VerifyingKey;
 
 use crate::config::{Config, MEMPOOL_CAPACITY};
 use crate::discovery::{self, EXCHANGE_SECONDS, REPLY_SECONDS, SAMPLE_SIZE};
@@ -151,7 +151,7 @@ pub enum Event {
         target: String,
         /// Where to queue messages for it.
         outbox: crate::net::Outbox,
-        /// Time spent establishing the outbound onion stream.
+        /// Time spent establishing the outbound onion stream and secure session.
         connect_time: Option<std::time::Duration>,
     },
     /// A message arrived.
@@ -340,7 +340,7 @@ pub struct PeerSummary {
     pub best_height: Option<u32>,
     /// Misbehavior score.
     pub score: u32,
-    /// Outbound onion connection duration in milliseconds.
+    /// Outbound onion connection plus secure-session duration in milliseconds.
     pub connect_millis: Option<u64>,
     /// Last measured keepalive round trip in microseconds.
     pub rtt_micros: Option<u64>,
@@ -653,7 +653,7 @@ impl Handle {
 
     /// Waits for the node loop to exit, including an RPC-requested stop.
     /// Cancelling this wait leaves the handle available for orderly shutdown.
-    pub(crate) async fn stopped(&mut self) {
+    pub async fn stopped(&mut self) {
         if let Some(task) = self.task.as_mut() {
             let _ = task.await;
         }
@@ -974,6 +974,7 @@ fn start_network(
             let _ = notifications.send(Event::TorState(None)).await;
         });
         tasks.spawn(serve_onion(
+            network,
             incoming,
             events.clone(),
             OnionPorts {
@@ -1019,6 +1020,7 @@ struct OnionPorts {
 
 /// Dispatches accepted onion streams without opening local forwarding sockets.
 async fn serve_onion(
+    network: Arc<TorNetwork>,
     mut incoming: mpsc::Receiver<Incoming>,
     events: mpsc::Sender<Event>,
     ports: OnionPorts,
@@ -1043,8 +1045,10 @@ async fn serve_onion(
                     next_id = id;
                     let events = events.clone();
                     let settings = ports.settings.clone();
+                    let network = Arc::clone(&network);
                     connections.spawn(async move {
                         let _permit = permit;
+                        let Ok(stream) = network.accept_p2p(stream).await else { return; };
                         crate::net::accept(stream, events, id, settings).await;
                     });
                 } else if Some(port) == ports.rpc {
@@ -2964,21 +2968,44 @@ impl Node {
                 self.tip_moved(hash);
             }
             BlockValidation::Valid(Import::Reorganized { reverted, applied }) => {
-                logging::warn(&format!(
-                    "reorganized: reverted {}, applied {applied}",
-                    reverted.len()
-                ));
-                if let Err(error) =
-                    reverted.readmit_into(&mut self.mempool, self.chain.store(), &self.params)
-                {
-                    // The chain reorganization is already committed. Mempool
-                    // restoration is best-effort; finish tip and relay updates
-                    // even if a store read failed partway through readmission.
-                    logging::warn(&format!(
-                        "could not fully readmit transactions after reorganization: {error}"
-                    ));
-                }
+                // First reconcile the pool with the winning branch. Then
+                // re-admit transactions removed from the losing branch, so
+                // we only announce transactions that remain eligible.
                 self.evict_mined_since(applied)?;
+                let readmitted = match reverted.readmit_into(
+                    &mut self.mempool,
+                    self.chain.store(),
+                    &self.params,
+                ) {
+                    Ok(txids) => {
+                        let mut relayed = 0usize;
+                        for txid in txids {
+                            let Some(transaction) = self.mempool.get(&txid).cloned() else {
+                                continue;
+                            };
+                            let route = self.dandelion.route_own(txid, now(), &mut self.rng);
+                            self.relay(txid, transaction, route, None);
+                            logging::debug(&format!(
+                                "reorg transaction {txid} returned to the mempool (pending)"
+                            ));
+                            relayed = relayed.saturating_add(1);
+                        }
+                        relayed
+                    }
+                    Err(error) => {
+                        // The reorganization is already committed. Mempool
+                        // restoration is best-effort; finish tip and relay
+                        // updates even if a store read failed partway through.
+                        logging::warn(&format!(
+                            "could not fully readmit transactions after reorganization: {error}"
+                        ));
+                        0
+                    }
+                };
+                logging::warn(&format!(
+                    "reorganized: reverted {}, applied {applied}, returned {readmitted} transactions to the mempool",
+                    reverted.len(),
+                ));
                 self.announce_block(block, from);
                 self.tip_moved(hash);
             }
@@ -3421,7 +3448,7 @@ impl Node {
         let transactions = self.mempool.select(
             store,
             &self.params,
-            MAX_BLOCK_TRANSACTIONS.saturating_sub(1),
+            max_block_transactions().saturating_sub(1),
         )?;
         Ok(Template {
             parent,
@@ -4851,17 +4878,20 @@ mod tests {
     async fn a_target_that_reaches_ourselves_is_dialed_only_once() {
         let own = NetAddr::TorV3([18; 32]);
         let alias = NetAddr::TorV3([19; 32]);
-        let (network, _incoming) = test_support::network(own, &[19000]);
-        let (_alias_network, mut relayed) = test_support::network(alias, &[19000]);
+        let (network, incoming) = test_support::network(own, &[19000]);
+        let (alias_network, mut relayed) = test_support::network(alias, &[19000]);
         let accepted = Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let count = Arc::clone(&accepted);
-        let (forward, incoming) = mpsc::channel(8);
         let relay = tokio::spawn(async move {
-            while let Some(stream) = relayed.recv().await {
+            while let Some(request) = relayed.recv().await {
                 count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-                if forward.send(stream).await.is_err() {
-                    break;
-                }
+                let Ok(mut inbound) = alias_network.accept_p2p(request.stream).await else {
+                    continue;
+                };
+                let Ok(mut outbound) = alias_network.connect_p2p(&own.endpoint(19000)).await else {
+                    continue;
+                };
+                let _ = tokio::io::copy_bidirectional(&mut inbound, &mut outbound).await;
             }
         });
         let config = Config {
@@ -4882,7 +4912,7 @@ mod tests {
         let own = NetAddr::TorV3([195; 32]);
         let other = NetAddr::TorV3([196; 32]);
         let (network, incoming) = test_support::network(own, &[19000]);
-        let (_remote, mut requests) = test_support::network(other, &[19000]);
+        let (remote, mut requests) = test_support::network(other, &[19000]);
         let config = Config {
             p2p: true,
             max_inbound: 0,
@@ -4894,7 +4924,8 @@ mod tests {
             .await
             .unwrap()
             .unwrap();
-        let (_writer, mut reader) = p2p::transport::split(request.stream);
+        let stream = remote.accept_p2p(request.stream).await.unwrap();
+        let (_writer, mut reader) = p2p::transport::split(stream);
         let message = tokio::time::timeout(Duration::from_secs(5), reader.recv())
             .await
             .unwrap()

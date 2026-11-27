@@ -157,7 +157,7 @@ impl ChainParams {
 }
 
 impl ChainParams {
-    /// Provisional main network parameters.
+    /// Provisional mainnet network parameters.
     ///
     /// # Panics
     /// Never: the constants are valid by construction and checked in tests.
@@ -177,7 +177,7 @@ impl ChainParams {
             max_future_seconds: 2 * 60 * 60,
             max_reorg_depth: 50,
             checkpoints: &[],
-            address_network: Network::Main,
+            address_network: Network::Mainnet,
             genesis_branch: BranchId::new(0x4d41_494e),
             upgrades: &MAIN_EMISSION_UPGRADES,
         }
@@ -204,7 +204,7 @@ impl ChainParams {
             max_future_seconds: 2 * 60 * 60,
             max_reorg_depth: 50,
             checkpoints: &TESTNET_CHECKPOINTS,
-            address_network: Network::Test,
+            address_network: Network::Testnet,
             genesis_branch: BranchId::new(0x5445_5354),
             upgrades: &TEST_EMISSION_UPGRADES,
         }
@@ -318,22 +318,22 @@ mod tests {
 
     #[test]
     fn mainnet_and_testnet_share_the_initial_pow_limit() {
-        let main = ChainParams::mainnet();
+        let mainnet = ChainParams::mainnet();
         let test = ChainParams::test();
-        assert_eq!(main.pow_limit.to_compact(), 0x207f_ffff);
-        assert_eq!(main.pow_limit_at(0), test.pow_limit);
-        assert_eq!(main.pow_limit_at(11), test.pow_limit);
+        assert_eq!(mainnet.pow_limit.to_compact(), 0x207f_ffff);
+        assert_eq!(mainnet.pow_limit_at(0), test.pow_limit);
+        assert_eq!(mainnet.pow_limit_at(11), test.pow_limit);
         assert_eq!(test.pow_limit_at(u32::MAX), test.pow_limit);
-        assert_eq!(main.pow_limit_at(u32::MAX), main.pow_limit);
+        assert_eq!(mainnet.pow_limit_at(u32::MAX), mainnet.pow_limit);
     }
 
     #[test]
     fn both_networks_start_at_about_one_solution_in_two() {
-        let main = ChainParams::mainnet();
+        let mainnet = ChainParams::mainnet();
         // 2^256 / limit, the expected solutions per block at the limit.
-        let per_block = Target::MAX.as_u256() / main.pow_limit.as_u256();
+        let per_block = Target::MAX.as_u256() / mainnet.pow_limit.as_u256();
         assert_eq!(per_block, crate::target::U256::from(2u64));
-        assert_eq!(main.pow_limit, ChainParams::test().pow_limit);
+        assert_eq!(mainnet.pow_limit, ChainParams::test().pow_limit);
     }
 
     #[test]

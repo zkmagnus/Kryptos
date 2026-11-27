@@ -4,9 +4,9 @@
 //! layout and message set.
 
 use crate::address::{NetAddr, PeerKey};
-use protocol::block::{Block, BlockHash, BlockHeader, HEADER_LEN};
+use protocol::block::{max_block_transactions, Block, BlockHash, BlockHeader, HEADER_LEN};
 use protocol::bytes::{Encodable, Reader, Writer};
-use protocol::consensus::{ACTION_CLASSES, MAX_BLOCK_SIZE, MAX_BLOCK_TRANSACTIONS};
+use protocol::consensus::{ACTION_CLASSES, MAX_BLOCK_SIZE};
 use protocol::transaction::{Transaction, TxId, TRANSACTION_HEADER_LEN};
 
 use crate::{Error, Result};
@@ -342,10 +342,10 @@ pub(crate) fn precheck_frame_len(tag: u8, len: usize) -> Result<usize> {
         }
         tag::COMPACT_BLOCK => (
             1 + HEADER_LEN + Transaction::encoded_len_for_actions(2)? + 4,
-            1 + HEADER_LEN + max_transaction + 4 + MAX_BLOCK_TRANSACTIONS * 32,
+            1 + HEADER_LEN + max_transaction + 4 + max_block_transactions().saturating_sub(1) * 32,
             1 + HEADER_LEN + TRANSACTION_HEADER_LEN,
         ),
-        tag::GET_BLOCK_TXN => (37, 37 + MAX_BLOCK_TRANSACTIONS * 4, 37),
+        tag::GET_BLOCK_TXN => (37, 37 + max_block_transactions() * 4, 37),
         tag::BLOCK_TXN => (37, 37 + MAX_BLOCK_SIZE - HEADER_LEN - 4, 37),
         tag::GET_SNAPSHOT_MANIFEST => (5, 5, 1),
         tag::SNAPSHOT_MANIFEST => (
@@ -415,7 +415,8 @@ pub(crate) fn precheck_frame_header(len: usize, prefix: &[u8]) -> Result<()> {
             let transaction_len =
                 Transaction::precheck_header(reader.take(TRANSACTION_HEADER_LEN)?)?;
             let minimum = 1 + HEADER_LEN + transaction_len + 4;
-            check_frame_range(len, minimum, minimum + MAX_BLOCK_TRANSACTIONS * 32)?;
+            let max_txids = compact_txid_limit(transaction_len)?;
+            check_frame_range(len, minimum, minimum + max_txids * 32)?;
             if (len - minimum) % 32 != 0 {
                 return Err(protocol::Error::Malformed("message length does not match tag").into());
             }
@@ -423,7 +424,7 @@ pub(crate) fn precheck_frame_header(len: usize, prefix: &[u8]) -> Result<()> {
         }
         tag::GET_BLOCK_TXN => {
             reader.take(32)?;
-            check_fixed_list(&mut reader, len, MAX_BLOCK_TRANSACTIONS, "indices", 37, 4)
+            check_fixed_list(&mut reader, len, max_block_transactions(), "indices", 37, 4)
         }
         tag::SNAPSHOT_MANIFEST => {
             reader.take(32 + 4)?;
@@ -483,11 +484,38 @@ fn check_transaction_list(
     fixed_len: usize,
     max_frame_len: usize,
 ) -> Result<()> {
-    let count = take_count(reader, MAX_BLOCK_TRANSACTIONS, "transactions")?;
-    let minimum = fixed_len + count * Transaction::encoded_len_for_actions(2)?;
+    let minimum_transaction = Transaction::encoded_len_for_actions(ACTION_CLASSES[0])?;
+    let maximum_count = max_frame_len.saturating_sub(fixed_len) / minimum_transaction;
+    let count = take_count(reader, maximum_count, "transactions")?;
+    let minimum = fixed_len + count * minimum_transaction;
     let maximum =
         fixed_len + count * Transaction::encoded_len_for_actions(protocol::consensus::MAX_ACTIONS)?;
     check_frame_range(len, minimum, maximum.min(max_frame_len))
+}
+
+// Compact txids represent every transaction after the coinbase. Reserve the
+// actual coinbase encoding before deriving how many smallest transactions fit.
+fn compact_txid_limit(coinbase_len: usize) -> Result<usize> {
+    let remaining = MAX_BLOCK_SIZE
+        .checked_sub(HEADER_LEN + 4)
+        .and_then(|bytes| bytes.checked_sub(coinbase_len))
+        .ok_or(Error::TooLarge(coinbase_len))?;
+    Ok(remaining / Transaction::encoded_len_for_actions(ACTION_CLASSES[0])?)
+}
+
+// Check available encoded bytes before collect can reserve memory for a count
+// received from the peer. The block-size policy supplies the other bound.
+fn take_sized_count(
+    reader: &mut Reader<'_>,
+    maximum: usize,
+    name: &'static str,
+    minimum_item_len: usize,
+) -> Result<usize> {
+    let count = take_count(reader, maximum, name)?;
+    if count > reader.remaining() / minimum_item_len {
+        return Err(protocol::Error::Malformed("message count exceeds available bytes").into());
+    }
+    Ok(count)
 }
 
 /// Rejects an impossible standalone transaction frame before its body is read.
@@ -650,8 +678,12 @@ impl Message {
         let tag = *bytes.first().ok_or(protocol::Error::Malformed(
             "message length does not match tag",
         ))?;
-        if matches!(tag, tag::BLOCK | tag::BLOCK_TXN) {
-            precheck_frame_len(tag, bytes.len())?;
+        if matches!(
+            tag,
+            tag::BLOCK | tag::COMPACT_BLOCK | tag::GET_BLOCK_TXN | tag::BLOCK_TXN
+        ) {
+            let prefix_len = precheck_frame_len(tag, bytes.len())?;
+            precheck_frame_header(bytes.len(), &bytes[..prefix_len])?;
         }
         let mut r = Reader::new(bytes);
         let tag = r.take_u8()?;
@@ -721,7 +753,12 @@ impl Message {
             tag::COMPACT_BLOCK => {
                 let header = BlockHeader::read(&mut r)?;
                 let coinbase = Transaction::read(&mut r)?;
-                let count = take_count(&mut r, MAX_BLOCK_TRANSACTIONS, "txids")?;
+                let count = take_sized_count(
+                    &mut r,
+                    compact_txid_limit(coinbase.encoded_len())?,
+                    "txids",
+                    32,
+                )?;
                 let txids = (0..count)
                     .map(|_| Ok(TxId::from_bytes(r.take_array()?)))
                     .collect::<Result<Vec<_>>>()?;
@@ -733,7 +770,7 @@ impl Message {
             }
             tag::GET_BLOCK_TXN => {
                 let hash = BlockHash::from_bytes(r.take_array()?);
-                let count = take_count(&mut r, MAX_BLOCK_TRANSACTIONS, "indices")?;
+                let count = take_sized_count(&mut r, max_block_transactions(), "indices", 4)?;
                 let indices = (0..count)
                     .map(|_| Ok(u32::from_le_bytes(r.take_array()?)))
                     .collect::<Result<Vec<_>>>()?;
@@ -741,7 +778,12 @@ impl Message {
             }
             tag::BLOCK_TXN => {
                 let hash = BlockHash::from_bytes(r.take_array()?);
-                let count = take_count(&mut r, MAX_BLOCK_TRANSACTIONS, "transactions")?;
+                let count = take_sized_count(
+                    &mut r,
+                    max_block_transactions(),
+                    "transactions",
+                    Transaction::encoded_len_for_actions(ACTION_CLASSES[0])?,
+                )?;
                 let transactions = (0..count)
                     .map(|_| Ok(Transaction::read(&mut r)?))
                     .collect::<Result<Vec<_>>>()?;
@@ -993,7 +1035,7 @@ pub(crate) mod tests {
             (tag::INV, 5, MAX_INVENTORY, 33, vec![tag::INV]),
             (tag::GET_DATA, 5, MAX_INVENTORY, 33, vec![tag::GET_DATA]),
             (tag::NOT_FOUND, 5, MAX_INVENTORY, 33, vec![tag::NOT_FOUND]),
-            (tag::GET_BLOCK_TXN, 37, MAX_BLOCK_TRANSACTIONS, 4, {
+            (tag::GET_BLOCK_TXN, 37, max_block_transactions(), 4, {
                 let mut prefix = vec![tag::GET_BLOCK_TXN];
                 prefix.extend_from_slice(&[0; 32]);
                 prefix
@@ -1045,13 +1087,96 @@ pub(crate) mod tests {
             Message::CompactBlock(Box::new(CompactBlock {
                 header,
                 coinbase: sample_transaction(16),
-                txids: vec![TxId::from_bytes([0; 32]); MAX_BLOCK_TRANSACTIONS],
+                txids: vec![
+                    TxId::from_bytes([0; 32]);
+                    compact_txid_limit(Transaction::encoded_len_for_actions(16).unwrap())
+                        .unwrap()
+                ],
             })),
         ] {
             let bytes = message.encode();
             let header_len = precheck_frame_len(message.tag(), bytes.len()).unwrap();
             precheck_frame_header(bytes.len(), &bytes[..header_len]).unwrap();
             assert_eq!(Message::decode(&bytes).unwrap(), message);
+        }
+    }
+
+    #[test]
+    fn compact_block_txid_budget_reserves_the_actual_coinbase_size() {
+        let header = empty_header(0, BlockHash::ZERO, Anchor::from_base(pallas::Base::zero()));
+        for actions in [ACTION_CLASSES[0], protocol::consensus::MAX_ACTIONS] {
+            let coinbase = sample_transaction(actions);
+            let limit = compact_txid_limit(coinbase.encoded_len()).unwrap();
+            let mut compact = CompactBlock {
+                header: header.clone(),
+                coinbase,
+                txids: vec![TxId::from_bytes([1; 32]); limit],
+            };
+            let message = Message::CompactBlock(Box::new(compact.clone()));
+            let bytes = message.encode();
+            let prefix_len = precheck_frame_len(message.tag(), bytes.len()).unwrap();
+            precheck_frame_header(bytes.len(), &bytes[..prefix_len]).unwrap();
+            assert_eq!(Message::decode(&bytes).unwrap(), message);
+
+            compact.txids.push(TxId::from_bytes([2; 32]));
+            let message = Message::CompactBlock(Box::new(compact));
+            let bytes = message.encode();
+            assert!(precheck_frame_header(bytes.len(), &bytes[..prefix_len]).is_err());
+            assert!(Message::decode(&bytes).is_err());
+        }
+    }
+
+    #[test]
+    fn block_transaction_replies_fit_the_canonical_block_byte_budget() {
+        let transaction = sample_transaction(ACTION_CLASSES[0]);
+        let message = Message::BlockTxn {
+            hash: BlockHash::ZERO,
+            transactions: vec![transaction; max_block_transactions()],
+        };
+        let bytes = message.encode();
+        let prefix_len = precheck_frame_len(message.tag(), bytes.len()).unwrap();
+        precheck_frame_header(bytes.len(), &bytes[..prefix_len]).unwrap();
+        assert_eq!(Message::decode(&bytes).unwrap(), message);
+
+        let mut oversized = bytes;
+        oversized.push(0);
+        oversized.resize(37 + MAX_BLOCK_SIZE - HEADER_LEN - 4 + 1, 0);
+        assert!(matches!(
+            Message::decode(&oversized),
+            Err(Error::TooLarge(_))
+        ));
+    }
+
+    #[test]
+    fn block_related_counts_cannot_reserve_missing_payloads() {
+        let header = empty_header(0, BlockHash::ZERO, Anchor::from_base(pallas::Base::zero()));
+        let mut compact = vec![tag::COMPACT_BLOCK];
+        compact.extend_from_slice(&header.to_vec());
+        compact.extend_from_slice(&sample_transaction(ACTION_CLASSES[0]).to_vec());
+        compact.extend_from_slice(&u32::MAX.to_le_bytes());
+        assert!(matches!(
+            Message::decode(&compact),
+            Err(Error::ListTooLong("txids"))
+        ));
+        compact.truncate(compact.len() - 4);
+        compact.extend_from_slice(&1u32.to_le_bytes());
+        assert!(matches!(
+            Message::decode(&compact),
+            Err(Error::Protocol(protocol::Error::Malformed(
+                "message count exceeds available bytes"
+            )))
+        ));
+        for tag in [tag::GET_BLOCK_TXN, tag::BLOCK_TXN] {
+            let mut bytes = vec![tag];
+            bytes.extend_from_slice(&[0; 32]);
+            bytes.extend_from_slice(&u32::MAX.to_le_bytes());
+            assert!(matches!(
+                Message::decode(&bytes),
+                Err(Error::ListTooLong(_))
+            ));
+            bytes.truncate(bytes.len() - 4);
+            bytes.extend_from_slice(&1u32.to_le_bytes());
+            assert!(Message::decode(&bytes).is_err());
         }
     }
 

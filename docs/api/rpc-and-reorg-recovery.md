@@ -58,6 +58,19 @@ Legacy proving records without safely recorded bytes, or multiple older attempts
 whose statuses are all unknown, require manual reconciliation; recovery refuses
 to guess which payment is safe to broadcast.
 
+When a winning fork replaces blocks, the node first reconciles its mempool with
+the new canonical chain, then retries non-coinbase transactions from the removed
+blocks. Transactions with a still-valid consensus branch, anchor, and unspent
+nullifiers return to the pool and are announced to peers; conflicts, stale
+anchors, and transactions that no longer fit are skipped. The reorganization
+log reports how many transactions returned to the pool.
+
+The wallet learns about the fork on its next `balance`, `send`, or wallet API
+sync. A payment operation whose confirmation was rolled back returns to local
+`submitted` state, which the CLI reports as pending. This means it is
+unconfirmed; query `txstatus <txid>` to confirm whether the node currently has
+it in the mempool.
+
 The embedded transport samples current bootstrap status when an Arti event wakes
 it, instead of treating a queued earlier event as a new readiness loss. An onion
 rendezvous request listener remains present while any accepted application stream

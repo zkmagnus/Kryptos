@@ -95,8 +95,7 @@ impl CompactBlock {
 impl Encodable for CompactBlock {
     fn write(&self, w: &mut Writer) {
         w.put(&self.height.to_le_bytes()).put(self.hash.as_bytes());
-        // A block holds at most MAX_BLOCK_TRANSACTIONS * 16 actions, which
-        // fits a u32 with room to spare.
+        // The full-block byte budget bounds valid action lists below u32::MAX.
         w.put(
             &u32::try_from(self.actions.len())
                 .unwrap_or(u32::MAX)
@@ -110,11 +109,15 @@ impl Encodable for CompactBlock {
     fn read(r: &mut Reader<'_>) -> Result<Self> {
         let height = u32::from_le_bytes(r.take_array()?);
         let hash = BlockHash::from_bytes(r.take_array()?);
-        let count = u32::from_le_bytes(r.take_array()?);
-        let max = crate::consensus::MAX_BLOCK_TRANSACTIONS
-            .saturating_mul(*crate::consensus::ACTION_CLASSES.last().unwrap_or(&16));
-        if count as usize > max {
+        let count = usize::try_from(u32::from_le_bytes(r.take_array()?))
+            .map_err(|_| Error::Malformed("compact action count"))?;
+        if count > crate::block::max_block_actions() {
             return Err(Error::Malformed("too many compact actions"));
+        }
+        let action_len =
+            2 * crypto::encoding::ENCODED_LEN + KEM_CIPHERTEXT_LEN + COMPACT_CAPSULE_LEAD;
+        if count > r.remaining() / action_len {
+            return Err(Error::Malformed("truncated compact actions"));
         }
         let actions = (0..count)
             .map(|_| CompactAction::read(r))
@@ -161,5 +164,29 @@ mod tests {
             .put(&u32::MAX.to_le_bytes());
         let bytes = w.into_bytes();
         assert!(CompactBlock::read(&mut Reader::new(&bytes)).is_err());
+    }
+
+    #[test]
+    fn compact_counts_must_fit_full_block_bytes_and_available_payload() {
+        for (count, reason) in [
+            (
+                crate::block::max_block_actions() + 1,
+                "too many compact actions",
+            ),
+            (
+                crate::block::max_block_actions(),
+                "truncated compact actions",
+            ),
+        ] {
+            let mut writer = Writer::default();
+            writer
+                .put(&1u32.to_le_bytes())
+                .put(BlockHash::ZERO.as_bytes())
+                .put(&u32::try_from(count).unwrap().to_le_bytes());
+            assert_eq!(
+                CompactBlock::from_slice(&writer.into_bytes()),
+                Err(Error::Malformed(reason))
+            );
+        }
     }
 }

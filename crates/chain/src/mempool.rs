@@ -7,13 +7,13 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
+use circuit::proof::VerifyingKey;
 use protocol::block::{Block, HEADER_LEN};
 use protocol::consensus::{next_height, BranchId, MAX_BLOCK_SIZE};
 use protocol::nullifier::Nullifier;
 use protocol::transaction::{Transaction, TxId};
 use rand_core::{CryptoRng, RngCore};
 use storage::store::Store;
-use transaction_proof::VerifyingKey;
 
 use crate::params::ChainParams;
 use crate::{Error, Result};
@@ -139,6 +139,9 @@ impl RevertedBlocks {
     /// only current anchor and nullifier state; it does not re-verify
     /// signatures or proofs.
     ///
+    /// # Returns
+    /// The IDs of transactions newly admitted to the pool.
+    ///
     /// # Errors
     /// Returns storage errors encountered while checking current chain state.
     pub fn readmit_into(
@@ -146,7 +149,7 @@ impl RevertedBlocks {
         mempool: &mut Mempool,
         store: &Store,
         params: &ChainParams,
-    ) -> Result<()> {
+    ) -> Result<Vec<TxId>> {
         mempool.readmit(self, store, params)
     }
 
@@ -294,8 +297,9 @@ impl Mempool {
         reverted: &RevertedBlocks,
         store: &Store,
         params: &ChainParams,
-    ) -> Result<()> {
+    ) -> Result<Vec<TxId>> {
         let branch = self.sync_branch(store, params)?;
+        let mut readmitted = Vec::new();
         let txs = reverted
             .0
             .iter()
@@ -307,12 +311,20 @@ impl Mempool {
                 continue;
             }
             match self.check_state(tx, store, params) {
-                Ok(()) => self.admit(txid, tx.clone()),
+                Ok(()) => {
+                    self.admit(txid, tx.clone());
+                    readmitted.push(txid);
+                }
                 Err(Error::Rejected(_)) => {}
-                Err(error) => return Err(error),
+                Err(error) => {
+                    for admitted in readmitted.into_iter().rev() {
+                        let _ = self.remove(&admitted);
+                    }
+                    return Err(error);
+                }
             }
         }
-        Ok(())
+        Ok(readmitted)
     }
 
     /// Anchor recency and nullifier freshness against the store and the

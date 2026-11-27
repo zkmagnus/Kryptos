@@ -212,7 +212,7 @@ frontier root against the canonical chain when using a checkpoint.
 
 A compact action carries `nullifier`, `cmx`, `kem_ciphertext`, and `enc_lead`.
 A full transaction carries a public fee, actions, signatures, and a proof. Monetary
-amounts use 8 decimal places: 100,000,000 raw units = 1 coin. Output values and
+amounts use 9 decimal places: 1,000,000,000 raw units = 1 coin. Output values and
 recipient addresses are protected within encrypted payloads. The wallet computes
 balances and received payments using its scanning keys; this RPC parser exposes
 no external `balance` or `address` command, or public history of received payments.

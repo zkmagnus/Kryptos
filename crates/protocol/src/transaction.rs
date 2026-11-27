@@ -17,11 +17,11 @@
 //! not encoded, validation supplies it. There is no locktime, expiry,
 //! or an action-proof length.
 
+use circuit::action::PublicInputs;
 use crypto::commitment::ValueCommitment;
 use crypto::encoding::{base_from_bytes, base_to_bytes, Encoded};
 use crypto::hash::{blake2b_short, SHORT_OUTPUT_LEN, SIGHASH, TXID};
 use crypto::pallas;
-use transaction_circuit::PublicInputs;
 
 use crate::consensus::BranchId;
 use crypto::signature::BindingSignature;
@@ -65,8 +65,8 @@ impl Encodable for Anchor {
     }
 }
 
-use transaction_proof::ActionProofEnvelope;
-pub use transaction_proof::{Proof, ACTION_PROOF_MAGIC};
+use circuit::proof::ActionProofEnvelope;
+pub use circuit::proof::{Proof, ACTION_PROOF_MAGIC};
 
 /// A transaction identifier.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -633,12 +633,14 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn default_fee_is_one_raw_unit_per_encoded_byte() {
+    fn default_fee_is_eight_raw_units_per_encoded_byte() {
         for actions in [2, 4, 8, 16] {
             let fee = Transaction::default_fee_for_actions(actions).unwrap();
+            let encoded_len =
+                u64::try_from(Transaction::encoded_len_for_actions(actions).unwrap()).unwrap();
             assert_eq!(
-                fee.raw() as usize,
-                Transaction::encoded_len_for_actions(actions).unwrap()
+                fee.raw(),
+                crate::fee::FEE_PER_BYTE.checked_mul(encoded_len).unwrap()
             );
         }
     }

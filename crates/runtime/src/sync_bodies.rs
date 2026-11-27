@@ -220,9 +220,6 @@ fn reserve(counter: &AtomicUsize, amount: usize, maximum: usize) -> bool {
 }
 
 fn encoded_len(block: &Block) -> Result<usize> {
-    if block.transactions().len() > protocol::consensus::MAX_BLOCK_TRANSACTIONS {
-        return Err(Error::Argument("too many staged block transactions".into()));
-    }
     let encoded_len = block.transactions().iter().try_fold(
         block
             .header()
@@ -237,10 +234,15 @@ fn encoded_len(block: &Block) -> Result<usize> {
                     "staged transaction proof encoding length".into(),
                 ));
             }
-            len.checked_add(protocol::transaction::Transaction::encoded_len_for_actions(
-                transaction.actions().len(),
-            )?)
-            .ok_or_else(|| Error::Argument("block encoding length overflow".into()))
+            let next_len = len
+                .checked_add(protocol::transaction::Transaction::encoded_len_for_actions(
+                    transaction.actions().len(),
+                )?)
+                .ok_or_else(|| Error::Argument("block encoding length overflow".into()))?;
+            if next_len > protocol::consensus::MAX_BLOCK_SIZE {
+                return Err(Error::Argument("staged block exceeds 5 MiB".into()));
+            }
+            Ok(next_len)
         },
     )?;
     if encoded_len > protocol::consensus::MAX_BLOCK_SIZE {
@@ -265,6 +267,50 @@ mod tests {
             ),
             Vec::new(),
         )
+    }
+
+    #[test]
+    fn staging_capacity_comes_from_encoded_block_bytes() {
+        use protocol::action::{ACTION_BODY_LEN, ACTION_LEN};
+        use protocol::transaction::{Transaction, ACTION_PROOF_MAGIC, TRANSACTION_HEADER_LEN};
+
+        // Structurally encoded fixture; authorization still belongs to chain
+        // validation after staging.
+        let mut bytes = vec![0; Transaction::encoded_len_for_actions(2).unwrap()];
+        bytes[0] = protocol::consensus::TX_VERSION;
+        bytes[1] = protocol::consensus::COINBASE_KIND;
+        bytes[TRANSACTION_HEADER_LEN - 1] = 2;
+        for index in 0..2 {
+            bytes[TRANSACTION_HEADER_LEN
+                + index * ACTION_BODY_LEN
+                + 4 * crypto::encoding::ENCODED_LEN] =
+                protocol::encryption::ENCRYPTED_CAPSULE_VERSION;
+        }
+        let proof_offset = TRANSACTION_HEADER_LEN + 2 * ACTION_LEN;
+        bytes[proof_offset..proof_offset + ACTION_PROOF_MAGIC.len()]
+            .copy_from_slice(ACTION_PROOF_MAGIC);
+        let transaction = Transaction::from_slice(&bytes).unwrap();
+        let count = protocol::block::max_block_transactions();
+        let header = empty_block(1, BlockHash::ZERO).header().clone();
+        let fitting = Block::new(header.clone(), vec![transaction.clone(); count]);
+        let expected_len = fitting.to_vec().len();
+        assert!(expected_len <= protocol::consensus::MAX_BLOCK_SIZE);
+        assert_eq!(encoded_len(&fitting).unwrap(), expected_len);
+
+        let directory = tempfile::tempdir().unwrap();
+        let mut bodies = DownloadedBodies::new(directory.path().to_path_buf());
+        assert!(matches!(bodies.insert(1, fitting).unwrap(), Insert::Added));
+        // Use another header so duplicate suppression cannot bypass the size check.
+        let mut other_header = header;
+        other_header.nonce[0] ^= 1;
+        let oversized = Block::new(other_header, vec![transaction; count + 1]);
+        assert!(oversized.to_vec().len() > protocol::consensus::MAX_BLOCK_SIZE);
+        assert!(matches!(
+            bodies.insert(2, oversized),
+            Err(Error::Argument(message)) if message == "staged block exceeds 5 MiB"
+        ));
+        assert_eq!(bodies.len(), 1);
+        assert_eq!(bodies.bytes(), expected_len);
     }
 
     #[test]

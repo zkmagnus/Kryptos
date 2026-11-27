@@ -118,6 +118,29 @@ pub const HEADER_LEN_V1: usize =
 /// Fixed header length for the current and only format.
 pub const HEADER_LEN: usize = HEADER_LEN_V1;
 
+/// Allocation bound implied by the block byte budget and smallest transaction.
+/// This is derived from [`MAX_BLOCK_SIZE`], not a separate block validity rule.
+/// Returns zero if the configured action classes have no supported encoding.
+pub fn max_block_transactions() -> usize {
+    let Some(minimum) = crate::consensus::ACTION_CLASSES
+        .into_iter()
+        .filter_map(|actions| Transaction::encoded_len_for_actions(actions).ok())
+        .min()
+        .filter(|length| *length != 0)
+    else {
+        return 0;
+    };
+    MAX_BLOCK_SIZE.saturating_sub(HEADER_LEN + core::mem::size_of::<u32>()) / minimum
+}
+
+/// Conservative action-list allocation bound implied by full-action bytes.
+/// Proofs and transaction headers consume additional space, so valid blocks
+/// always contain fewer actions than this byte-derived envelope permits.
+pub fn max_block_actions() -> usize {
+    MAX_BLOCK_SIZE.saturating_sub(HEADER_LEN + core::mem::size_of::<u32>())
+        / crate::action::ACTION_LEN
+}
+
 /// Returns the encoded header size for a recognized block version.
 pub const fn header_len_for_version(version: u8) -> Option<usize> {
     match version {
@@ -551,6 +574,37 @@ mod tests {
             Block::from_slice(&bytes),
             Err(Error::InvalidBlock("block too large"))
         );
+    }
+
+    #[test]
+    fn smallest_transactions_fill_the_block_byte_budget_without_a_count_policy() {
+        let transaction = crate::transaction::tests::sample_transaction(91, 2);
+        let mut transactions = vec![transaction.clone(); max_block_transactions()];
+        let mut header = empty_header(1, BlockHash::ZERO, anchor(0));
+        header.tx_root = tx_root(transactions.iter().map(Transaction::txid));
+        header.body_root = crate::body_tree::body_root(&transactions).unwrap();
+        let block = Block::new(header.clone(), transactions.clone());
+        let bytes = block.to_vec();
+        assert!(bytes.len() <= MAX_BLOCK_SIZE);
+        assert!(bytes.len() + transaction.encoded_len() > MAX_BLOCK_SIZE);
+        assert_eq!(Block::from_slice(&bytes).unwrap(), block);
+        let body = crate::body_tree::body_bytes(&transactions).unwrap();
+        assert_eq!(Block::from_body(header.clone(), &body).unwrap(), block);
+        assert!(
+            transactions
+                .iter()
+                .map(|tx| tx.actions().len())
+                .sum::<usize>()
+                <= max_block_actions()
+        );
+
+        transactions.push(transaction);
+        let oversized = Block::new(header, transactions);
+        assert_eq!(
+            Block::from_slice(&oversized.to_vec()),
+            Err(Error::InvalidBlock("block too large"))
+        );
+        assert!(crate::body_tree::body_bytes(oversized.transactions()).is_err());
     }
 
     #[test]

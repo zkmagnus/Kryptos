@@ -772,7 +772,7 @@ mod tests {
             assert_eq!(error.retryable, retryable);
         }
         let error = admission_error(chain::Error::Protocol(protocol::Error::Circuit(
-            transaction_proof::Error::InvalidProof,
+            circuit::Error::InvalidProof,
         )));
         assert_eq!(error.code, "invalid_proof");
         let error = admission_error(chain::Error::Protocol(protocol::Error::Crypto(

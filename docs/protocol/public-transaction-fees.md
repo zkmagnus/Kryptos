@@ -23,8 +23,11 @@ The design makes the fee public and its minimum deterministic from the encoded s
 ```text
 minimum_fee = FEE_PER_BYTE * encoded_transaction_length
 declared_fee >= minimum_fee
-FEE_PER_BYTE = 1 oriul per byte
+FEE_PER_BYTE = 8 rawcoin per byte
 ```
+
+One encoded byte costs 8 rawcoin (the smallest coin unit), so a 2,048-byte
+transfer has a minimum fee of 16,384 rawcoin.
 
 This lets every node derive the same minimum fee from the transaction itself. Since
 action count can reveal information about transaction shape, the protocol
@@ -59,14 +62,14 @@ already pads to an allowed action class whose minimum is two actions.
 
 ## Emission schedule
 
-- The first non-genesis block pays 25 coins (`2,500,000,000` raw units).
+- The first non-genesis block pays 25 coins (`25,000,000,000` raw units).
 - Blocks 1 through 525,600 inclusive issue 25 new coins per block, with all
   included transfer fees paid to the miner in addition. At a nominal
   120-second block interval and 365 days per year, that is 720 blocks per day,
   262,800 per year, and two nominal years.
-- The initial-reward issuance is 13,140,000 coins (`1,314,000,000,000,000` raw
+- The initial-reward issuance is 13,140,000 coins (`13,140,000,000,000,000` raw
   units). The tail begins at height 525,601 with a scheduled base of 0.25 coins
-  (`25,000,000` raw units) per block; included fees offset that block's new
+  (`250,000,000` raw units) per block; included fees offset that block's new
   issuance as described below.
 - Genesis pays no subsidy. Transfer fees are paid in full to the miner through
   the coinbase; fees themselves are transferred value, not new issuance.
@@ -141,7 +144,9 @@ database is migrated or rewritten by this change.
 - Chain tests were adjusted to treat fees as public transaction fields.
 
 Changing `FEE_PER_BYTE` changes consensus and requires a coordinated protocol
-upgrade. Transaction bytes and block bytes changed; chain reset is assumed.
+upgrade. The chain rules digest binds the fee rate, so a node using a different
+rate rejects the database's recorded rules profile. Transaction bytes and block
+bytes changed; chain reset is assumed.
 
 ## Verification performed before the tail fee offset
 

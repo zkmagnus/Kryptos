@@ -1,6 +1,6 @@
 [package]
 name = "circuit"
-description = "Internal Halo2 backend for Kryptos transfer proofs"
+description = "Halo2 action circuit and transaction proofs for Kryptos"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

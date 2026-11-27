@@ -16,6 +16,7 @@ use chain::params::ChainParams;
 use chain::target::Target;
 use chain::validate::{header_lookback, recent_headers};
 use chain::Error;
+use circuit::proof::ProvingKey;
 use crypto::encryption::TransmissionKey;
 use crypto::keys::{Diversifier, FullViewingKey, SpendingKey};
 use crypto::merkle::MerkleTree;
@@ -33,7 +34,6 @@ use rand::SeedableRng;
 use rand_chacha::ChaCha20Rng;
 use storage::store::Store;
 use storage::tree::CommitmentTree;
-use transaction_proof::ProvingKey;
 
 static PK: OnceLock<ProvingKey> = OnceLock::new();
 

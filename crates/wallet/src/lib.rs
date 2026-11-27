@@ -8,9 +8,9 @@
 //!   status, scanned heights, reorg rollback and witnesses.
 //! - [`spend`]: selects capsules and builds a payment.
 //!
-//! Wallet files store key material and capsules in plaintext, alongside the
-//! witness tree and scanned heights. Anyone who can read the file can
-//! access its secrets and spend its funds.
+//! Wallet files encrypt the complete redb database with a user password.
+//! Portable JSON backups remain a separate plaintext format and need the same
+//! protection as the live wallet.
 #![cfg_attr(
     test,
     allow(
@@ -21,6 +21,7 @@
     )
 )]
 
+mod encrypted_file;
 mod error;
 pub mod keys;
 pub mod operations;

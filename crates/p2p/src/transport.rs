@@ -40,6 +40,7 @@ const SERVICE_STARTUP_TIMEOUT: Duration = Duration::from_mins(20);
 const INCOMING_CAPACITY: usize = 32;
 const MAX_RENDEZVOUS: usize = 32;
 const MAX_ACCEPTING: usize = 8;
+const MAX_P2P_HANDSHAKES: usize = 8;
 const SERVICE_NICKNAME: &str = "kryptos";
 // Bound simultaneous raw receive buffers across every application connection.
 // The permit remains held through decoding, when raw and decoded bytes coexist.
@@ -190,6 +191,8 @@ pub enum Stream {
     /// An accepted stream keeps its rendezvous request listener alive while
     /// the application uses the circuit, including during long RPC downloads.
     AcceptedTor(Box<DataStream>, Arc<()>),
+    /// Required hybrid TLS session over an onion stream (or explicit test fixture).
+    Secure(Box<tokio_rustls::TlsStream<Stream>>),
     /// Explicit in-memory fixture, unavailable in production builds.
     #[cfg(any(test, feature = "test-support"))]
     Memory(tokio::io::DuplexStream),
@@ -206,6 +209,7 @@ impl AsyncRead for Stream {
     ) -> Poll<std::io::Result<()>> {
         match self.get_mut() {
             Self::Tor(stream) | Self::AcceptedTor(stream, _) => Pin::new(stream).poll_read(cx, buf),
+            Self::Secure(stream) => Pin::new(stream).poll_read(cx, buf),
             #[cfg(any(test, feature = "test-support"))]
             Self::Memory(stream) => Pin::new(stream).poll_read(cx, buf),
             #[cfg(any(test, feature = "test-support"))]
@@ -224,6 +228,7 @@ impl AsyncWrite for Stream {
             Self::Tor(stream) | Self::AcceptedTor(stream, _) => {
                 Pin::new(stream).poll_write(cx, bytes)
             }
+            Self::Secure(stream) => Pin::new(stream).poll_write(cx, bytes),
             #[cfg(any(test, feature = "test-support"))]
             Self::Memory(stream) => Pin::new(stream).poll_write(cx, bytes),
             #[cfg(any(test, feature = "test-support"))]
@@ -233,6 +238,7 @@ impl AsyncWrite for Stream {
     fn poll_flush(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
         match self.get_mut() {
             Self::Tor(stream) | Self::AcceptedTor(stream, _) => Pin::new(stream).poll_flush(cx),
+            Self::Secure(stream) => Pin::new(stream).poll_flush(cx),
             #[cfg(any(test, feature = "test-support"))]
             Self::Memory(stream) => Pin::new(stream).poll_flush(cx),
             #[cfg(any(test, feature = "test-support"))]
@@ -242,6 +248,7 @@ impl AsyncWrite for Stream {
     fn poll_shutdown(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
         match self.get_mut() {
             Self::Tor(stream) | Self::AcceptedTor(stream, _) => Pin::new(stream).poll_shutdown(cx),
+            Self::Secure(stream) => Pin::new(stream).poll_shutdown(cx),
             #[cfg(any(test, feature = "test-support"))]
             Self::Memory(stream) => Pin::new(stream).poll_shutdown(cx),
             #[cfg(any(test, feature = "test-support"))]
@@ -277,6 +284,8 @@ pub struct TorNetwork {
     status: watch::Sender<TorStatus>,
     supervisor: Option<JoinHandle<()>>,
     settings: TorSettings,
+    session_server: OnceLock<Arc<rustls::ServerConfig>>,
+    inbound_sessions: Semaphore,
 }
 
 impl std::fmt::Debug for TorNetwork {
@@ -383,6 +392,8 @@ impl TorNetwork {
                 status,
                 supervisor: Some(supervisor),
                 settings: settings.clone(),
+                session_server: OnceLock::new(),
+                inbound_sessions: Semaphore::new(MAX_P2P_HANDSHAKES),
             }),
             receiver,
         ))
@@ -422,7 +433,8 @@ impl TorNetwork {
         .map_err(|_| Error::Tor("embedded Tor startup timed out; supervisor will retry".into()))?
     }
 
-    /// Opens an onion stream with a fresh circuit-isolation group.
+    /// Opens a raw onion stream with a fresh circuit-isolation group.
+    /// P2P callers must use [`Self::connect_p2p`]; RPC retains its own protocol.
     ///
     /// # Errors
     /// Rejects non-onion targets, self connections, unavailable Tor, or failed dials.
@@ -459,6 +471,65 @@ impl TorNetwork {
             #[cfg(any(test, feature = "test-support"))]
             Backend::Memory(_) => test_support::connect(address, port),
         }
+    }
+
+    /// Opens an onion stream and requires onion-authenticated hybrid TLS 1.3.
+    /// There is no classical-only or plaintext fallback.
+    ///
+    /// # Errors
+    /// Fails on Tor errors, timeout, wrong service identity, or session-policy mismatch.
+    pub async fn connect_p2p(&self, target: &str) -> Result<Stream> {
+        let (address, _) = NetAddr::parse_endpoint(target)?;
+        let NetAddr::TorV3(public_key) = address;
+        #[cfg(any(test, feature = "test-support"))]
+        let public_key = if matches!(self.backend, Backend::Memory(_)) {
+            // Fixture onion addresses can be arbitrary byte arrays, without a
+            // corresponding signing key. The explicit memory routing registry
+            // supplies their real TLS public key; production always pins above.
+            test_support::session_public_key(address)?
+        } else {
+            public_key
+        };
+        let stream = self.connect(target).await?;
+        crate::session::connect(stream, public_key, self.settings.handshake_timeout).await
+    }
+
+    /// Authenticates an incoming P2P session as this onion service.
+    /// This authenticates our service, not the caller's advertised onion address.
+    ///
+    /// # Errors
+    /// Fails on handshake capacity, missing identity, timeout, or invalid TLS policy.
+    pub async fn accept_p2p(&self, stream: Stream) -> Result<Stream> {
+        let _permit = self
+            .inbound_sessions
+            .try_acquire()
+            .map_err(|_| Error::SecureSession("inbound handshake capacity exhausted".into()))?;
+        let config = if let Some(config) = self.session_server.get() {
+            Arc::clone(config)
+        } else {
+            let key = match &self.backend {
+                Backend::Arti(client) => {
+                    let manager = client.keymgr().map_err(tor_error)?;
+                    let specifier = tor_hsservice::HsIdKeypairSpecifier::new(
+                        SERVICE_NICKNAME.parse().map_err(tor_error)?,
+                    );
+                    Arc::new(
+                        manager
+                            .get::<tor_hscrypto::pk::HsIdKeypair>(&specifier)
+                            .map_err(tor_error)?
+                            .ok_or_else(|| {
+                                Error::SecureSession("onion identity key unavailable".into())
+                            })?,
+                    )
+                }
+                #[cfg(any(test, feature = "test-support"))]
+                Backend::Memory(route) => Arc::clone(&route.session_key),
+            };
+            let config = crate::session::server_config(key)?;
+            let _ = self.session_server.set(Arc::clone(&config));
+            self.session_server.get().cloned().unwrap_or(config)
+        };
+        crate::session::accept(stream, config, self.settings.handshake_timeout).await
     }
 }
 
@@ -951,6 +1022,7 @@ pub mod test_support {
         ports: Vec<u16>,
         incoming: mpsc::Sender<Incoming>,
         status: watch::Sender<TorStatus>,
+        pub(super) session_key: Arc<tor_hscrypto::pk::HsIdKeypair>,
     }
 
     /// Creates an explicitly isolated in-memory onion fixture.
@@ -968,6 +1040,13 @@ pub mod test_support {
             ports: ports.to_vec(),
             incoming,
             status: status.clone(),
+            session_key: {
+                let NetAddr::TorV3(seed) = identity;
+                let key = tor_llcrypto::pk::ed25519::Keypair::from_bytes(&seed);
+                Arc::new(tor_hscrypto::pk::HsIdKeypair::from(
+                    tor_llcrypto::pk::ed25519::ExpandedKeypair::from(&key),
+                ))
+            },
         });
         if let Ok(mut routes) = ROUTES.get_or_init(Mutex::default).lock() {
             routes.insert(identity, Arc::downgrade(&route));
@@ -979,6 +1058,8 @@ pub mod test_support {
                 status,
                 supervisor: None,
                 settings: super::TorSettings::default(),
+                session_server: OnceLock::new(),
+                inbound_sessions: super::Semaphore::new(super::MAX_P2P_HANDSHAKES),
             }),
             receiver,
         )
@@ -1015,12 +1096,76 @@ pub mod test_support {
             .map_err(|_| Error::Closed)?;
         Ok(Stream::Memory(client))
     }
+
+    pub(super) fn session_public_key(identity: NetAddr) -> Result<[u8; 32]> {
+        let route = ROUTES
+            .get_or_init(Mutex::default)
+            .lock()
+            .map_err(|_| Error::Closed)?
+            .get(&identity)
+            .and_then(Weak::upgrade)
+            .ok_or(Error::Closed)?;
+        Ok(route.session_key.as_ref().as_ref().public().to_bytes())
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use protocol::transaction::TRANSACTION_HEADER_LEN;
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn pending_tls_is_bounded_and_cancellation_releases_capacity() {
+        let target = NetAddr::TorV3([231; 32]);
+        let (server, mut incoming) = test_support::network(target, &[19000]);
+        let (client, _) = test_support::network(NetAddr::TorV3([232; 32]), &[19000]);
+        let endpoint = target.endpoint(19000);
+        let mut silent = Vec::new();
+        let mut pending = Vec::new();
+        for _ in 0..MAX_P2P_HANDSHAKES {
+            silent.push(client.connect(&endpoint).await.unwrap());
+            let request = incoming.recv().await.unwrap();
+            let server = Arc::clone(&server);
+            pending.push(tokio::spawn(async move {
+                server.accept_p2p(request.stream).await
+            }));
+        }
+        tokio::time::timeout(Duration::from_secs(2), async {
+            while server.inbound_sessions.available_permits() != 0 {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap();
+        let _extra = client.connect(&endpoint).await.unwrap();
+        let request = incoming.recv().await.unwrap();
+        assert!(matches!(
+            server.accept_p2p(request.stream).await,
+            Err(Error::SecureSession(reason)) if reason.contains("capacity")
+        ));
+
+        let cancelled = pending.pop().unwrap();
+        cancelled.abort();
+        assert!(cancelled.await.unwrap_err().is_cancelled());
+        assert_eq!(server.inbound_sessions.available_permits(), 1);
+        let dialer = Arc::clone(&client);
+        let dial = tokio::spawn(async move { dialer.connect_p2p(&endpoint).await });
+        let request = incoming.recv().await.unwrap();
+        let secured = server.accept_p2p(request.stream).await.unwrap();
+        let connected = dial.await.unwrap().unwrap();
+        assert!(matches!(secured, Stream::Secure(_)));
+        assert!(matches!(connected, Stream::Secure(_)));
+        assert_eq!(server.inbound_sessions.available_permits(), 1);
+        for task in pending {
+            task.abort();
+            let _ = task.await;
+        }
+        drop(silent);
+        assert_eq!(
+            server.inbound_sessions.available_permits(),
+            MAX_P2P_HANDSHAKES
+        );
+    }
 
     #[test]
     fn retry_backoff_is_jittered_capped_and_never_aggressive() {

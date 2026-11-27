@@ -866,13 +866,10 @@ impl Store {
         parent: BlockHash,
         nullifiers: &[Nullifier],
     ) -> Result<NullifierTransition> {
-        let chain_id = self.chain_id()?;
-        if nullifiers.len()
-            > protocol::consensus::MAX_BLOCK_TRANSACTIONS
-                .saturating_mul(protocol::consensus::MAX_ACTIONS)
-        {
+        if nullifiers.len() > protocol::block::max_block_actions() {
             return Err(Error::NullifierBatchTooLarge);
         }
+        let chain_id = self.chain_id()?;
         let tx = self.db.begin_read()?;
         let roots = tx.open_table(NULLIFIER_ROOTS)?;
         let nodes = tx.open_table(NULLIFIER_NODES)?;
@@ -2759,6 +2756,23 @@ mod tests {
             assert!(store.header_frontier(&invalid.hash()).unwrap().is_none());
             assert_eq!(store.hash_at(1).unwrap(), None);
         }
+    }
+
+    #[test]
+    fn nullifier_batch_must_fit_the_block_byte_budget_before_state_lookup() {
+        let (_dir, store) = temp_store();
+        let nullifier = Nullifier::from_base(&pallas::Base::from(1u64));
+        let oversized = vec![nullifier; protocol::block::max_block_actions() + 1];
+        let unknown_parent = BlockHash::from_bytes([7; 32]);
+        assert!(matches!(
+            store.preview_nullifier_transition(unknown_parent, &oversized),
+            Err(Error::NullifierBatchTooLarge)
+        ));
+        assert!(matches!(
+            store.preview_nullifier_transition(unknown_parent, &[]),
+            Err(Error::Corrupt("parent nullifier root missing"))
+        ));
+        assert_eq!(store.tip().unwrap(), None);
     }
 
     #[test]

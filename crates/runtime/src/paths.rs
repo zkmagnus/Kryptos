@@ -165,8 +165,8 @@ mod tests {
     #[test]
     fn every_network_has_its_own_chain_wallet_and_token() {
         let data = Path::new("data");
-        let test = network_dir(data, Network::Test);
-        let main = network_dir(data, Network::Main);
+        let test = network_dir(data, Network::Testnet);
+        let main = network_dir(data, Network::Mainnet);
         assert_ne!(test, main);
         assert_eq!(chain_dir(&test), data.join("test").join("chain"));
         assert_eq!(wallet_file(&test), data.join("test").join("wallet.redb"));

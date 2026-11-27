@@ -22,6 +22,15 @@ pub enum Error {
     /// be overwritten.
     #[error("wallet file does not match this network or already exists")]
     WrongWallet,
+    /// The wallet encryption format is not supported by this build.
+    #[error("wallet encryption format is not supported")]
+    UnsupportedWalletEncryption,
+    /// The password did not authenticate the wallet header.
+    #[error("wallet password is incorrect or the wallet header is damaged")]
+    WrongPassword,
+    /// An empty password is not allowed for encrypted wallets.
+    #[error("wallet password must not be empty")]
+    WeakPassword,
     /// The requested operation does not exist.
     #[error("no operation {0}")]
     NoOperation(u64),

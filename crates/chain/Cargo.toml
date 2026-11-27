@@ -7,8 +7,8 @@ rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
+circuit.workspace = true
 crypto.workspace = true
-transaction-proof.workspace = true
 protocol.workspace = true
 storage.workspace = true
 blake2b_simd.workspace = true

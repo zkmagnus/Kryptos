@@ -6,9 +6,9 @@
 
 use std::collections::BTreeSet;
 
+use circuit::proof::{ProofBatch, VerifyingKey};
 use crypto::signature::{BatchVerifier, BindingVerificationKey};
 use rand_core::{CryptoRng, RngCore};
-use transaction_proof::{ProofBatch, VerifyingKey};
 
 use crate::consensus::{
     is_action_class, proof_len, BranchId, COINBASE_KIND, TRANSFER_KIND, TX_VERSION,
@@ -204,7 +204,7 @@ fn queue_proof_with_kind(tx: &Transaction, coinbase: bool, batch: &mut ProofBatc
 /// Verifies the proof of one transaction on its own.
 ///
 /// # Errors
-/// Returns [`transaction_proof::Error::InvalidProof`] if the proof is wrong.
+/// Returns [`circuit::Error::InvalidProof`] if the proof is wrong.
 pub fn verify_proof(tx: &Transaction, vk: &VerifyingKey) -> Result<()> {
     tx.action_proof_envelope()
         .ok_or(Error::InvalidTransaction(
@@ -256,10 +256,10 @@ fn verify_authorization_and_proof(
 
 #[cfg(test)]
 mod tests {
+    use circuit::proof::ActionProofEnvelope;
     use crypto::signature::BindingSignature;
     use rand::SeedableRng;
     use rand_chacha::ChaCha20Rng;
-    use transaction_proof::ActionProofEnvelope;
 
     use super::*;
     use crate::action::tests::sample_action;
@@ -434,7 +434,7 @@ mod tests {
         let tx = unsigned_tx(7, 2);
         assert!(matches!(
             verify_proof(&tx, test_keys::verifying_key()),
-            Err(Error::Circuit(transaction_proof::Error::InvalidProof))
+            Err(Error::Circuit(circuit::Error::InvalidProof))
         ));
         let mut batch = ProofBatch::new();
         queue_proof(&tx, &mut batch).unwrap();

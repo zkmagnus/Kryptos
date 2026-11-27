@@ -5,7 +5,7 @@ use crate::consensus::{subsidy, TAIL_HEIGHT};
 use crate::{Error, Result};
 
 /// Price per encoded byte, in rawcoin.
-pub const FEE_PER_BYTE: u64 = 1;
+pub const FEE_PER_BYTE: u64 = 8;
 
 /// Fee for a transaction whose exact encoded length is `len`.
 pub fn fee_for_len(len: usize) -> Result<RawCoin> {
@@ -55,8 +55,23 @@ mod tests {
     use super::*;
 
     #[test]
-    fn fee_is_one_raw_unit_per_byte() {
-        assert_eq!(fee_for_len(2_048).unwrap().raw(), 2_048);
+    fn fee_is_eight_raw_units_per_byte() {
+        assert_eq!(fee_for_len(0).unwrap(), RawCoin::ZERO);
+        assert_eq!(fee_for_len(1).unwrap().raw(), 8);
+        assert_eq!(fee_for_len(2_048).unwrap().raw(), 16_384);
+    }
+
+    #[cfg(target_pointer_width = "64")]
+    #[test]
+    fn fee_rejects_the_first_length_above_the_eight_rawcoin_limit() {
+        assert_eq!(
+            fee_for_len(0x1fff_ffff_ffff_ffff).unwrap().raw(),
+            0xffff_ffff_ffff_fff8
+        );
+        assert_eq!(
+            fee_for_len(0x2000_0000_0000_0000),
+            Err(Error::InvalidTransaction("fee overflow"))
+        );
     }
 
     #[test]

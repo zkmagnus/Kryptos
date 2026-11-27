@@ -224,7 +224,7 @@ capsule and non-capsule programs using the same envelope.
 | `protocol/capsule.rs` | Make capsule a typed object state specific to RHOM |
 | `protocol/action.rs`, `transaction.rs` | Generic transition envelope, intent commitment, effects, and padding |
 | `crypto/commitment.rs`, `poseidon.rs` | Typed-state commitments and new domains from the specification |
-| `circuit`, `transaction-circuit`, `transaction-proof` | Universal relation, authorized program execution, and effect binding |
+| `circuit` | Universal relation, authorized program execution, and effect binding |
 | `chain/validate.rs`, `mempool.rs` | Context/registry checks, effects, freshness, fees, and minting |
 | `storage` | Atomic object effects, registry versioning, reorg/recovery |
 | `wallet` | Generic object inventory, schema decoding, operation planning, discovery |

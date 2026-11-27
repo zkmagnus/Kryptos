@@ -9,6 +9,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use chain::pow::RandomXPow;
+use circuit::proof::ProvingKey;
 use crypto::keys::SpendingKey;
 use p2p::address::NetAddr;
 use p2p::transport::{test_support, TorNetwork};
@@ -19,7 +20,6 @@ use runtime::config::{Config, DEFAULT_P2P_PORT};
 use runtime::miner::Template;
 use runtime::node::{spawn_with_network, Event, Handle, NotReady, Request, Response};
 use tokio::sync::oneshot;
-use transaction_proof::ProvingKey;
 use wallet::keys::WalletKeys;
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

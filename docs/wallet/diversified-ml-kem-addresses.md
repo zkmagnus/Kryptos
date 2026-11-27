@@ -47,10 +47,13 @@ binary. The current wallet rejects that scheme before decoding its capsule
 records, and version-2 ek-only JSON backups are rejected.
 
 The supported wallet address scheme is marker 1 with the per-address range
-starting at index zero. Missing markers, shared-key legacy allocation ranges
-and unknown schemes are rejected. Previously issued addresses, labels and
-allocation counters in a supported composite wallet are retained; receive
-rotation may allocate a fresh current address beyond reserved indices.
+starting at index zero. Missing markers, shared-key legacy allocation ranges,
+unknown schemes and missing receive-rotation metadata are rejected. The chain
+has not launched, and there is no old-wallet migration or conversion path.
+Current encrypted wallets retain issued addresses, labels, allocation counters
+and their explicit current receive selection when reopened. A phrase/key
+restore reserves its historical range before selecting a fresh current address.
+See [wallet encryption](wallet-encryption.md) for the required storage format.
 
 Owned-capsule records retain their diversifier, Pallas transmission key and
 per-address scheme metadata. The wallet reconstructs the actual receiving

@@ -8,13 +8,13 @@
 //! with its version marker. Input selection and change computation stay
 //! in the wallet.
 
+use circuit::action::{ActionWitness, CapsuleWitness, SpendWitness};
+use circuit::proof::{ActionProofEnvelope, ProvingKey};
 use crypto::commitment::{ValueCommitTrapdoor, ValueCommitment};
 use crypto::keys::{Diversifier, FullViewingKey, SpendAuthorizingKey, SpendingKey};
 use crypto::merkle::{MerklePath, EMPTY_LEAF, MERKLE_DEPTH};
 use crypto::signature::{BindingSigningKey, RandomizedSigningKey, SpendAuthRandomizer};
 use rand_core::{CryptoRng, RngCore};
-use transaction_circuit::{ActionWitness, CapsuleWitness, SpendWitness};
-use transaction_proof::{ActionProofEnvelope, ProvingKey};
 
 use crate::action::{Action, ActionBody};
 use crate::address::KryptosAddress;
@@ -413,10 +413,10 @@ mod tests {
     /// The branch every test transaction is signed for.
     const BRANCH: BranchId = BranchId::new(1);
 
+    use circuit::action::PublicInputs;
     use crypto::merkle::MerkleTree;
     use rand::SeedableRng;
     use rand_chacha::ChaCha20Rng;
-    use transaction_circuit::PublicInputs;
 
     use super::*;
     use crate::encryption::decrypt_capsule_with_ivk;
@@ -475,7 +475,7 @@ mod tests {
     fn verify_regular(
         tx: &Transaction,
         branch: BranchId,
-        vk: &transaction_proof::VerifyingKey,
+        vk: &circuit::proof::VerifyingKey,
         rng: &mut ChaCha20Rng,
     ) -> Result<()> {
         validate::verify_transfer(tx, branch, vk, rng)
@@ -521,7 +521,7 @@ mod tests {
         eprintln!("payment_semantic_checks=passed");
         assert_eq!(
             digest,
-            "7ab9ffa67cc1774fb346c455859474db783362a33c07b67ba42602e465abd22e"
+            "fe2a07b983732a177725c38f58bae0439a689f0b8b64ed9aef5f50713a3a0918"
         );
     }
 
@@ -552,15 +552,15 @@ mod tests {
         let mut rng = ChaCha20Rng::seed_from_u64(3);
         let alice = wallet(&mut rng);
         let mut ledger = Ledger::default();
-        let spend = ledger.fund(&mut rng, &alice, 100_000);
+        let spend = ledger.fund(&mut rng, &alice, 1_000_000);
         let mut b = Builder::new(ledger.anchor());
         b.add_spend(spend).unwrap();
         let fee = Transaction::default_fee_for_actions(4).unwrap();
         for index in 0..3 {
             let value = if index == 2 {
-                80_000 - fee.raw()
+                800_000 - fee.raw()
             } else {
-                10_000
+                100_000
             };
             b.add_output(OutputInfo::new(alice.address.clone(), amount(value)))
                 .unwrap();
@@ -593,7 +593,7 @@ mod tests {
             .unwrap();
         assert_eq!(
             verify_regular(&tx, BRANCH, test_keys::verifying_key(), &mut rng),
-            Err(Error::Circuit(transaction_proof::Error::InvalidProof))
+            Err(Error::Circuit(circuit::Error::InvalidProof))
         );
     }
 

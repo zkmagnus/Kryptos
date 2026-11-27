@@ -1,9 +1,12 @@
 # Wallet recovery design
 
-Status: proposal, not an implemented address/encryption protocol or a public
-network activation. This design describes a replacement user experience without
-requiring it to mirror the existing JSON table dump. The compatibility JSON
-restore utility and this future recovery format are separate deliverables.
+Status: proposal for portable encrypted backups and complete phrase-only payment
+discovery, with no public network activation. Installed databases already use
+[password encryption](../wallet/wallet-encryption.md), and the current JSON
+backup utility restores into an encrypted database. JSON exports themselves
+remain plaintext. This design describes a future logical recovery format
+without requiring it to mirror the existing JSON table dump. The chain has not
+launched; old wallet formats have no migration or conversion path.
 
 ## User contract
 
@@ -92,21 +95,24 @@ would also restore easy scanability but would link shared addresses.
 A fully post-quantum, unlinkable, efficiently discoverable diversified address
 scheme is a separate cryptographic research/design requirement; standard
 ML-KEM alone does not provide it. Choose and review the privacy contract before
-changing address/ciphertext formats or proofs. New and old address versions need
-explicit separation and a migration/activation proposal under CONTRIBUTING.md.
+changing address/ciphertext formats or proofs. Before launch, replace unsupported
+development formats directly. Any later change affecting an active network
+needs explicit version separation and an activation proposal under CONTRIBUTING.md.
 
 ## Recommended implementation order
 
-1. Complete and test the current backup restore utility so existing wallets have
-   a recovery path. This utility remains explicitly plaintext and versioned.
+1. Maintain and test the current versioned JSON backup/restore utility. The
+   installed database and restored database are encrypted; exported JSON remains
+   explicitly plaintext. Require current metadata without old-format conversion.
 2. Add the logical authenticated encrypted backup format and restore rehearsal,
    with no dependency on raw database table layout. Include all address/account
-   metadata automatically; support import of existing backups separately.
+   metadata automatically and define its own complete schema.
 3. Prototype scan discovery with measured recovery time and a documented privacy
    model. Only after independent protocol/cryptography review should the new
    address version make phrase-only complete recovery the default contract.
 
-Do not claim phase 1 implements encrypted backup or that phase 2 alone solves
+Do not claim installed database encryption implements portable encrypted backup,
+or that phase 2 alone solves
 phrase-only payment discovery. Acceptance tests include damaged/truncated backup,
 wrong password/network/version, interrupted restore, no-clobber publication,
 address reservations beyond the last used address, incoming/outgoing payments,

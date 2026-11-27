@@ -4,6 +4,7 @@ use chain::difficulty::{next_target, Sample};
 use chain::params::ChainParams;
 use chain::pow::RandomXPow;
 use chain::target::Target;
+use circuit::proof::ProvingKey;
 use p2p::transport::TorStatus;
 use protocol::address::KryptosAddress;
 use protocol::amount::RawCoin;
@@ -17,7 +18,6 @@ use protocol::tree_order::tree_transactions;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
-use transaction_proof::ProvingKey;
 
 use rand_core::{CryptoRng, RngCore};
 use storage::store::Store;

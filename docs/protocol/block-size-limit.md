@@ -16,8 +16,15 @@ count below 512 does not make an oversized block valid.
 
 The smallest current transaction has two actions and occupies 11,545 bytes.
 Consequently, at most 454 transactions fit in a block under the new rule. The
-remaining `MAX_BLOCK_TRANSACTIONS = 512` guards bound auxiliary lists and
-allocations; they are looser than the byte limit for the current format.
+independent transaction-count limit is removed. `MAX_BLOCK_SIZE` is the sole
+aggregate block-size policy. Auxiliary transaction/id/index lists and Merkle
+paths derive their maximum lengths from the byte budget and the smallest
+canonical transaction. A compact block subtracts its actual coinbase encoding
+before bounding the remaining transaction IDs. Compact action and nullifier
+lists use a conservative bound derived from the bytes required by each full
+action; their parsers also check that advertised items fit the received bytes.
+These are allocation safeguards derived from the byte rule, not separately
+configured consensus limits.
 
 ## Encoding and state effects
 
@@ -51,6 +58,21 @@ data, impossible transaction counts, invalid action classes, malformed proof
 envelopes, trailing bytes, and failed authorization or state rules remain
 rejection cases. The count-only empty body remains encodable for genesis;
 ordinary blocks still require their coinbase.
+
+## Removing the independent transaction-count guard
+
+This cleanup retains the current 5 MiB validity rule, encodings and versions.
+Every valid block already fits the derived allocation bounds, so removing the
+512-entry guard changes no accepted full-block transaction set or state effect.
+Malformed auxiliary messages with counts that cannot fit any current block are
+rejected before allocation, including truncated lists and impossible compact
+coinbase/ID combinations. Resource limits for other message types remain
+independent transport safeguards. Transaction-root inclusion paths continue to
+bind their count and index; their maximum count is now derived from block bytes.
+
+The chain has not launched. No migration, activation height, old-format parsing
+or wallet conversion is added. The existing rules digest continues to bind
+`MAX_BLOCK_SIZE`; deleting a redundant parser constant does not change it.
 
 ## Compatibility and activation
 

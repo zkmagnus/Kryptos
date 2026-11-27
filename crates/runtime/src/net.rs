@@ -11,8 +11,7 @@ use p2p::transport::{
     split, ConnectionReader, ConnectionWriter, Stream, TorNetwork, TorSettings, TorStatus,
 };
 use protocol::action::{Action, ACTION_LEN};
-use protocol::block::{Block, BlockHeader};
-use protocol::consensus::MAX_BLOCK_TRANSACTIONS;
+use protocol::block::{max_block_transactions, Block, BlockHeader};
 use protocol::transaction::Transaction;
 use tokio::sync::{mpsc, watch};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
@@ -338,12 +337,15 @@ fn message_charge(message: &Message) -> Option<usize> {
 }
 
 fn block_charge(encoded_len: usize) -> Option<usize> {
+    if encoded_len > protocol::consensus::MAX_BLOCK_SIZE {
+        return None;
+    }
     // Every action occupies ACTION_LEN encoded bytes; this bounds their
     // extra decoded point representation without inspecting the stored body.
     let action_overhead = size_of::<Action>().saturating_sub(ACTION_LEN);
     let retained = encoded_len
         .checked_add((encoded_len / ACTION_LEN).checked_mul(action_overhead)?)?
-        .checked_add(MAX_BLOCK_TRANSACTIONS.checked_mul(size_of::<Transaction>())?)?
+        .checked_add(max_block_transactions().checked_mul(size_of::<Transaction>())?)?
         .checked_add(size_of::<Block>().checked_add(size_of::<Message>())?)?;
     charge(encoded_len.checked_add(1)?, retained)
 }
@@ -351,7 +353,10 @@ fn block_charge(encoded_len: usize) -> Option<usize> {
 /// Application handshake and inbound-slot limits are enforced by the node.
 pub const MAX_PENDING_INBOUND: usize = 8;
 
-/// Admits one anonymous onion stream to the node actor.
+/// Admits an already secured P2P stream to the node actor.
+///
+/// The onion-service dispatcher completes the ML-KEM session before calling
+/// this function; explicit actor unit tests can supply local framing fixtures.
 pub async fn accept(
     stream: Stream,
     events: mpsc::Sender<Event>,
@@ -444,13 +449,10 @@ pub fn dial(route: Route, id: PeerId, events: mpsc::Sender<Event>) -> JoinHandle
                 let _ = events.send(Event::DialFailed { id, target: route.target }).await;
                 return;
             }
-            connected = tokio::time::timeout(
-                settings.connect_timeout,
-                route.network.connect(&route.target),
-            ) => connected,
+            connected = route.network.connect_p2p(&route.target) => connected,
         };
         match connected {
-            Ok(Ok(stream)) => {
+            Ok(stream) => {
                 run_connection(
                     Accepted {
                         stream,
@@ -661,10 +663,14 @@ mod tests {
         // Reserving is independent of loading/allocating the body itself.
         let global = Arc::new(Semaphore::new(GLOBAL_OUTBOX_BYTES));
         let (outbox, _inbox, _) = Outbox::channel(global);
-        let reservation = outbox.try_reserve_block(MAX_MESSAGE_LEN - 1).unwrap();
+        let reservation = outbox
+            .try_reserve_block(protocol::consensus::MAX_BLOCK_SIZE)
+            .unwrap();
         assert!(reservation.bytes < PEER_OUTBOX_BYTES - CONTROL_HEADROOM);
         outbox.try_send(Message::Ping(1)).unwrap();
-        assert!(outbox.try_reserve_block(MAX_MESSAGE_LEN).is_none());
+        assert!(outbox
+            .try_reserve_block(protocol::consensus::MAX_BLOCK_SIZE + 1)
+            .is_none());
         drop(reservation);
     }
 

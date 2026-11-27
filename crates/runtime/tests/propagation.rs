@@ -11,6 +11,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use chain::pow::RandomXPow;
+use circuit::proof::ProvingKey;
 use crypto::keys::SpendingKey;
 use p2p::address::NetAddr;
 use p2p::transport::{self, Incoming, Stream, TorNetwork};
@@ -23,16 +24,16 @@ use runtime::metrics::Metrics;
 use runtime::miner::Template;
 use runtime::node::{self, Handle, Request, Response, Submission};
 use serde_json::{json, Value};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::sync::{mpsc, oneshot};
 use tokio::task::{JoinHandle, JoinSet};
-use transaction_proof::ProvingKey;
 use wallet::keys::WalletKeys;
 
-const FRAME_DELAY: Duration = Duration::from_millis(75);
+const CHUNK_DELAY: Duration = Duration::from_millis(75);
 const SAMPLES: usize = 4;
 
-/// Every frame on both directions of an accepted connection receives a fixed
-/// delay. This tests application framing/relay/validation without public Tor.
+/// Delays opaque wire chunks in both directions, including the secure session
+/// handshake. The relay cannot decode application frames inside TLS.
 fn delayed_network(
     identity: NetAddr,
     delay: Duration,
@@ -51,27 +52,76 @@ fn delayed_network(
                         break;
                     }
                     bridges.spawn(async move {
-                        let (mut outside_write, mut outside_read) = transport::split(stream);
-                        let (mut inside_write, mut inside_read) = transport::split(Stream::Memory(relay));
-                        let inward = async {
-                            while let Ok(message) = outside_read.recv().await {
-                                tokio::time::sleep(delay).await;
-                                if inside_write.send(&message).await.is_err() { break; }
-                            }
-                        };
-                        let outward = async {
-                            while let Ok(message) = inside_read.recv().await {
-                                tokio::time::sleep(delay).await;
-                                if outside_write.send(&message).await.is_err() { break; }
-                            }
-                        };
-                        tokio::select! { () = inward => {}, () = outward => {} }
+                        let (outside_read, outside_write) = tokio::io::split(stream);
+                        let (inside_read, inside_write) = tokio::io::split(relay);
+                        tokio::select! {
+                            _ = copy_delayed(outside_read, inside_write, delay) => {},
+                            _ = copy_delayed(inside_read, outside_write, delay) => {},
+                        }
                     });
                 }
             }
         }
     });
     (network, received, task)
+}
+
+async fn copy_delayed(
+    mut reader: impl AsyncRead + Unpin,
+    mut writer: impl AsyncWrite + Unpin,
+    delay: Duration,
+) -> std::io::Result<()> {
+    let mut buffer = vec![0; 64 * 1024];
+    loop {
+        let count = reader.read(&mut buffer).await?;
+        if count == 0 {
+            return writer.shutdown().await;
+        }
+        tokio::time::sleep(delay).await;
+        writer.write_all(&buffer[..count]).await?;
+        writer.flush().await?;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn secure_p2p_sessions_cross_an_opaque_delayed_relay() {
+    let server_identity = NetAddr::TorV3([231; 32]);
+    let (server, mut incoming, bridge) = delayed_network(server_identity, Duration::from_millis(1));
+    let (client, _incoming) = transport::test_support::network(NetAddr::TorV3([232; 32]), &[]);
+    let endpoint = server_identity.endpoint(DEFAULT_P2P_PORT);
+    let accept = async {
+        let request = incoming.recv().await.ok_or(p2p::Error::Closed)?;
+        server.accept_p2p(request.stream).await
+    };
+    let (client, server) = tokio::time::timeout(Duration::from_secs(10), async {
+        tokio::try_join!(client.connect_p2p(&endpoint), accept)
+    })
+    .await
+    .expect("the opaque relay must carry the secure handshake")
+    .unwrap();
+    let (mut client_writer, mut client_reader) = transport::split(client);
+    let (mut server_writer, mut server_reader) = transport::split(server);
+    tokio::time::timeout(Duration::from_secs(10), async {
+        client_writer
+            .send(&p2p::message::Message::Ping(231))
+            .await
+            .unwrap();
+        assert_eq!(
+            server_reader.recv().await.unwrap(),
+            p2p::message::Message::Ping(231)
+        );
+        server_writer
+            .send(&p2p::message::Message::Pong(231))
+            .await
+            .unwrap();
+        assert_eq!(
+            client_reader.recv().await.unwrap(),
+            p2p::message::Message::Pong(231)
+        );
+    })
+    .await
+    .expect("the opaque relay must carry encrypted application messages");
+    bridge.abort();
 }
 
 async fn template(node: &Handle) -> Template {
@@ -175,7 +225,7 @@ fn summary(samples: &[u64]) -> Value {
     })
 }
 
-/// Four blocks traverse a fixed A -> B -> C chain with 75ms per application frame.
+/// Four blocks traverse A -> B -> C with 75ms per opaque wire chunk.
 /// End-to-end times use one process's monotonic clock and include source validation.
 #[allow(clippy::too_many_lines)] // One sequential experiment shares topology and measurements.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -183,9 +233,9 @@ async fn delayed_three_node_relay_reports_timings() {
     let first_id = NetAddr::TorV3([221; 32]);
     let second_id = NetAddr::TorV3([222; 32]);
     let third_id = NetAddr::TorV3([223; 32]);
-    let (first_net, source_incoming, first_bridge) = delayed_network(first_id, FRAME_DELAY);
-    let (second_net, middle_incoming, second_bridge) = delayed_network(second_id, FRAME_DELAY);
-    let (third_net, last_incoming, third_bridge) = delayed_network(third_id, FRAME_DELAY);
+    let (first_net, source_incoming, first_bridge) = delayed_network(first_id, CHUNK_DELAY);
+    let (second_net, middle_incoming, second_bridge) = delayed_network(second_id, CHUNK_DELAY);
+    let (third_net, last_incoming, third_bridge) = delayed_network(third_id, CHUNK_DELAY);
     let first = node::spawn_with_network(
         Config {
             offline: false,
@@ -251,8 +301,8 @@ async fn delayed_three_node_relay_reports_timings() {
         );
         first_hop.push(b);
         second_hop.push(c);
-        assert!(b >= u64::try_from(FRAME_DELAY.as_micros()).unwrap());
-        assert!(c >= 2 * u64::try_from(FRAME_DELAY.as_micros()).unwrap());
+        assert!(b >= u64::try_from(CHUNK_DELAY.as_micros()).unwrap());
+        assert!(c >= 2 * u64::try_from(CHUNK_DELAY.as_micros()).unwrap());
     }
     let sender_metrics = metrics(&first).await;
     let second_metrics = metrics(&second).await;
@@ -270,11 +320,11 @@ async fn delayed_three_node_relay_reports_timings() {
     assert_eq!(third_metrics.block_timing.validation.count, SAMPLES as u64);
     let report = json!({
         "measurement": "source_submission_to_follower_tip",
-        "transport": "memory_with_fixed_frame_delay",
+        "transport": "memory_with_fixed_encrypted_chunk_delay",
         "topology": "A -> B -> C",
-        "frame_delay_us": FRAME_DELAY.as_micros(),
-        "mainnet_target_seconds": runtime::config::Network::Main.params().block_interval,
-        "test_network_target_seconds": runtime::config::Network::Test.params().block_interval,
+        "wire_chunk_delay_us": CHUNK_DELAY.as_micros(),
+        "mainnet_target_seconds": runtime::config::Network::Mainnet.params().block_interval,
+        "test_network_target_seconds": runtime::config::Network::Testnet.params().block_interval,
         "sample_block_contents": "one coinbase transaction; no user transactions",
         "architecture": std::env::consts::ARCH,
         "os": std::env::consts::OS,
@@ -367,13 +417,13 @@ async fn service_ready(network: &TorNetwork) {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore = "requires public Tor, two onion-service bootstraps and block proofs"]
 async fn public_tor_two_node_relay_reports_timings() {
-    public_tor_relay(runtime::config::Network::Test).await;
+    public_tor_relay(runtime::config::Network::Testnet).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore = "requires public Tor, two onion-service bootstraps and mainnet block proofs"]
 async fn public_tor_mainnet_two_node_relay_reports_timings() {
-    public_tor_relay(runtime::config::Network::Main).await;
+    public_tor_relay(runtime::config::Network::Mainnet).await;
 }
 
 async fn public_tor_relay(network: runtime::config::Network) {
@@ -459,8 +509,8 @@ async fn public_tor_relay(network: runtime::config::Network) {
         "measurement": "source_submission_to_follower_tip",
         "transport": "public_tor_same_host",
         "topology": "A -> B",
-        "mainnet_target_seconds": runtime::config::Network::Main.params().block_interval,
-        "test_network_target_seconds": runtime::config::Network::Test.params().block_interval,
+        "mainnet_target_seconds": runtime::config::Network::Mainnet.params().block_interval,
+        "test_network_target_seconds": runtime::config::Network::Testnet.params().block_interval,
         "sample_block_contents": "one coinbase transaction; no user transactions",
         "architecture": std::env::consts::ARCH,
         "os": std::env::consts::OS,

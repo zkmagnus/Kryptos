@@ -1,4 +1,4 @@
-//! The persistent wallet. Wallet secrets are stored in plaintext.
+//! The persistent wallet, stored in a password-encrypted redb database.
 //!
 //! Tables:
 //!
@@ -35,10 +35,11 @@ use protocol::transaction::Anchor;
 use protocol::tree_order::tree_transactions;
 use rand_core::{CryptoRng, RngCore};
 use redb::{
-    Database, ReadOnlyTable, ReadTransaction, ReadableDatabase, ReadableTable, Table,
-    TableDefinition, WriteTransaction,
+    Database, ReadOnlyTable, ReadTransaction, ReadableDatabase, ReadableTable, StorageBackend,
+    Table, TableDefinition, WriteTransaction,
 };
 
+use crate::encrypted_file::EncryptedFile;
 use crate::keys::{ScanKeys, WalletKeys, MAX_SCAN_ADDRESSES};
 use crate::operations::{Operation, OperationStatus};
 #[cfg(test)]
@@ -77,7 +78,7 @@ const ADDRESS_KEY_SCHEME: &str = "address_key_scheme";
 /// First address index using per-diversifier keys; must be zero.
 const ADDRESS_KEY_START: &str = "address_key_start";
 const CAPSULE_INDEX_VERSION: &str = "coin_nullifier_index_version";
-/// Local discovery metadata; absent in older wallets and defaults to genesis.
+/// Local discovery metadata; zero starts scanning at genesis.
 const BIRTHDAY_HEIGHT: &str = "birthday_height";
 const SCAN_START_HEIGHT: &str = "scan_start_height";
 const SCAN_BASE_HEIGHT: &str = "scan_base_height";
@@ -144,7 +145,7 @@ fn open_wallet_file(path: &Path, create: bool) -> Result<File> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        // mode() only affects creation. Repair permissions on old wallets too,
+        // mode() only affects creation. Repair existing file permissions too,
         // using the handle so a path replacement cannot redirect this chmod.
         file.set_permissions(std::fs::Permissions::from_mode(0o600))?;
     }
@@ -293,7 +294,7 @@ impl Wallet {
         Ok(serde_json::to_vec_pretty(&backup)?)
     }
 
-    /// Creates a plaintext wallet file for `sk`. Fails if the file is initialized.
+    /// Creates an encrypted wallet file for `sk`. Fails if the file is initialized.
     /// Unix files are created with owner-only access; symlinks are refused.
     ///
     /// # Errors
@@ -303,9 +304,10 @@ impl Wallet {
         path: impl AsRef<Path>,
         sk: &SpendingKey,
         genesis: BlockHash,
+        password: &[u8],
         rng: &mut (impl RngCore + CryptoRng),
     ) -> Result<Self> {
-        Self::create_with_birthday(path, sk, genesis, 0, rng)
+        Self::create_with_birthday(path, sk, genesis, password, 0, rng)
     }
 
     /// Creates a wallet whose first possible payment is at `birthday_height`.
@@ -318,6 +320,7 @@ impl Wallet {
         path: impl AsRef<Path>,
         sk: &SpendingKey,
         genesis: BlockHash,
+        password: &[u8],
         birthday_height: u32,
         rng: &mut (impl RngCore + CryptoRng),
     ) -> Result<Self> {
@@ -326,6 +329,7 @@ impl Wallet {
             path,
             keys,
             genesis,
+            password,
             AddressScanRange { start: 0, end: 1 },
             Some(0),
             rng,
@@ -346,10 +350,11 @@ impl Wallet {
         path: impl AsRef<Path>,
         sk: &SpendingKey,
         genesis: BlockHash,
+        password: &[u8],
         last_address_index: u64,
         rng: &mut (impl RngCore + CryptoRng),
     ) -> Result<Self> {
-        Self::restore_with_birthday(path, sk, genesis, last_address_index, 0, rng)
+        Self::restore_with_birthday(path, sk, genesis, password, last_address_index, 0, rng)
     }
 
     /// Restores a seed with an explicitly known earliest payment height.
@@ -361,6 +366,7 @@ impl Wallet {
         path: impl AsRef<Path>,
         sk: &SpendingKey,
         genesis: BlockHash,
+        password: &[u8],
         last_address_index: u64,
         birthday_height: u32,
         rng: &mut (impl RngCore + CryptoRng),
@@ -372,7 +378,7 @@ impl Wallet {
             ))?;
         let range = AddressScanRange { start: 0, end }.validate()?;
         let keys = WalletKeys::from_spending_key(sk.clone())?;
-        let wallet = Self::create_with(path, keys, genesis, range, None, rng)?;
+        let wallet = Self::create_with(path, keys, genesis, password, range, None, rng)?;
         wallet.set_initial_birthday(birthday_height)?;
         Ok(wallet)
     }
@@ -399,24 +405,34 @@ impl Wallet {
         path: impl AsRef<Path>,
         keys: WalletKeys,
         genesis: BlockHash,
+        password: &[u8],
         range: AddressScanRange,
         receive_index: Option<u64>,
         _rng: &mut (impl RngCore + CryptoRng),
     ) -> Result<Self> {
         let file = open_wallet_file(path.as_ref(), true)?;
-        let db = Database::builder().create_file(file)?;
+        let backend = EncryptedFile::create(file, password)?;
+        let db = Database::builder().create_with_backend(backend)?;
         Self::init(db, keys, genesis, FileKey, range, receive_index)
     }
 
-    /// Opens an existing plaintext wallet file, restricting its permissions to
+    /// Opens an existing encrypted wallet file, restricting its permissions to
     /// owner-only on Unix before reading keys. Unix symlinks are refused.
     ///
     /// # Errors
     /// Returns [`Error::WrongWallet`] if the file is for another network
     /// or is not a wallet, or a database error.
-    pub fn open(path: impl AsRef<Path>, genesis: BlockHash) -> Result<Self> {
+    pub fn open(path: impl AsRef<Path>, genesis: BlockHash, password: &[u8]) -> Result<Self> {
         let file = open_wallet_file(path.as_ref(), false)?;
-        let db = Database::builder().create_file(file)?;
+        let backend = EncryptedFile::open(file, password)?;
+        if backend.len()? == 0 {
+            return Err(Error::WrongWallet);
+        }
+        let db = Database::builder().create_with_backend(backend)?;
+        Self::open_database(db, genesis)
+    }
+
+    fn open_database(db: Database, genesis: BlockHash) -> Result<Self> {
         let (stored_sk, stored_genesis) = {
             let tx = db.begin_read()?;
             let meta = tx.open_table(META)?;
@@ -439,9 +455,8 @@ impl Wallet {
             .try_into()
             .map_err(|_| Error::Corrupt("spending key"))?;
         let keys = WalletKeys::from_spending_key(SpendingKey::from_bytes(sk_bytes))?;
-        Self::migrate_address_scheme(&db)?;
+        Self::validate_metadata(&db)?;
         let file_key = FileKey;
-        Self::migrate_capsule_nullifier_index(&db, &file_key)?;
         Ok(Self {
             db,
             keys,
@@ -500,85 +515,40 @@ impl Wallet {
         })
     }
 
-    fn migrate_address_scheme(db: &Database) -> Result<AddressScanRange> {
-        let tx = db.begin_write()?;
-        let range;
+    /// Current wallets must already contain their complete schema. Opening
+    /// never repairs or upgrades metadata from an older wallet format.
+    fn validate_metadata(db: &Database) -> Result<()> {
+        let tx = db.begin_read()?;
+        let meta = tx.open_table(META)?;
+        match (
+            meta.get(ADDRESS_KEY_SCHEME)?.as_ref().map(|v| v.value()),
+            meta.get(ADDRESS_KEY_START)?.as_ref().map(|v| v.value()),
+        ) {
+            (Some([1]), Some(start)) if decode_u64(start)? == 0 => {}
+            _ => return Err(Error::Corrupt("unsupported address key scheme")),
+        }
+        if meta.get(NEXT_ADDRESS)?.is_none() {
+            return Err(Error::Corrupt("missing address allocation counter"));
+        }
+        let range = read_address_range(&meta)?;
+        read_receive_index(&meta, range)?;
+        read_auto_rotate_receive(&meta)?;
+        read_meta_height(&meta, BIRTHDAY_HEIGHT)?
+            .ok_or(Error::Corrupt("missing wallet birthday"))?;
+        read_meta_height(&meta, SCAN_START_HEIGHT)?
+            .ok_or(Error::Corrupt("missing wallet scan start"))?;
+        if tx
+            .open_table(ADDRESSES)?
+            .last()?
+            .is_some_and(|(index, _)| index.value() >= range.end)
         {
-            let mut meta = tx.open_table(META)?;
-            let stored_next = meta
-                .get(NEXT_ADDRESS)?
-                .map(|v| decode_u64(v.value()))
-                .transpose()?;
-            let scheme = meta.get(ADDRESS_KEY_SCHEME)?.map(|v| v.value().to_vec());
-            let start = meta
-                .get(ADDRESS_KEY_START)?
-                .map(|v| decode_u64(v.value()))
-                .transpose()?;
-            range = match (scheme.as_deref(), start) {
-                (Some([1]), Some(0)) => AddressScanRange {
-                    start: 0,
-                    end: stored_next.ok_or(Error::Corrupt("missing address allocation counter"))?,
-                },
-                _ => return Err(Error::Corrupt("unsupported address key scheme")),
-            }
-            .validate()?;
-            if scheme.is_none() || meta.get(CURRENT_RECEIVE_ADDRESS)?.is_none() {
-                // Old and recovered addresses may already have been shared.
-                // Preserve their identities but choose a fresh receiving index.
-                meta.insert(
-                    CURRENT_RECEIVE_ADDRESS,
-                    RECEIVE_PENDING.to_le_bytes().as_slice(),
-                )?;
-            }
-            read_receive_index(&meta, range)?;
-            if tx
-                .open_table(ADDRESSES)?
-                .last()?
-                .is_some_and(|(index, _)| index.value() >= range.end)
-            {
-                return Err(Error::Corrupt("issued address exceeds allocation counter"));
-            }
+            return Err(Error::Corrupt("issued address exceeds allocation counter"));
         }
-        tx.commit()?;
-        Ok(range)
-    }
-
-    fn migrate_capsule_nullifier_index(db: &Database, file_key: &FileKey) -> Result<()> {
-        let tx = db.begin_write()?;
-        let version = {
-            let meta = tx.open_table(META)?;
-            let value = meta.get(CAPSULE_INDEX_VERSION)?;
-            value.map(|value| value.value().to_vec())
-        };
-        match version.as_deref() {
-            Some([1]) => {
-                tx.commit()?;
-                return Ok(());
-            }
-            Some(_) => return Err(Error::Corrupt("capsule nullifier index version")),
-            None => {}
+        match meta.get(CAPSULE_INDEX_VERSION)?.as_ref().map(|v| v.value()) {
+            Some([1]) => {}
+            _ => return Err(Error::Corrupt("capsule nullifier index version")),
         }
-
-        {
-            let capsules = tx.open_table(CAPSULES)?;
-            let mut index = tx.open_table(CAPSULES_BY_NULLIFIER)?;
-            index.retain(|_, _| false)?;
-            for row in capsules.iter()? {
-                let (position, value) = row?;
-                let position = position.value();
-                let plaintext = file_key.open(TAG_CAPSULE, position, value.value())?;
-                let capsule = OwnedCapsule::from_slice(&plaintext)?;
-                if index
-                    .insert(&capsule.nullifier.to_bytes(), position)?
-                    .is_some()
-                {
-                    return Err(Error::Corrupt("duplicate wallet nullifier"));
-                }
-            }
-        }
-        tx.open_table(META)?
-            .insert(CAPSULE_INDEX_VERSION, [1u8].as_slice())?;
-        tx.commit()?;
+        tx.open_table(CAPSULES_BY_NULLIFIER)?;
         Ok(())
     }
 
@@ -591,7 +561,7 @@ impl Wallet {
     }
 
     /// The earliest block height that may contain a payment to this wallet.
-    /// Older wallet files without this hint default to genesis.
+    /// Zero starts at genesis when the creation height is unknown.
     pub fn birthday_height(&self) -> Result<u32> {
         let tx = self.db.begin_read()?;
         Ok(read_meta_height(&tx.open_table(META)?, BIRTHDAY_HEIGHT)?.unwrap_or(0))
@@ -1167,7 +1137,7 @@ impl Wallet {
     }
 
     /// Whether scanning a payment to the current receiving address allocates
-    /// and selects its successor. Defaults to enabled for older wallets.
+    /// and selects its successor. Enabled by default in new wallets.
     ///
     /// # Errors
     /// Fails on an invalid setting or database error.
@@ -1512,7 +1482,7 @@ fn read_auto_rotate_receive(
     meta: &impl ReadableTable<&'static str, &'static [u8]>,
 ) -> Result<bool> {
     match meta.get(AUTO_ROTATE_RECEIVE)? {
-        None => Ok(true),
+        None => Err(Error::Corrupt("missing automatic receive rotation setting")),
         Some(value) => match value.value() {
             [1] => Ok(true),
             [0] => Ok(false),
@@ -1605,6 +1575,7 @@ fn decode_height(bytes: &[u8]) -> Result<(BlockHash, u64)> {
 mod tests {
     use std::sync::OnceLock;
 
+    use circuit::proof::ProvingKey;
     use crypto::pallas;
     use protocol::amount::RawCoin;
     use protocol::block::{empty_header, BlockHeader};
@@ -1613,7 +1584,6 @@ mod tests {
     use protocol::transaction::Transaction;
     use rand::SeedableRng;
     use rand_chacha::ChaCha20Rng;
-    use transaction_proof::ProvingKey;
 
     use super::*;
 
@@ -1636,8 +1606,14 @@ mod tests {
         rng: &mut ChaCha20Rng,
     ) -> (tempfile::TempDir, Wallet) {
         let dir = tempfile::tempdir().unwrap();
-        let wallet =
-            Wallet::create(dir.path().join("wallet.redb"), spending_key, genesis, rng).unwrap();
+        let wallet = Wallet::create(
+            dir.path().join("wallet.redb"),
+            spending_key,
+            genesis,
+            b"wallet test password",
+            rng,
+        )
+        .unwrap();
         (dir, wallet)
     }
 
@@ -1688,26 +1664,98 @@ mod tests {
         let path = dir.path().join("w.redb");
         let genesis = BlockHash::from_bytes([1; 32]);
         let mut rng = ChaCha20Rng::seed_from_u64(1);
-        let created = Wallet::create(&path, &sk(1), genesis, &mut rng).unwrap();
+        let created =
+            Wallet::create(&path, &sk(1), genesis, b"wallet test password", &mut rng).unwrap();
         let address = created.keys().default_address().unwrap();
         drop(created);
-        assert!(Wallet::open(&path, genesis).is_ok());
+        assert!(Wallet::open(&path, genesis, b"wallet test password").is_ok());
         assert!(matches!(
-            Wallet::open(&path, BlockHash::ZERO),
+            Wallet::open(&path, BlockHash::ZERO, b"wallet test password"),
             Err(Error::WrongWallet)
         ));
-        let opened = Wallet::open(&path, genesis).unwrap();
+        let opened = Wallet::open(&path, genesis, b"wallet test password").unwrap();
         assert_eq!(opened.keys().default_address().unwrap(), address);
         let debug = format!("{opened:?}");
         drop(opened);
         assert!(
             matches!(
-                Wallet::create(&path, &sk(2), genesis, &mut rng),
+                Wallet::create(&path, &sk(2), genesis, b"wallet test password", &mut rng),
                 Err(Error::WrongWallet)
             ),
             "no overwrite"
         );
         assert_eq!(debug, "Wallet(<unlocked>)");
+    }
+
+    #[test]
+    fn wallet_requires_password_and_never_converts_plaintext_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("wallet.redb");
+        let mut rng = ChaCha20Rng::seed_from_u64(7100);
+        let key = sk(7100);
+        assert!(matches!(
+            Wallet::create(&path, &key, BlockHash::ZERO, b"", &mut rng),
+            Err(Error::WeakPassword)
+        ));
+        assert_eq!(std::fs::metadata(&path).unwrap().len(), 0);
+        let wallet = Wallet::create(&path, &key, BlockHash::ZERO, b"password", &mut rng).unwrap();
+        wallet.new_address("private address label").unwrap();
+        drop(wallet);
+        let stored = std::fs::read(&path).unwrap();
+        for secret in [
+            key.to_bytes().as_slice(),
+            b"private address label",
+            b"spending_key",
+        ] {
+            assert!(!stored.windows(secret.len()).any(|window| window == secret));
+        }
+        assert!(matches!(
+            Wallet::open(&path, BlockHash::ZERO, b"wrong password"),
+            Err(Error::WrongPassword)
+        ));
+        assert_eq!(std::fs::read(&path).unwrap(), stored);
+        let old = dir.path().join("plaintext.redb");
+        drop(Database::create(&old).unwrap());
+        let before = std::fs::read(&old).unwrap();
+        assert!(matches!(
+            Wallet::open(&old, BlockHash::ZERO, b"password"),
+            Err(Error::UnsupportedWalletEncryption)
+        ));
+        assert!(matches!(
+            Wallet::create(&old, &key, BlockHash::ZERO, b"password", &mut rng),
+            Err(Error::WrongWallet)
+        ));
+        assert_eq!(std::fs::read(old).unwrap(), before);
+    }
+
+    #[test]
+    fn wallet_rejects_missing_index_metadata_without_upgrading_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("wallet.redb");
+        let mut rng = ChaCha20Rng::seed_from_u64(7105);
+        let wallet =
+            Wallet::create(&path, &sk(7105), BlockHash::ZERO, b"password", &mut rng).unwrap();
+        let tx = wallet.db.begin_write().unwrap();
+        tx.open_table(META)
+            .unwrap()
+            .remove(CAPSULE_INDEX_VERSION)
+            .unwrap();
+        tx.commit().unwrap();
+        drop(wallet);
+        assert!(matches!(
+            Wallet::open(&path, BlockHash::ZERO, b"password"),
+            Err(Error::Corrupt("capsule nullifier index version"))
+        ));
+        let backend =
+            EncryptedFile::open(open_wallet_file(&path, false).unwrap(), b"password").unwrap();
+        let db = Database::builder().create_with_backend(backend).unwrap();
+        let tx = db.begin_read().unwrap();
+        assert!(tx
+            .open_table(META)
+            .unwrap()
+            .get(CAPSULE_INDEX_VERSION)
+            .unwrap()
+            .is_none());
     }
 
     #[cfg(unix)]
@@ -1748,7 +1796,14 @@ mod tests {
         drop(file);
         let mut rng = ChaCha20Rng::seed_from_u64(7101);
         let key = sk(7101);
-        let wallet = Wallet::create(&path, &key, BlockHash::ZERO, &mut rng).unwrap();
+        let wallet = Wallet::create(
+            &path,
+            &key,
+            BlockHash::ZERO,
+            b"wallet test password",
+            &mut rng,
+        )
+        .unwrap();
         assert_eq!(
             std::fs::metadata(&path).unwrap().permissions().mode() & 0o777,
             0o600
@@ -1758,7 +1813,14 @@ mod tests {
 
         // Also exercise creation without an already-existing empty file.
         let new_path = dir.path().join("new.redb");
-        let wallet = Wallet::create(&new_path, &key, BlockHash::ZERO, &mut rng).unwrap();
+        let wallet = Wallet::create(
+            &new_path,
+            &key,
+            BlockHash::ZERO,
+            b"wallet test password",
+            &mut rng,
+        )
+        .unwrap();
         assert_eq!(
             std::fs::metadata(&new_path).unwrap().permissions().mode() & 0o777,
             0o600
@@ -1775,9 +1837,18 @@ mod tests {
         let path = dir.path().join("wallet.redb");
         let mut rng = ChaCha20Rng::seed_from_u64(7102);
         let key = sk(7102);
-        drop(Wallet::create(&path, &key, BlockHash::ZERO, &mut rng).unwrap());
+        drop(
+            Wallet::create(
+                &path,
+                &key,
+                BlockHash::ZERO,
+                b"wallet test password",
+                &mut rng,
+            )
+            .unwrap(),
+        );
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o666)).unwrap();
-        let wallet = Wallet::open(&path, BlockHash::ZERO).unwrap();
+        let wallet = Wallet::open(&path, BlockHash::ZERO, b"wallet test password").unwrap();
         assert_eq!(wallet.keys().spending_key().to_bytes(), key.to_bytes());
         assert_eq!(
             std::fs::metadata(&path).unwrap().permissions().mode() & 0o777,
@@ -1787,14 +1858,20 @@ mod tests {
 
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
         assert!(matches!(
-            Wallet::create(&path, &sk(7103), BlockHash::ZERO, &mut rng),
+            Wallet::create(
+                &path,
+                &sk(7103),
+                BlockHash::ZERO,
+                b"wallet test password",
+                &mut rng
+            ),
             Err(Error::WrongWallet)
         ));
         assert_eq!(
             std::fs::metadata(&path).unwrap().permissions().mode() & 0o777,
             0o600
         );
-        let wallet = Wallet::open(&path, BlockHash::ZERO).unwrap();
+        let wallet = Wallet::open(&path, BlockHash::ZERO, b"wallet test password").unwrap();
         assert_eq!(wallet.keys().spending_key().to_bytes(), key.to_bytes());
     }
 
@@ -1810,8 +1887,15 @@ mod tests {
         let link = dir.path().join("wallet.redb");
         symlink(&target, &link).unwrap();
         let mut rng = ChaCha20Rng::seed_from_u64(7104);
-        assert!(Wallet::create(&link, &sk(7104), BlockHash::ZERO, &mut rng).is_err());
-        assert!(Wallet::open(&link, BlockHash::ZERO).is_err());
+        assert!(Wallet::create(
+            &link,
+            &sk(7104),
+            BlockHash::ZERO,
+            b"wallet test password",
+            &mut rng
+        )
+        .is_err());
+        assert!(Wallet::open(&link, BlockHash::ZERO, b"wallet test password").is_err());
         assert_eq!(std::fs::read(&target).unwrap(), b"not a wallet");
         assert_eq!(
             std::fs::metadata(&target).unwrap().permissions().mode() & 0o777,
@@ -1824,10 +1908,23 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("wallet.redb");
         assert!(matches!(
-            Wallet::open(&path, BlockHash::ZERO),
+            Wallet::open(&path, BlockHash::ZERO, b"wallet test password"),
             Err(Error::Io(_))
         ));
         assert!(!path.exists());
+    }
+
+    #[test]
+    fn opening_an_uninitialized_encrypted_file_does_not_initialize_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("wallet.redb");
+        drop(EncryptedFile::create(open_wallet_file(&path, true).unwrap(), b"password").unwrap());
+        let before = std::fs::read(&path).unwrap();
+        assert!(matches!(
+            Wallet::open(&path, BlockHash::ZERO, b"password"),
+            Err(Error::WrongWallet)
+        ));
+        assert_eq!(std::fs::read(path).unwrap(), before);
     }
 
     #[test]
@@ -1844,7 +1941,8 @@ mod tests {
         let b0 = coinbase_block(&mut rng, &other_keys, BlockHash::ZERO, 0, 5);
         let b1 = coinbase_block(&mut rng, &owner, b0.hash(), 1, 1_000_000_000);
         {
-            let wallet = Wallet::create(&path, &sk(3), genesis, &mut rng).unwrap();
+            let wallet =
+                Wallet::create(&path, &sk(3), genesis, b"wallet test password", &mut rng).unwrap();
             assert_eq!(wallet.scan(&b0).unwrap(), ScanReport { found: 0, spent: 0 });
             assert!(matches!(
                 wallet.scan(&b0),
@@ -1859,20 +1957,8 @@ mod tests {
             let position = wallet.unspent().unwrap()[0].position;
             let nullifier = wallet.unspent().unwrap()[0].nullifier;
             assert_eq!(indexed_position(&wallet, &nullifier), Some(position));
-
-            // Simulate a wallet created before the derived index existed.
-            let tx = wallet.db.begin_write().unwrap();
-            tx.open_table(CAPSULES_BY_NULLIFIER)
-                .unwrap()
-                .retain(|_, _| false)
-                .unwrap();
-            tx.open_table(META)
-                .unwrap()
-                .remove(CAPSULE_INDEX_VERSION)
-                .unwrap();
-            tx.commit().unwrap();
         }
-        let wallet = Wallet::open(&path, genesis).unwrap();
+        let wallet = Wallet::open(&path, genesis, b"wallet test password").unwrap();
         assert_eq!(wallet.next_height().unwrap(), 2);
         assert_eq!(wallet.scanned_hash(1).unwrap(), Some(b1.hash()));
         let capsule = &wallet.unspent().unwrap()[0];
@@ -1972,7 +2058,7 @@ mod tests {
             "rollback above the tip is a no-op"
         );
         drop(wallet);
-        let reopened = Wallet::open(&path, genesis).unwrap();
+        let reopened = Wallet::open(&path, genesis, b"wallet test password").unwrap();
         assert_eq!(reopened.operation(operation.id).unwrap(), pending);
         assert_eq!(reopened.locked_positions().unwrap(), vec![position]);
     }
@@ -2140,6 +2226,7 @@ mod tests {
                 dir.path().join("wallet.redb"),
                 &owner_key,
                 genesis.hash(),
+                b"wallet test password",
                 2,
                 &mut rng,
             )
@@ -2175,8 +2262,15 @@ mod tests {
 
             let backup = wallet.backup_json().unwrap();
             let restored_path = dir.path().join("restored.redb");
-            Wallet::restore_backup_json(&restored_path, &backup, genesis.hash()).unwrap();
-            let restored = Wallet::open(&restored_path, genesis.hash()).unwrap();
+            Wallet::restore_backup_json(
+                &restored_path,
+                &backup,
+                genesis.hash(),
+                b"wallet test password",
+            )
+            .unwrap();
+            let restored =
+                Wallet::open(&restored_path, genesis.hash(), b"wallet test password").unwrap();
             assert_eq!(restored.next_height().unwrap(), 3);
             assert_eq!(restored.scan_base().unwrap(), scan_base);
             assert_eq!(restored.balance().unwrap(), wallet.balance().unwrap());
@@ -2342,7 +2436,12 @@ mod tests {
         }
         let current = full.current_receive_address().unwrap();
         drop(full);
-        let reopened = Wallet::open(dir.path().join("wallet.redb"), BlockHash::ZERO).unwrap();
+        let reopened = Wallet::open(
+            dir.path().join("wallet.redb"),
+            BlockHash::ZERO,
+            b"wallet test password",
+        )
+        .unwrap();
         assert_eq!(reopened.current_receive_address().unwrap(), current);
         assert_eq!(reopened.balance().unwrap(), 100);
     }
@@ -2382,8 +2481,15 @@ mod tests {
         for light in [false, true] {
             let dir = tempfile::tempdir().unwrap();
             let path = dir.path().join("wallet.redb");
-            let wallet =
-                Wallet::create_with_birthday(&path, &key, BlockHash::ZERO, 1, &mut rng).unwrap();
+            let wallet = Wallet::create_with_birthday(
+                &path,
+                &key,
+                BlockHash::ZERO,
+                b"wallet test password",
+                1,
+                &mut rng,
+            )
+            .unwrap();
             wallet
                 .initialize_scan_checkpoint(&base, frontier.clone())
                 .unwrap();
@@ -2420,7 +2526,7 @@ mod tests {
             );
             assert_eq!(scan(&replacement).found, 1);
             drop(wallet);
-            let wallet = Wallet::open(&path, BlockHash::ZERO).unwrap();
+            let wallet = Wallet::open(&path, BlockHash::ZERO, b"wallet test password").unwrap();
             assert_eq!(wallet.balance().unwrap(), 50);
             assert_eq!(birthdays(&wallet), [1, 1]);
         }
@@ -2457,7 +2563,12 @@ mod tests {
         assert_eq!(wallet.balance().unwrap(), 150);
         drop(wallet);
 
-        let wallet = Wallet::open(dir.path().join("wallet.redb"), BlockHash::ZERO).unwrap();
+        let wallet = Wallet::open(
+            dir.path().join("wallet.redb"),
+            BlockHash::ZERO,
+            b"wallet test password",
+        )
+        .unwrap();
         assert!(!wallet.auto_rotate_receive().unwrap());
         assert_eq!(
             wallet.current_receive_address().unwrap(),
@@ -2532,11 +2643,19 @@ mod tests {
     }
 
     #[test]
-    fn rotation_restores_and_migrated_wallets_choose_unallocated_addresses() {
+    fn rotation_restore_chooses_a_fresh_address_and_missing_metadata_is_rejected() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("wallet.redb");
         let mut rng = ChaCha20Rng::seed_from_u64(7302);
-        let wallet = Wallet::restore(&path, &sk(7302), BlockHash::ZERO, 42, &mut rng).unwrap();
+        let wallet = Wallet::restore(
+            &path,
+            &sk(7302),
+            BlockHash::ZERO,
+            b"wallet test password",
+            42,
+            &mut rng,
+        )
+        .unwrap();
         assert_eq!(wallet.current_receive_address().unwrap().unwrap().0, 43);
         let tx = wallet.db.begin_write().unwrap();
         tx.open_table(META)
@@ -2545,9 +2664,10 @@ mod tests {
             .unwrap();
         tx.commit().unwrap();
         drop(wallet);
-        let reopened = Wallet::open(&path, BlockHash::ZERO).unwrap();
-        assert_eq!(reopened.current_receive_address().unwrap().unwrap().0, 44);
-        assert_eq!(reopened.address_scan_range().unwrap().end, 45);
+        assert!(matches!(
+            Wallet::open(&path, BlockHash::ZERO, b"wallet test password"),
+            Err(Error::Corrupt("missing receive address"))
+        ));
     }
 
     #[test]
@@ -2644,7 +2764,11 @@ mod tests {
         tx.commit().unwrap();
         drop(wallet);
         assert!(matches!(
-            Wallet::open(dir.path().join("wallet.redb"), BlockHash::ZERO),
+            Wallet::open(
+                dir.path().join("wallet.redb"),
+                BlockHash::ZERO,
+                b"wallet test password"
+            ),
             Err(Error::Corrupt(
                 "receive address exceeds allocated key range"
             ))
@@ -2682,13 +2806,21 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("restore.redb");
         let mut rng = ChaCha20Rng::seed_from_u64(7201);
-        let wallet = Wallet::restore(&path, &sk(7201), BlockHash::ZERO, 42, &mut rng).unwrap();
+        let wallet = Wallet::restore(
+            &path,
+            &sk(7201),
+            BlockHash::ZERO,
+            b"wallet test password",
+            42,
+            &mut rng,
+        )
+        .unwrap();
         assert_eq!(
             wallet.address_scan_range().unwrap(),
             AddressScanRange { start: 0, end: 43 }
         );
         drop(wallet);
-        let wallet = Wallet::open(&path, BlockHash::ZERO).unwrap();
+        let wallet = Wallet::open(&path, BlockHash::ZERO, b"wallet test password").unwrap();
         assert_eq!(wallet.new_address("after recovery").unwrap().0, 43);
         assert_eq!(wallet.address_scan_range().unwrap().end, 44);
     }
@@ -2699,7 +2831,15 @@ mod tests {
         let path = dir.path().join("bad-restore.redb");
         let mut rng = ChaCha20Rng::seed_from_u64(7202);
         for last in [MAX_SCAN_ADDRESSES, u64::MAX] {
-            assert!(Wallet::restore(&path, &sk(7202), BlockHash::ZERO, last, &mut rng).is_err());
+            assert!(Wallet::restore(
+                &path,
+                &sk(7202),
+                BlockHash::ZERO,
+                b"wallet test password",
+                last,
+                &mut rng
+            )
+            .is_err());
             assert!(
                 !path.exists(),
                 "range validation must precede file creation"
@@ -2709,6 +2849,7 @@ mod tests {
             &path,
             &sk(7202),
             BlockHash::ZERO,
+            b"wallet test password",
             MAX_SCAN_ADDRESSES - 1,
             &mut rng,
         )
@@ -2723,7 +2864,7 @@ mod tests {
         tx.commit().unwrap();
         drop(wallet);
         assert!(matches!(
-            Wallet::open(&path, BlockHash::ZERO),
+            Wallet::open(&path, BlockHash::ZERO, b"wallet test password"),
             Err(Error::Corrupt("unsupported address key scheme"))
         ));
     }
@@ -2733,7 +2874,14 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("ek-only.redb");
         let mut rng = ChaCha20Rng::seed_from_u64(7204);
-        let wallet = Wallet::create(&path, &sk(7204), BlockHash::ZERO, &mut rng).unwrap();
+        let wallet = Wallet::create(
+            &path,
+            &sk(7204),
+            BlockHash::ZERO,
+            b"wallet test password",
+            &mut rng,
+        )
+        .unwrap();
         let incompatible_row = [0xff; 17];
         let tx = wallet.db.begin_write().unwrap();
         {
@@ -2749,10 +2897,15 @@ mod tests {
         drop(wallet);
 
         assert!(matches!(
-            Wallet::open(&path, BlockHash::ZERO),
+            Wallet::open(&path, BlockHash::ZERO, b"wallet test password"),
             Err(Error::Corrupt("unsupported address key scheme"))
         ));
-        let db = Database::open(&path).unwrap();
+        let backend = EncryptedFile::open(
+            open_wallet_file(&path, false).unwrap(),
+            b"wallet test password",
+        )
+        .unwrap();
+        let db = Database::builder().create_with_backend(backend).unwrap();
         let tx = db.begin_read().unwrap();
         let meta = tx.open_table(META).unwrap();
         assert_eq!(meta.get(ADDRESS_KEY_SCHEME).unwrap().unwrap().value(), [3]);
@@ -2773,13 +2926,21 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("restore.redb");
         let mut rng = ChaCha20Rng::seed_from_u64(7203);
-        let wallet = Wallet::restore(&path, &sk(7203), BlockHash::ZERO, 42, &mut rng).unwrap();
+        let wallet = Wallet::restore(
+            &path,
+            &sk(7203),
+            BlockHash::ZERO,
+            b"wallet test password",
+            42,
+            &mut rng,
+        )
+        .unwrap();
         let tx = wallet.db.begin_write().unwrap();
         tx.open_table(META).unwrap().remove(NEXT_ADDRESS).unwrap();
         tx.commit().unwrap();
         drop(wallet);
         assert!(matches!(
-            Wallet::open(&path, BlockHash::ZERO),
+            Wallet::open(&path, BlockHash::ZERO, b"wallet test password"),
             Err(Error::Corrupt("missing address allocation counter"))
         ));
     }

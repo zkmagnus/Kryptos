@@ -27,12 +27,17 @@ async fn two_embedded_services_exchange_framed_messages() -> Result<(), Box<dyn 
         .borrow()
         .onion
         .ok_or("missing published onion")?;
-    let client = alice.connect(&identity.endpoint(19000)).await?;
-    let incoming = tokio::time::timeout(Duration::from_secs(180), bob_incoming.recv())
-        .await?
-        .ok_or("onion service stopped")?;
+    let endpoint = identity.endpoint(19000);
+    let accept = async {
+        let incoming = tokio::time::timeout(Duration::from_secs(180), bob_incoming.recv())
+            .await
+            .map_err(|_| p2p::Error::HandshakeTimeout)?
+            .ok_or(p2p::Error::Closed)?;
+        bob.accept_p2p(incoming.stream).await
+    };
+    let (client, server) = tokio::try_join!(alice.connect_p2p(&endpoint), accept)?;
     let (mut client_writer, mut client_reader) = split(client);
-    let (mut server_writer, mut server_reader) = split(incoming.stream);
+    let (mut server_writer, mut server_reader) = split(server);
     tokio::time::timeout(Duration::from_secs(120), async {
         client_writer.send(&Message::Ping(42)).await?;
         assert_eq!(server_reader.recv().await?, Message::Ping(42));
@@ -41,7 +46,7 @@ async fn two_embedded_services_exchange_framed_messages() -> Result<(), Box<dyn 
         Ok::<(), p2p::Error>(())
     })
     .await??;
-    eprintln!("Two embedded onion services exchanged framed Ping/Pong over public Tor");
+    eprintln!("Two embedded onion services exchanged secured Ping/Pong over public Tor");
     Ok(())
 }
 

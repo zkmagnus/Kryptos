@@ -24,7 +24,7 @@ database transaction. The next `address` command returns the new selection.
 Set `auto_receive_rotation` to `false` to keep reusing the current address after
 receipts. The wallet still scans and records every payment and spend. The choice
 is stored in wallet metadata and included in version-1 plaintext wallet backups.
-Wallets or supported backups without the field default to enabled. Re-enabling
+Wallets or backups missing this required field are rejected. Re-enabling
 the option keeps the current address until its next receipt, unless the user
 explicitly requests a fresh address through the wallet library.
 
@@ -87,16 +87,17 @@ A configured mining payout is copied into the node configuration. Starting a
 miner with a wallet address does not let the wallet replace that configuration
 automatically; it continues paying the supplied address, which remains valid.
 
-## Migration, recovery and exhaustion
+## Recovery and exhaustion
 
-A fresh wallet starts with its initial current receive address. Supported
-composite-address wallets without rotation metadata keep their historical
-addresses, labels and scan range;
-their next current receive selection is allocated beyond the already reserved
-range. A phrase/key restore likewise reserves its explicit historical range
-before selecting a new current address. The original default-address API remains
-available to low-level callers for compatibility; it is not the rotating receive
-selection or the new change-allocation policy.
+A fresh encrypted wallet starts with its initial current receive address. The
+chain has not launched, so older development wallets have no migration or
+conversion path. Current wallets must already contain their address scheme,
+allocation range, current receive selection, automatic-rotation preference and
+nullifier-index marker. Opening a wallet never invents or repairs these fields.
+A current-format JSON backup preserves the full selection and reservations;
+a phrase/key restore reserves its explicit historical range before selecting a
+new current address. The low-level default-address API returns index zero and
+does not change the rotating receive selection or the change-allocation policy.
 
 All automatic allocation shares the existing finite range of **4096 indices,
 0 through 4095**. Receive addresses, manual addresses, change addresses and unused
@@ -128,11 +129,12 @@ rotation therefore increases scan cost as the allocated range grows. It does not
 provide unbounded address issuance or hide reuse of already shared addresses.
 See [operations](../guides/operations.md) for recovery bounds and backup commands.
 
-## Validation
+## Historical validation
 
 The following records describe earlier rotation validation. They do not
-constitute a fresh validation of the November 27 restoration or support for
-the reverted ek-only wallet format.
+constitute a fresh validation of the current strict metadata checks, encrypted
+storage, or support for the reverted ek-only wallet format. References below to
+migration or missing metadata describe behavior of those earlier revisions.
 
 Validation on **2026-11-16**, with Rust **1.100.0**, covered:
 

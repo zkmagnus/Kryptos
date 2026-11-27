@@ -96,7 +96,9 @@ fn public_fee_is_encoded_and_paid_into_the_coinbase() {
     h.extend(Vec::new());
     let parent = h.tip_header();
     let recipient = Wallet::new(&mut ChaCha20Rng::seed_from_u64(102));
-    let fee = protocol::transaction::Transaction::encoded_len_for_actions(2).unwrap() as u64;
+    let fee = protocol::transaction::Transaction::default_fee_for_actions(2)
+        .unwrap()
+        .raw();
     let spending_wallet = h.miner.clone_for_test(0);
     let tx = spend_first_capsule_with_fee(&mut h, &spending_wallet, &recipient.address, 1_000, fee);
     assert_eq!(tx.fee().raw(), fee);
@@ -227,7 +229,9 @@ fn block_rejects_transfer_below_the_minimum_fee_before_signatures() {
     h.extend(Vec::new());
     let parent = h.tip_header();
     let recipient = Wallet::new(&mut ChaCha20Rng::seed_from_u64(105));
-    let fee = protocol::transaction::Transaction::encoded_len_for_actions(2).unwrap() as u64;
+    let fee = protocol::transaction::Transaction::default_fee_for_actions(2)
+        .unwrap()
+        .raw();
     let spending_wallet = h.miner.clone_for_test(0);
     let tx = spend_first_capsule_with_fee(&mut h, &spending_wallet, &recipient.address, 1_000, fee);
     let mut bytes = tx.to_vec();

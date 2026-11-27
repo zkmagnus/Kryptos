@@ -290,9 +290,10 @@ fn readmit_restores_reverted_transactions_that_still_fit() {
         }
         other => panic!("expected a side chain or reorganization, got {other:?}"),
     };
-    reverted
+    let readmitted = reverted
         .readmit_into(&mut pool, h.chain.store(), h.chain.params())
         .unwrap();
+    assert_eq!(readmitted, vec![tx.txid()]);
     assert!(pool.contains(&tx.txid()));
 }
 
