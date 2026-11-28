@@ -20,5 +20,4 @@ exclude = [
 ]
 
 [build-dependencies]
-bindgen = { version = "0.58.1", default-features = false, features = ["runtime"] }
 cmake = "0.1.45"

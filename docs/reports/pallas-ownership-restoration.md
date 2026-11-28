@@ -17,7 +17,8 @@ and admission-worker changes. It does not revert the repository as a whole.
 
 ## Encodings and stored data
 
-- Addresses contain `d || pk_d || ek` (11 + 32 + 1,184 bytes).
+- Address wire version 1 contains `version || d || pk_d || ek`
+  (1 + 11 + 32 + 1,184 bytes).
 - Capsule commitments have eight Poseidon inputs: both recipient point
   coordinates, value, rho, psi and rcm.
 - Transactions, encrypted capsules and plaintexts use version 1; action proofs

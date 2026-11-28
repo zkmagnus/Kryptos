@@ -1,8 +1,8 @@
 # Wallet backup and restoration
 
 `backupwallet` exports the complete version-1 plaintext wallet JSON under
-the `kryptos-wallet-plaintext-backup` format identifier. Current wallets use
-composite diversified addresses with address scheme marker 1.
+the `kryptos-wallet-plaintext-backup` format identifier. Current addresses use
+wire version 1; the wallet's address-derivation scheme marker is separately 1.
 `restorewallet` restores that export to a new encrypted database for the selected
 network. Export prompts for the installed wallet's password; restore prompts for
 a new password and confirmation. The new password can differ from the original:

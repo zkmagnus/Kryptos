@@ -9,3 +9,7 @@ Cargo.lock.bak
 /local-test/
 /kryptos-data/
 **/__pycache__/
+.vscode/
+.DS_Store
+Thumbs.db
+desktop.ini

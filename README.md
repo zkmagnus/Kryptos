@@ -12,8 +12,8 @@ node because it contains the service identity. See the
 [networking design](docs/networking/tor-only-networking.md) for isolation and service limits.
 
 Online mining waits for Tor, at least one authenticated outbound peer, completed
-initial synchronization, and five seconds of stable readiness. The first node
-of a new chain must explicitly use `--bootstrap-mining` to mine without peers.
+initial synchronization, and five seconds of stable readiness. Every online
+mining node must establish a valid peer before it can mine.
 See [mining readiness](docs/guides/mining-readiness.md) for configuration and
 [block propagation measurements](docs/reports/block-propagation.md) for measured results
 and the limits of the 120-second mainnet target.
@@ -55,9 +55,9 @@ workspace's minimum version. Native build prerequisites are:
 
 | Platform | Prerequisites |
 | --- | --- |
-| Linux x86_64 / aarch64 | C/C++ compiler, CMake, Clang/libclang, pkg-config, OpenSSL/SQLite/compression development packages |
-| macOS Intel / Apple Silicon | Xcode Command Line Tools, CMake, LLVM/libclang, pkg-config, SQLite |
-| Windows x86_64 MSVC | MSVC Build Tools with Desktop C++, CMake, LLVM/libclang, native SQLite libraries |
+| Linux x86_64 / aarch64 | C/C++ compiler, CMake, pkg-config, OpenSSL/SQLite/compression development packages |
+| macOS Intel / Apple Silicon | Xcode Command Line Tools, CMake, pkg-config, SQLite |
+| Windows x86_64 MSVC | MSVC Build Tools with Desktop C++, CMake, native SQLite libraries |
 
 ```sh
 cargo build --release --locked
@@ -75,9 +75,10 @@ committed and Cargo uses the prepared `../dependency/` sources offline.
 Follow the [operations guide](docs/guides/operations.md) for a two-node test network
 over Tor, wallet recovery, and public-network readiness requirements.
 
-Each receiving address contains a diversifier, its Pallas transmission key,
-and a separate ML-KEM-768 encapsulation key (`d || pk_d || ek`). Pallas keys
-establish capsule ownership; ML-KEM protects the encrypted payload. See the
+Each receiving address uses wire format `version(1) || d || pk_d || ek`: a
+diversifier, its Pallas transmission key, and a separate ML-KEM-768
+encapsulation key. Pallas keys establish capsule ownership; ML-KEM protects the
+encrypted payload. See the
 [diversified address design](docs/wallet/diversified-ml-kem-addresses.md). Scanning
 a payment to the active address atomically selects the next address by default;
 automatic receipt rotation can be disabled per wallet, and previously issued

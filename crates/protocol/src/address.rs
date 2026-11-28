@@ -1,8 +1,8 @@
 //! Diversified payment addresses.
 //!
 //! An address contains a diversifier, a diversified Pallas transmission key,
-//! and an ML-KEM encapsulation key. New addresses derive a separate ML-KEM key
-//! per diversifier. Raw encoding is `d || pk_d || ek`.
+//! and an ML-KEM encapsulation key. Addresses derive a separate ML-KEM key
+//! per diversifier. Version-1 raw encoding is `version || d || pk_d || ek`.
 //! Text encoding is a network prefix followed by lowercase hexadecimal of the
 //! raw address and a network-bound checksum.
 use crypto::diversifier::DiversifierIndex;
@@ -41,8 +41,11 @@ impl Network {
     }
 }
 
-/// Length of the raw address encoding.
-pub const ADDRESS_LEN: usize = DIVERSIFIER_LEN + ENCODED_LEN + KEM_ENCAPSULATION_KEY_LEN;
+/// Current raw address wire version. Version 2 is reserved for the Stage 2
+/// ownership-key encoding.
+pub const ADDRESS_WIRE_VERSION: u8 = 1;
+/// Length of the versioned raw address encoding.
+pub const ADDRESS_LEN: usize = 1 + DIVERSIFIER_LEN + ENCODED_LEN + KEM_ENCAPSULATION_KEY_LEN;
 const CHECKSUM_LEN: usize = 4;
 
 /// A shielded payment address.
@@ -60,7 +63,13 @@ impl KryptosAddress {
     /// Fails if the diversifier is invalid.
     pub fn derive(fvk: &FullViewingKey, diversifier: Diversifier) -> Result<Self> {
         let ek = fvk.receiver_key_for_diversifier(&diversifier).1;
-        Self::build(fvk, diversifier, ek)
+        let ivk = fvk.incoming_viewing_key()?;
+        let pk_d = ivk.transmission_key(&diversifier)?;
+        Ok(Self {
+            diversifier,
+            pk_d,
+            ek,
+        })
     }
 
     /// The address at `index` of the wallet owning `fvk`.
@@ -69,15 +78,6 @@ impl KryptosAddress {
     /// Fails if key derivation or the diversifier is invalid.
     pub fn from_index(fvk: &FullViewingKey, index: DiversifierIndex) -> Result<Self> {
         Self::derive(fvk, fvk.diversifier_key().diversifier(index)?)
-    }
-
-    fn build(fvk: &FullViewingKey, diversifier: Diversifier, ek: TransmissionKey) -> Result<Self> {
-        let ivk = fvk.incoming_viewing_key()?;
-        Ok(Self {
-            diversifier,
-            pk_d: ivk.transmission_key(&diversifier)?,
-            ek,
-        })
     }
 
     /// Builds an address from already validated parts.
@@ -116,10 +116,11 @@ impl KryptosAddress {
         Ok(self.diversifier.base()?)
     }
 
-    /// Raw encoding `d || pk_d || ek`.
+    /// Version-1 raw encoding `version || d || pk_d || ek`.
     pub fn to_bytes(&self) -> [u8; ADDRESS_LEN] {
         let mut out = [0u8; ADDRESS_LEN];
-        let (d, rest) = out.split_at_mut(DIVERSIFIER_LEN);
+        out[0] = ADDRESS_WIRE_VERSION;
+        let (d, rest) = out[1..].split_at_mut(DIVERSIFIER_LEN);
         let (pk, ek) = rest.split_at_mut(ENCODED_LEN);
         d.copy_from_slice(self.diversifier.as_bytes());
         pk.copy_from_slice(&self.pk_d.to_bytes());
@@ -130,12 +131,21 @@ impl KryptosAddress {
     /// Parses the raw encoding, validating both parts.
     ///
     /// # Errors
-    /// Fails on wrong length, invalid diversifier, or invalid key encoding.
+    /// Fails on wrong length, unsupported version, invalid diversifier, or
+    /// invalid key encoding.
     pub fn from_bytes(bytes: &[u8]) -> Result<Self> {
+        if bytes.len() == ADDRESS_LEN - 1 {
+            return Err(Error::InvalidAddress(
+                "unversioned address format is unsupported".into(),
+            ));
+        }
         let raw: &[u8; ADDRESS_LEN] = bytes
             .try_into()
             .map_err(|_| Error::InvalidAddress("wrong length".into()))?;
-        let (d, rest) = raw.split_at(DIVERSIFIER_LEN);
+        if raw[0] != ADDRESS_WIRE_VERSION {
+            return Err(Error::InvalidAddress("unsupported address version".into()));
+        }
+        let (d, rest) = raw[1..].split_at(DIVERSIFIER_LEN);
         let (pk, ek) = rest.split_at(ENCODED_LEN);
         let diversifier = Diversifier::from_bytes(array_from(d)?);
         diversifier.base()?;
@@ -157,11 +167,17 @@ impl KryptosAddress {
     /// Parses the prefixed, lowercase, network-bound hexadecimal address form.
     ///
     /// # Errors
-    /// Fails on wrong length, invalid hex, wrong network, checksum, diversifier, or key.
+    /// Fails on wrong length, unsupported version, invalid hex, wrong network,
+    /// checksum, diversifier, or key.
     pub fn decode(text: &str, network: Network) -> Result<Self> {
         let text = text
             .strip_prefix(network.prefix())
             .ok_or_else(|| Error::InvalidAddress("wrong network prefix".into()))?;
+        if text.len() == (ADDRESS_LEN - 1 + CHECKSUM_LEN) * 2 {
+            return Err(Error::InvalidAddress(
+                "unversioned address format is unsupported".into(),
+            ));
+        }
         if text.len() != (ADDRESS_LEN + CHECKSUM_LEN) * 2 {
             return Err(Error::InvalidAddress("wrong length".into()));
         }
@@ -252,8 +268,11 @@ mod tests {
     fn raw_encoding_contains_both_ownership_parts_and_the_encryption_key() {
         let addr = address(27);
         let raw = addr.to_bytes();
-        assert_eq!(ADDRESS_LEN, 11 + 32 + KEM_ENCAPSULATION_KEY_LEN);
-        let (diversifier, rest) = raw.split_at(DIVERSIFIER_LEN);
+        // Lock the active wire size: version byte, 11-byte diversifier,
+        // 32-byte Pallas key, and 1,184-byte ML-KEM-768 encapsulation key.
+        assert_eq!(ADDRESS_LEN, 1228);
+        assert_eq!(raw[0], ADDRESS_WIRE_VERSION);
+        let (diversifier, rest) = raw[1..].split_at(DIVERSIFIER_LEN);
         let (pk_d, kem_key) = rest.split_at(ENCODED_LEN);
         assert_eq!(diversifier, addr.diversifier().as_bytes());
         assert_eq!(pk_d, addr.pk_d().to_bytes());
@@ -271,7 +290,36 @@ mod tests {
     #[test]
     fn raw_encoding_rejects_wrong_length_and_garbage() {
         assert!(KryptosAddress::from_bytes(&[0u8; ADDRESS_LEN - 1]).is_err());
-        assert!(KryptosAddress::from_bytes(&[0xFF; ADDRESS_LEN]).is_err());
+        let mut garbage = [0xFF; ADDRESS_LEN];
+        garbage[0] = ADDRESS_WIRE_VERSION;
+        assert!(KryptosAddress::from_bytes(&garbage).is_err());
+    }
+
+    #[test]
+    fn raw_encoding_rejects_unversioned_and_unknown_versions() {
+        let address = address(34);
+        let raw = address.to_bytes();
+        assert!(KryptosAddress::from_bytes(&raw[1..]).is_err());
+
+        let mut unknown = raw;
+        unknown[0] = ADDRESS_WIRE_VERSION + 1;
+        assert_eq!(
+            KryptosAddress::from_bytes(&unknown),
+            Err(Error::InvalidAddress("unsupported address version".into()))
+        );
+    }
+
+    #[test]
+    fn raw_encoding_rejects_noncanonical_kem_key_with_valid_ownership_fields() {
+        let address = address(33);
+        let mut raw = address.to_bytes();
+        let kem_start = 1 + DIVERSIFIER_LEN + ENCODED_LEN;
+
+        // Encode q=3329 in the first 12-bit polynomial coefficient.
+        raw[kem_start] = 3329u16 as u8;
+        raw[kem_start + 1] = (raw[kem_start + 1] & 0xf0) | ((3329u16 >> 8) as u8);
+
+        assert!(KryptosAddress::from_bytes(&raw).is_err());
     }
 
     #[test]
@@ -294,6 +342,37 @@ mod tests {
             Ok(addr.clone())
         );
         assert_eq!(KryptosAddress::decode(&test, Network::Testnet), Ok(addr));
+    }
+
+    #[test]
+    fn text_checksum_covers_the_wire_version_byte() {
+        let address = address(36);
+        let mut encoded = address.encode(Network::Mainnet);
+        let version_start = Network::Mainnet.prefix().len();
+        encoded.replace_range(version_start..version_start + 2, "02");
+
+        assert_eq!(
+            KryptosAddress::decode(&encoded, Network::Mainnet),
+            Err(Error::InvalidAddress("checksum mismatch".into()))
+        );
+    }
+
+    #[test]
+    fn text_decoder_rejects_unversioned_addresses() {
+        let address = address(35);
+        let raw = address.to_bytes();
+        let unversioned = &raw[1..];
+        let checksum = blake2b_short(ADDRESS_CHECKSUM, &[&[Network::Mainnet.tag()], unversioned]);
+        let mut payload = unversioned.to_vec();
+        payload.extend_from_slice(&checksum[..CHECKSUM_LEN]);
+        let text = format!("{}{}", Network::Mainnet.prefix(), hex_encode(&payload));
+
+        assert_eq!(
+            KryptosAddress::decode(&text, Network::Mainnet),
+            Err(Error::InvalidAddress(
+                "unversioned address format is unsupported".into()
+            ))
+        );
     }
 
     #[test]
@@ -322,25 +401,24 @@ mod tests {
     #[test]
     fn decoder_rejects_uppercase_hex_addresses() {
         let address = address(32);
-        let uppercase = address.encode(Network::Mainnet).to_uppercase();
-        assert!(KryptosAddress::decode(&uppercase, Network::Mainnet).is_err());
-    }
+        for network in [Network::Mainnet, Network::Testnet] {
+            let lowercase = address.encode(network);
+            let (prefix, payload) = lowercase.split_at(network.prefix().len());
+            let letter = payload
+                .chars()
+                .find(char::is_ascii_lowercase)
+                .expect("test address contains hexadecimal letters");
+            let mixed_payload =
+                payload.replacen(letter, &letter.to_ascii_uppercase().to_string(), 1);
 
-    #[test]
-    fn decoder_rejects_colon_delimited_address_text() {
-        let address = address(32);
-        let raw = address.to_bytes();
-        let diversifier = raw[..DIVERSIFIER_LEN]
-            .iter()
-            .map(|byte| format!("{byte:02x}"))
-            .collect::<String>();
-        let pk_d = raw[DIVERSIFIER_LEN..]
-            .iter()
-            .map(|byte| format!("{byte:02x}"))
-            .collect::<String>();
-        let legacy = format!("{diversifier}:{pk_d}");
-        assert!(KryptosAddress::decode(&legacy, Network::Mainnet).is_err());
-        assert!(KryptosAddress::decode(&legacy, Network::Testnet).is_err());
+            for invalid in [
+                lowercase.to_ascii_uppercase(),
+                format!("{prefix}{}", payload.to_ascii_uppercase()),
+                format!("{prefix}{mixed_payload}"),
+            ] {
+                assert!(KryptosAddress::decode(&invalid, network).is_err());
+            }
+        }
     }
 
     #[test]

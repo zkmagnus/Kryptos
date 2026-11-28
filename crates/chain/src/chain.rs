@@ -58,7 +58,7 @@ pub struct Chain {
     /// across every clone, beyond individual database transactions.
     write_lock: Arc<Mutex<()>>,
     params: ChainParams,
-    pow: RandomXPow,
+    pow: Arc<RandomXPow>,
     vk: Arc<VerifyingKey>,
     chain_id: [u8; 32],
     rules_digest: [u8; 32],
@@ -71,6 +71,9 @@ impl Chain {
     /// Fails on invalid issuance parameters, a storage error, or a store
     /// holding a different genesis.
     pub fn new(store: Store, params: ChainParams, vk: VerifyingKey) -> Result<Self> {
+        if !params.randomx_key_rotation_is_well_formed() {
+            return Err(Error::InvalidBlock("invalid RandomX key rotation interval"));
+        }
         let (expected, tree) = genesis_with_tree(&params);
         let digest = rules_digest(&params, &vk);
         let snapshot_tip = store.snapshot_base()?;
@@ -140,7 +143,7 @@ impl Chain {
             store,
             write_lock: Arc::new(Mutex::new(())),
             params,
-            pow: RandomXPow::new(params.randomx_key)?,
+            pow: Arc::new(RandomXPow::new(params.randomx_key)?),
             vk: Arc::new(vk),
             chain_id: *expected.hash().as_bytes(),
             rules_digest: digest,
@@ -676,6 +679,8 @@ fn rules_digest_with_fee_rate(
             .to_le_bytes(),
     );
     w.put(params.randomx_key);
+    w.put(b"kryptos-randomx-epoch-key-v1");
+    w.put(&params.randomx_key_rotation_interval.to_le_bytes());
     w.put(&params.pow_limit.to_compact().to_le_bytes());
     // Only written when set, so a network that never changed its limit
     // keeps the digest its stores were stamped with.
@@ -913,6 +918,11 @@ mod tests {
             ..base
         };
         assert_ne!(rules_digest(&base, &vk), rules_digest(&scheduled, &vk));
+        let rotated = ChainParams {
+            randomx_key_rotation_interval: 100,
+            ..base
+        };
+        assert_ne!(rules_digest(&base, &vk), rules_digest(&rotated, &vk));
         let other_limit = ChainParams {
             max_reorg_depth: base.max_reorg_depth + 1,
             ..base

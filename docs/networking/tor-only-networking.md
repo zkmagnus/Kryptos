@@ -77,20 +77,17 @@ backoff; it does not select another backend.
 An online node using embedded Tor also withholds mining templates until both its
 Tor client and onion service are ready. Losing readiness cancels active local
 mining work and prevents local miner results from being accepted while mining is
-blocked. Normal online mining also requires authenticated outbound peers,
+blocked. Online mining requires at least one authenticated valid peer,
 completion of the initial header/body synchronization check, and a stable ready
 period before resuming. The defaults are one outbound peer and five seconds of
 stable readiness; `--mining-min-peers` and `--mining-ready-secs` configure them.
-An explicitly offline embedded node can still mine without Tor.
-
-For the first node of an intentionally bootstrapped chain, `--bootstrap-mining`
-bypasses the outbound-peer requirement while retaining Tor readiness and sync
-checks for connected peers. A ready onion service alone does not establish that
-the node has synchronized with another chain. Configure peers with `--seed`,
-`--addnode` or `--connect` when joining an existing network; there are no built-in
-seed peers. See [mining readiness](../guides/mining-readiness.md). Standalone commands such
-as `balance` use their own Tor client, whose readiness is independent of the
-mining node's service.
+An explicitly offline embedded node can still mine without Tor. A ready onion
+service alone does not establish that the node has synchronized with another
+chain. Configure peers with `--seed`,
+`--addnode` or `--connect`; there are no built-in seed peers. See [mining
+readiness](../guides/mining-readiness.md). Standalone commands such as `balance`
+use their own Tor client, whose readiness is independent of the mining node's
+service.
 
 Arti can initially report service state `Shutdown` before its service tasks start.
 The supervisor treats that initial state as startup rather than immediately

@@ -6,7 +6,8 @@ use crypto::hash::{blake2b_short, PIN};
 use crypto::keys::{FullViewingKey, IncomingViewingKey, NullifierKey, SpendingKey};
 use protocol::address::KryptosAddress;
 use protocol::capsule::Capsule;
-use protocol::encryption::PreparedIvk;
+use protocol::encryption::{MaskedCapsule, PreparedIvk};
+use subtle::ConstantTimeLess;
 
 use crate::{Error, Result};
 
@@ -21,8 +22,8 @@ struct ScanCandidate {
 }
 
 /// Receiver keys for an explicit half-open range of address indices.
-/// Construct once and reuse across blocks; each action tries the keys whose
-/// birthdays have been reached.
+/// Construct once and reuse across blocks. Each action tries every configured
+/// key; birthday eligibility masks acceptance without skipping a key trial.
 pub struct ScanKeys {
     candidates: Vec<ScanCandidate>,
     fingerprint: [u8; 32],
@@ -90,23 +91,22 @@ impl ScanKeys {
         }
     }
 
-    /// A match never shortens the candidate loop. The supplied operation must
-    /// authenticate/reconstruct the commitment before returning a capsule.
+    /// Every configured candidate is tried, regardless of its birthday or a
+    /// previous match. Validity and birthday eligibility mask selection of the
+    /// result, without ownership-dependent branches in this loop.
     pub(crate) fn trial_decrypt(
         &self,
         height: u32,
-        mut decrypt: impl FnMut(&PreparedIvk, &ReceiverKey) -> protocol::Result<Capsule>,
-    ) -> Option<(Capsule, bool)> {
-        let mut found = None;
+        fallback: &MaskedCapsule,
+        mut decrypt: impl FnMut(&PreparedIvk, &ReceiverKey) -> MaskedCapsule,
+    ) -> MaskedCapsule {
+        let mut selected = fallback.clone();
         for candidate in &self.candidates {
-            if height < candidate.birthday_height {
-                continue;
-            }
-            if let Ok(capsule) = decrypt(&candidate.ivk, &candidate.receiver_key) {
-                found = Some((capsule, false));
-            }
+            let trial = std::hint::black_box(decrypt(&candidate.ivk, &candidate.receiver_key));
+            let active = !height.ct_lt(&candidate.birthday_height);
+            selected.conditional_assign(&trial, active);
         }
-        found
+        selected
     }
 }
 
@@ -118,7 +118,7 @@ impl core::fmt::Debug for ScanKeys {
 
 /// The keys a wallet uses, derived once.
 pub struct WalletKeys {
-    spending: SpendingKey,
+    spending: Option<SpendingKey>,
     fvk: FullViewingKey,
     ivk: IncomingViewingKey,
 }
@@ -132,15 +132,33 @@ impl WalletKeys {
         let fvk = FullViewingKey::derive(&sk)?;
         let ivk = fvk.incoming_viewing_key()?;
         Ok(Self {
-            spending: sk,
+            spending: Some(sk),
+            fvk,
+            ivk,
+        })
+    }
+
+    /// Builds watch-only keys from a full viewing key.
+    ///
+    /// # Errors
+    /// Fails if the viewing key derives a degenerate incoming key.
+    pub fn from_full_viewing_key(fvk: FullViewingKey) -> Result<Self> {
+        let ivk = fvk.incoming_viewing_key()?;
+        Ok(Self {
+            spending: None,
             fvk,
             ivk,
         })
     }
 
     /// The spending key.
-    pub fn spending_key(&self) -> &SpendingKey {
-        &self.spending
+    pub fn spending_key(&self) -> Option<&SpendingKey> {
+        self.spending.as_ref()
+    }
+
+    /// Whether these keys can authorize a spend.
+    pub fn can_spend(&self) -> bool {
+        self.spending.is_some()
     }
 
     /// The full viewing key, without spend-authorizing capability.
@@ -269,5 +287,76 @@ mod tests {
         assert!(scan.check_wallet(&keys).is_ok());
         assert!(matches!(scan.check_wallet(&other), Err(Error::WrongWallet)));
         assert_eq!(format!("{scan:?}"), "ScanKeys(<redacted>)");
+    }
+
+    #[test]
+    fn every_candidate_runs_and_birthdays_only_mask_selection() {
+        use crypto::encryption::ReceiverKey;
+        use protocol::amount::RawCoin;
+        use protocol::capsule::{RandomSeed, Rho};
+        use protocol::encryption::encrypt_capsule;
+
+        let mut rng = ChaCha20Rng::seed_from_u64(193);
+        let keys = WalletKeys::from_spending_key(SpendingKey::random(&mut rng)).unwrap();
+        let address = keys.default_address().unwrap();
+        let prepared =
+            PreparedIvk::new(keys.incoming_viewing_key(), *address.diversifier()).unwrap();
+        let (receiver_key, _): (ReceiverKey, _) = keys
+            .full_viewing_key()
+            .receiver_key_for_diversifier(address.diversifier());
+        let rho = Rho::from_base(crypto::pallas::Base::from(37u64));
+        let fallback_capsule = Capsule::new(
+            *address.diversifier(),
+            *address.pk_d(),
+            RawCoin::ZERO,
+            Rho::from_base(crypto::pallas::Base::from(0u64)),
+            RandomSeed::from_bytes([0; 32]),
+        );
+        let fallback = MaskedCapsule::new_fallback(fallback_capsule);
+        let fixtures = [11, 22, 33].map(|value| {
+            let capsule = Capsule::new(
+                *address.diversifier(),
+                *address.pk_d(),
+                RawCoin::from_raw(value).unwrap(),
+                rho,
+                RandomSeed::random(&mut rng),
+            );
+            let encrypted = encrypt_capsule(&capsule, address.kem_key(), &mut rng).unwrap();
+            (encrypted, capsule.cmx().unwrap())
+        });
+        let mut scan = ScanKeys::new(&keys, 0, 3).unwrap();
+        scan.set_birthdays(&[5, 8, 100]);
+
+        for (height, expected_value) in [(0, 0), (7, 11), (8, 22), (100, 33)] {
+            let mut calls = 0;
+            let selected = scan.trial_decrypt(height, &fallback, |_, _| {
+                // Synthetic valid results isolate aggregation from key matching.
+                let (encrypted, cmx) = &fixtures[calls];
+                calls += 1;
+                prepared.trial_decrypt_capsule(&receiver_key, encrypted, rho, cmx)
+            });
+            assert_eq!(calls, scan.candidate_count());
+            let nullifier = selected.nullifier(keys.nullifier_key());
+            let (capsule, valid) = selected.into_parts();
+            assert_eq!(bool::from(valid), expected_value != 0);
+            assert_eq!(capsule.value().raw(), expected_value);
+            assert_eq!(nullifier, capsule.nullifier(keys.nullifier_key()).unwrap());
+        }
+
+        let mut calls = 0;
+        let rejected = scan.trial_decrypt(100, &fallback, |_, _| {
+            calls += 1;
+            fallback.clone()
+        });
+        assert_eq!(calls, scan.candidate_count());
+        assert!(!bool::from(rejected.into_parts().1));
+
+        let empty = ScanKeys::new(&keys, 0, 0).unwrap();
+        let selected = empty.trial_decrypt(100, &fallback, |_, _| {
+            panic!("an empty context must not invoke the trial callback")
+        });
+        let (capsule, valid) = selected.into_parts();
+        assert!(!bool::from(valid));
+        assert_eq!(capsule.value(), RawCoin::ZERO);
     }
 }

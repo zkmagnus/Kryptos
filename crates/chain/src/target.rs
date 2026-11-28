@@ -15,7 +15,13 @@ use protocol::block::BlockHash;
 mod u256 {
     // Generated arithmetic; newer compilers deprecate the `max_value` the
     // macro expands to.
-    #![allow(missing_docs, deprecated, clippy::all, clippy::pedantic)]
+    #![allow(
+        missing_docs,
+        deprecated,
+        semicolon_in_expressions_from_non_local_macros,
+        clippy::all,
+        clippy::pedantic
+    )]
     uint::construct_uint! {
         /// A 256-bit unsigned integer.
         pub struct U256(4);
@@ -50,7 +56,9 @@ impl ChainWork {
 
     /// Encodes the fixed-width big-endian database representation.
     pub fn to_be_bytes(self) -> [u8; 32] {
-        self.0.to_big_endian()
+        let mut bytes = [0; 32];
+        self.0.to_big_endian(&mut bytes);
+        bytes
     }
 
     /// Adds validated work without wrapping.

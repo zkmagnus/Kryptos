@@ -34,11 +34,11 @@ impl FieldElement {
 
     // A fast modular reduction for small numbers `x < 2*q`
     fn small_reduce(x: u16) -> u16 {
-        if x < Self::Q {
-            x
-        } else {
-            x - Self::Q
-        }
+        // Since x < 2*q < 2^15, the high bit of x - q records underflow.
+        // Add q back with a mask rather than branching on the coefficient.
+        let reduced = x.wrapping_sub(Self::Q);
+        let underflow_mask = 0u16.wrapping_sub(reduced >> 15);
+        reduced.wrapping_add(Self::Q & underflow_mask)
     }
 
     fn barrett_reduce(x: u32) -> u16 {
@@ -137,15 +137,28 @@ impl Mul<&Polynomial> for FieldElement {
 impl Polynomial {
     // Algorithm 7. SamplePolyCBD_eta(B)
     //
-    // To avoid all the bitwise manipulation in the algorithm as written, we reuse the logic in
-    // ByteDecode.  We decode the PRF output into integers with eta bits, then use
-    // `count_ones` to perform the summation described in the algorithm.
+    // Decode each pair of eta-bit strings, then count their bits with a fixed
+    // number of operations. The PRF output is secret, so it must not select a
+    // lookup-table entry or control the loop bounds.
     pub fn sample_cbd<Eta>(B: &PrfOutput<Eta>) -> Self
     where
         Eta: CbdSamplingSize,
     {
         let vals: Polynomial = Encode::<Eta::SampleSize>::decode(B);
-        Self(vals.0.iter().map(|val| Eta::ONES[val.0 as usize]).collect())
+        Self(
+            vals.0
+                .iter()
+                .map(|val| {
+                    let mut a = 0u16;
+                    let mut b = 0u16;
+                    for bit in 0..Eta::USIZE {
+                        a += (val.0 >> bit) & 1;
+                        b += (val.0 >> (bit + Eta::USIZE)) & 1;
+                    }
+                    FieldElement(FieldElement::small_reduce(a + FieldElement::Q - b))
+                })
+                .collect(),
+        )
     }
 }
 
@@ -510,7 +523,35 @@ impl<K: ArraySize> NttMatrix<K> {
 mod test {
     use super::*;
     use crate::util::Flatten;
-    use hybrid_array::typenum::{U2, U3, U8};
+    use hybrid_array::typenum::{Unsigned, U2, U3, U8};
+
+    #[test]
+    #[allow(clippy::integer_division_remainder_used)]
+    fn small_reduce_matches_modulo_over_its_full_domain() {
+        for x in 0..2 * FieldElement::Q {
+            assert_eq!(FieldElement::small_reduce(x), x % FieldElement::Q);
+        }
+    }
+
+    fn check_cbd_samples<Eta: CbdSamplingSize>() {
+        let domain_size = 1 << Eta::SampleSize::USIZE;
+        let inputs = Polynomial(Array::from_fn(|i| {
+            FieldElement((i % domain_size).try_into().unwrap())
+        }));
+        let encoded = <Polynomial as Encode<Eta::SampleSize>>::encode(&inputs);
+        let samples = Polynomial::sample_cbd::<Eta>(&encoded);
+        for (input, sample) in inputs.0.iter().zip(samples.0.iter()) {
+            // The former implementation used this table directly. Exercise
+            // every possible input to verify the hardened path is identical.
+            assert_eq!(*sample, Eta::ONES[usize::from(input.0)]);
+        }
+    }
+
+    #[test]
+    fn cbd_sampling_matches_every_eta2_and_eta3_table_entry() {
+        check_cbd_samples::<U2>();
+        check_cbd_samples::<U3>();
+    }
 
     // Multiplication in R_q, modulo X^256 + 1
     impl Mul<&Polynomial> for &Polynomial {

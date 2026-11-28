@@ -8,13 +8,13 @@ use std::time::Duration;
 
 use crypto::encoding::from_hex;
 use crypto::keys::SpendingKey;
+use kryptos_cli::cli::sync_wallet;
 use p2p::transport::TorNetwork;
 use protocol::block::BlockHash;
 use protocol::bytes::Encodable;
 use protocol::compact::CompactBlock;
 use rand::SeedableRng;
 use rand_chacha::ChaCha20Rng;
-use kryptos_cli::cli::sync_wallet;
 use runtime::config::Config;
 use runtime::node::spawn;
 use runtime::rpc::{Client, Control, Token};

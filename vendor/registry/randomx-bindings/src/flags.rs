@@ -37,10 +37,9 @@ bitflags! {
 impl Default for RandomxFlags {
     /// Get the recommended flags to use on the current machine.
     ///
-    /// Does not include any of the following flags:
-    ///   * LARGEPAGES
-    ///   * JIT
-    ///   * SECURE
+    /// Detects supported JIT, hardware AES, and Argon2 optimizations through
+    /// `randomx_get_flags()`. The native library may also require SECURE.
+    /// FULLMEM and LARGEPAGES are caller-selected options and are not included.
     fn default() -> RandomxFlags {
         // Explode if bits do not match up.
         unsafe { RandomxFlags::from_bits(randomx_get_flags()).unwrap() }

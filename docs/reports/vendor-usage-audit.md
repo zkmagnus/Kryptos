@@ -60,7 +60,7 @@ IDs and complete resolve graph exactly matched the original metadata. The origin
 vendor directory remained intact. This demonstrates dependency-resolution equivalence;
 a compile/test run after an actual cleanup remains the final build check.
 
-Keep the active RandomX path patch and the locally patched bindgen source. Keep
+Keep the active RandomX path patch. Keep
 locked Windows/macOS/WASI/wasm/Redox dependencies and transitive `socket2`, even
 when the current Linux build does not compile them. `blake2` in the candidate list
 is a different package from the active `blake2b_simd` used by cryptography.

@@ -23,6 +23,7 @@ use ml_kem::{
 };
 use pasta_curves::pallas;
 use rand_core::{CryptoRng, OsRng, RngCore};
+use subtle::{Choice, ConstantTimeEq};
 use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 
 use crate::curve::is_identity;
@@ -99,24 +100,15 @@ impl TransmissionKey {
         let bytes: &[u8; KEM_ENCAPSULATION_KEY_LEN] = bytes
             .try_into()
             .map_err(|_| Error::InvalidDerivation("ML-KEM encapsulation key length"))?;
-        // ML-KEM-768 encodes three 256-coefficient polynomials in the first
-        // 1152 bytes, with each coefficient represented as an unsigned 12-bit
-        // integer. FIPS 203 requires every decoded coefficient to be < q.
-        if bytes[..KEM_ENCAPSULATION_KEY_LEN - KEM_SHARED_SECRET_LEN]
-            .chunks_exact(3)
-            .any(|chunk| {
-                let c0 = u16::from(chunk[0]) | (u16::from(chunk[1] & 0x0f) << 8);
-                let c1 = u16::from(chunk[1] >> 4) | (u16::from(chunk[2]) << 4);
-                c0 >= 3329 || c1 >= 3329
-            })
-        {
+        let key = ml_kem::kem::EncapsulationKey::<MlKem768Params>::from_bytes(bytes.into());
+        // Decode-then-encode rejects coefficients outside FIPS 203's canonical
+        // range: decoding reduces them, so their re-encoding differs.
+        if key.as_bytes().as_slice() != bytes {
             return Err(Error::InvalidDerivation(
                 "non-canonical ML-KEM encapsulation key",
             ));
         }
-        Ok(Self(
-            ml_kem::kem::EncapsulationKey::<MlKem768Params>::from_bytes(bytes.into()),
-        ))
+        Ok(Self(key))
     }
 
     /// Encapsulates a fresh shared secret to this key.
@@ -514,6 +506,59 @@ impl SymmetricKey {
             .map_err(|_| Error::DecryptionFailed)
     }
 
+    /// Decrypts a fixed-size ciphertext and returns an authentication mask.
+    ///
+    /// This low-level scanner primitive performs the same decryption and tag
+    /// calculation whether authentication succeeds or fails. It recomputes the
+    /// tag with the existing AEAD implementation and compares it in constant
+    /// time, without allocating a plaintext buffer on the heap.
+    ///
+    /// The returned plaintext is **untrusted** until the mask is combined with
+    /// every required protocol check. Callers must not branch on or expose it
+    /// before masked trial selection is complete. General callers should use
+    /// [`Self::decrypt`], which only returns authenticated plaintext.
+    ///
+    /// This does not establish whole-scanner or hardware-independent
+    /// constant-time execution.
+    ///
+    /// # Panics
+    /// Panics if the public buffer length exceeds the cipher's message limit.
+    pub fn decrypt_trial<const N: usize>(
+        &self,
+        ciphertext: &[u8; N],
+        tag: &[u8; TAG_LEN],
+    ) -> (Zeroizing<[u8; N]>, Choice) {
+        let plaintext = self.decrypt_lead_fixed(ciphertext);
+        let mut reencrypted = Zeroizing::new(*plaintext);
+        // Re-encryption reconstructs the supplied ciphertext for every key.
+        // The AEAD's only failure condition here concerns the public length.
+        let mut expected_tag = self
+            .cipher()
+            .encrypt_in_place_detached(&zero_nonce(), b"", reencrypted.as_mut())
+            .expect("fixed trial length is within the AEAD message limit");
+        let authenticated = expected_tag.as_slice().ct_eq(tag);
+        expected_tag.as_mut_slice().zeroize();
+        (plaintext, authenticated)
+    }
+
+    /// Decrypts a fixed-size ciphertext fragment without authenticating it.
+    ///
+    /// The buffer is always decrypted into a fixed-size, zeroizing allocation
+    /// on the stack. Callers must authenticate or check the protocol commitment
+    /// before accepting or exposing any plaintext, as for [`Self::decrypt_lead`].
+    ///
+    /// # Panics
+    /// Panics if the public buffer length exceeds the cipher's message limit.
+    #[must_use]
+    pub fn decrypt_lead_fixed<const N: usize>(&self, lead: &[u8; N]) -> Zeroizing<[u8; N]> {
+        let mut cipher = ChaCha20::new(Key::from_slice(&self.0), &Nonce::default());
+        // Block zero holds the Poly1305 key; payload starts at block one.
+        cipher.seek(64u32);
+        let mut out = Zeroizing::new(*lead);
+        cipher.apply_keystream(out.as_mut());
+        out
+    }
+
     /// Decrypts a leading fragment of a ciphertext without the
     /// authentication tag, for compact-block detection.
     ///
@@ -616,6 +661,64 @@ mod tests {
             let recovered = key.decrypt_lead(&ciphertext[..lead]);
             assert_eq!(recovered, &plaintext[..lead], "lead {lead}");
         }
+    }
+
+    fn check_fixed_trial<const N: usize>() {
+        // Public synthetic material only; never use these repeated test keys.
+        let key = SymmetricKey::random(&mut ChaCha20Rng::seed_from_u64(21));
+        let wrong_key = SymmetricKey::random(&mut ChaCha20Rng::seed_from_u64(22));
+        let plaintext: [u8; N] = core::array::from_fn(|i| (i % 251) as u8);
+        let ciphertext = key.encrypt(&plaintext);
+        let payload: [u8; N] = ciphertext[..N].try_into().unwrap();
+        let tag: [u8; TAG_LEN] = ciphertext[N..].try_into().unwrap();
+
+        assert_eq!(*key.decrypt_lead_fixed(&payload), plaintext);
+        let (recovered, authenticated) = key.decrypt_trial(&payload, &tag);
+        assert!(bool::from(authenticated));
+        assert_eq!(*recovered, plaintext);
+        assert_eq!(key.decrypt(&ciphertext).unwrap(), plaintext);
+
+        let (_, wrong_key_mask) = wrong_key.decrypt_trial(&payload, &tag);
+        assert!(!bool::from(wrong_key_mask));
+
+        for position in 0..TAG_LEN {
+            let mut changed_tag = tag;
+            changed_tag[position] ^= 1;
+            let (untrusted, authenticated) = key.decrypt_trial(&payload, &changed_tag);
+            assert!(!bool::from(authenticated));
+            // Failed authentication does not skip payload decryption. Only
+            // masked protocol selection may use these untrusted bytes.
+            assert_eq!(*untrusted, plaintext);
+            let mut changed = ciphertext.clone();
+            changed[N + position] ^= 1;
+            assert_eq!(key.decrypt(&changed), Err(Error::DecryptionFailed));
+        }
+
+        for position in 0..N {
+            let mut changed = payload;
+            changed[position] ^= 1;
+            let (_, authenticated) = key.decrypt_trial(&changed, &tag);
+            assert!(!bool::from(authenticated));
+        }
+    }
+
+    #[test]
+    fn fixed_trials_match_aead_and_reject_tampering_at_block_boundaries() {
+        check_fixed_trial::<0>();
+        check_fixed_trial::<1>();
+        check_fixed_trial::<15>();
+        check_fixed_trial::<16>();
+        check_fixed_trial::<31>();
+        check_fixed_trial::<32>();
+        check_fixed_trial::<51>();
+        check_fixed_trial::<52>();
+        check_fixed_trial::<63>();
+        check_fixed_trial::<64>();
+        check_fixed_trial::<65>();
+        check_fixed_trial::<80>();
+        check_fixed_trial::<127>();
+        check_fixed_trial::<128>();
+        check_fixed_trial::<129>();
     }
 
     #[test]

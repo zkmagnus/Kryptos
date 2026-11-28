@@ -5,8 +5,10 @@ use protocol::block::Block;
 use protocol::bytes::{Encodable, Reader, Writer};
 use protocol::capsule::{Capsule, RandomSeed, Rho};
 use protocol::compact::CompactBlock;
+use protocol::encryption::MaskedCapsule;
 use protocol::nullifier::Nullifier;
 use protocol::transaction::{Transaction, TxId};
+use subtle::{Choice, ConstantTimeEq};
 
 use crate::keys::{ScanKeys, WalletKeys};
 use crate::Result;
@@ -120,10 +122,7 @@ pub struct BlockScan {
     pub spent: Vec<(Nullifier, Option<TxId>)>,
 }
 
-/// A valid capsule used for the nullifier computation on failed trial decryption.
-/// Receiver decryption itself always derives a recipient and commitment;
-/// both outcomes then compute a nullifier here. This balances cryptographic
-/// work, but allocations and persistence can still depend on ownership.
+/// A prevalidated fallback for masked selection when no candidate matches.
 struct StandIn {
     capsule: Capsule,
 }
@@ -141,17 +140,21 @@ impl StandIn {
             ),
         })
     }
+}
 
-    /// Computes one nullifier, regardless of whether trial decryption matched.
-    fn nullifier(&self, keys: &WalletKeys, capsule: Option<&Capsule>) -> Result<Nullifier> {
-        // The non-match result is discarded by the caller. Keep the work from
-        // being optimized away, including in builds with link-time optimization.
-        Ok(std::hint::black_box(
-            capsule
-                .unwrap_or(&self.capsule)
-                .nullifier(keys.nullifier_key())?,
-        ))
-    }
+/// One fixed detection slot per public output, including rejected/zero outputs.
+/// Materializing the owned-only result is a separate, explicitly variable-work
+/// release phase after all candidate trials for the block have completed.
+struct DetectionSlot {
+    capsule: OwnedCapsule,
+    keep: Choice,
+}
+
+fn release_owned(slots: Vec<DetectionSlot>) -> Vec<OwnedCapsule> {
+    slots
+        .into_iter()
+        .filter_map(|slot| bool::from(slot.keep).then_some(slot.capsule))
+        .collect()
 }
 
 /// Decrypts the outputs `block` appends to the tree with `keys`: `tree`
@@ -175,7 +178,8 @@ pub fn scan_block(
 }
 
 /// Scans a full block using a previously derived, explicit address range.
-/// Every candidate key active at this height is tried, including after a match.
+/// Every configured candidate is tried. Birthdays and validity mask result
+/// selection; owned-only allocation is deferred until detection is complete.
 ///
 /// # Errors
 /// Rejects a context for another wallet and propagates capsule/nullifier errors.
@@ -188,6 +192,11 @@ pub fn scan_block_with_keys(
 ) -> Result<BlockScan> {
     scan_keys.check_wallet(keys)?;
     let mut scan = BlockScan::default();
+    let output_count = tree
+        .iter()
+        .fold(0usize, |count, tx| count.saturating_add(tx.actions().len()));
+    let mut slots = Vec::with_capacity(output_count);
+    scan.leaves = Vec::with_capacity(output_count);
     for tx in block.transactions() {
         let txid = tx.txid();
         scan.spent.extend(
@@ -197,6 +206,7 @@ pub fn scan_block_with_keys(
         );
     }
     let stand_in = StandIn::new(keys)?;
+    let fallback = MaskedCapsule::new_fallback(stand_in.capsule.clone());
     for tx in tree {
         let txid = tx.txid();
         for action in tx.actions() {
@@ -205,29 +215,36 @@ pub fn scan_block_with_keys(
                 first_position.saturating_add(u64::try_from(scan.leaves.len()).unwrap_or(u64::MAX));
             scan.leaves.push(*body.cmx().inner());
             let rho = Rho::from_nullifier(body.nullifier())?;
-            let decrypted = scan_keys.trial_decrypt(block.header().height, |ivk, receiver_key| {
-                ivk.decrypt_capsule(receiver_key, body.encrypted_capsule(), rho, body.cmx())
-            });
-            let nullifier =
-                stand_in.nullifier(keys, decrypted.as_ref().map(|(capsule, _)| capsule))?;
-            let Some((capsule, legacy_address)) = decrypted else {
-                continue;
-            };
-            if capsule.value().raw() == 0 {
-                continue;
-            }
-            scan.found.push(OwnedCapsule {
-                capsule,
-                position,
-                nullifier,
-                height: block.header().height,
-                spent_at: None,
-                txid: Some(txid),
-                spent_by: None,
-                legacy_address,
+            let trial =
+                scan_keys.trial_decrypt(block.header().height, &fallback, |ivk, receiver_key| {
+                    ivk.trial_decrypt_capsule(
+                        receiver_key,
+                        body.encrypted_capsule(),
+                        rho,
+                        body.cmx(),
+                    )
+                });
+            let nullifier = std::hint::black_box(trial.nullifier(keys.nullifier_key()));
+            let (capsule, valid) = trial.into_parts();
+            let keep = valid & !capsule.value().raw().ct_eq(&0);
+            slots.push(DetectionSlot {
+                capsule: OwnedCapsule {
+                    capsule,
+                    position,
+                    nullifier,
+                    height: block.header().height,
+                    spent_at: None,
+                    txid: Some(txid),
+                    spent_by: None,
+                    legacy_address: false,
+                },
+                keep,
             });
         }
     }
+    // Intentional release boundary: result size and later wallet/database work
+    // reveal aggregate ownership. Do not move this filtering into detection.
+    scan.found = release_owned(slots);
     Ok(scan)
 }
 
@@ -250,7 +267,8 @@ pub fn scan_compact_block(
 }
 
 /// Scans a compact block using a previously derived address range. Every
-/// candidate must reconstruct and check the commitment before accepting a capsule.
+/// configured candidate must reconstruct and check the commitment. Owned-only
+/// result materialization is deferred until detection of the block is complete.
 ///
 /// # Errors
 /// Rejects a context for another wallet and propagates capsule/nullifier errors.
@@ -262,15 +280,19 @@ pub fn scan_compact_block_with_keys(
 ) -> Result<BlockScan> {
     scan_keys.check_wallet(keys)?;
     let mut scan = BlockScan::default();
+    let mut slots = Vec::with_capacity(block.actions.len());
+    scan.leaves = Vec::with_capacity(block.actions.len());
+    scan.spent = Vec::with_capacity(block.actions.len());
     let stand_in = StandIn::new(keys)?;
+    let fallback = MaskedCapsule::new_fallback(stand_in.capsule.clone());
     for action in &block.actions {
         let position =
             first_position.saturating_add(u64::try_from(scan.leaves.len()).unwrap_or(u64::MAX));
         scan.leaves.push(*action.cmx.inner());
         scan.spent.push((action.nullifier, None));
         let rho = Rho::from_nullifier(&action.nullifier)?;
-        let detected = scan_keys.trial_decrypt(block.height, |ivk, receiver_key| {
-            ivk.detect_capsule(
+        let trial = scan_keys.trial_decrypt(block.height, &fallback, |ivk, receiver_key| {
+            ivk.trial_detect_capsule(
                 receiver_key,
                 &action.kem_ciphertext,
                 &action.enc_lead,
@@ -278,24 +300,24 @@ pub fn scan_compact_block_with_keys(
                 &action.cmx,
             )
         });
-        let nullifier = stand_in.nullifier(keys, detected.as_ref().map(|(capsule, _)| capsule))?;
-        let Some((capsule, legacy_address)) = detected else {
-            continue;
-        };
-        if capsule.value().raw() == 0 {
-            continue;
-        }
-        scan.found.push(OwnedCapsule {
-            capsule,
-            position,
-            nullifier,
-            height: block.height,
-            spent_at: None,
-            txid: None,
-            spent_by: None,
-            legacy_address,
+        let nullifier = std::hint::black_box(trial.nullifier(keys.nullifier_key()));
+        let (capsule, valid) = trial.into_parts();
+        let keep = valid & !capsule.value().raw().ct_eq(&0);
+        slots.push(DetectionSlot {
+            capsule: OwnedCapsule {
+                capsule,
+                position,
+                nullifier,
+                height: block.height,
+                spent_at: None,
+                txid: None,
+                spent_by: None,
+                legacy_address: false,
+            },
+            keep,
         });
     }
+    scan.found = release_owned(slots);
     Ok(scan)
 }
 
@@ -348,7 +370,7 @@ mod tests {
             let cv = ValueCommitment::commit(0, &ValueCommitTrapdoor::random(&mut rng));
             let encrypted = encrypt_capsule(&capsule, address.kem_key(), &mut rng).unwrap();
             let rk = RandomizedSigningKey::new(
-                &SpendAuthorizingKey::derive(keys.spending_key()).unwrap(),
+                &SpendAuthorizingKey::derive(keys.spending_key().unwrap()).unwrap(),
                 &SpendAuthRandomizer::random(&mut rng),
             )
             .unwrap()
@@ -461,10 +483,13 @@ mod tests {
             WalletKeys::from_spending_key(SpendingKey::random(&mut ChaCha20Rng::seed_from_u64(1)))
                 .unwrap();
         let stand_in = StandIn::new(&keys).unwrap();
+        let trial = protocol::encryption::MaskedCapsule::new_fallback(stand_in.capsule.clone());
         assert_eq!(
-            stand_in.nullifier(&keys, None).unwrap(),
-            stand_in.capsule.nullifier(keys.nullifier_key()).unwrap(),
+            trial.nullifier(keys.nullifier_key()),
+            stand_in.capsule.nullifier(keys.nullifier_key()).unwrap()
         );
+        let (_, valid) = trial.into_parts();
+        assert!(!bool::from(valid));
         assert_eq!(stand_in.capsule.value().raw(), 0);
     }
 }

@@ -60,12 +60,12 @@ Audit source: locked vendor manifests/source and Cargo's resolved feature graph.
 | `ml-kem 0.2.3`, `sha3 0.10.9` | ML-KEM `std`, `deterministic`, and `zeroize`; SHA3 has an optional assembly feature | ML-KEM uses the locked portable arithmetic/SHA3 path; no optional assembly flag was added. | Benchmark actual full and compact trial decryption before considering another backend. Preserve secret handling and output bytes. |
 | `chacha20 0.9.1`, `chacha20poly1305 0.10.1`, `poly1305 0.8.0`, `aes 0.8.4` | ChaCha20 has x86 AVX2/SSE2 detection; AES has supported-target hardware detection and a software fallback; ChaCha's AArch64 NEON path is a separate forced configuration | Existing selection logic is used. No forced AVX2, AES, or NEON configuration was added. | Benchmark the current path; do not assume that a forced backend improves an entire wallet scan. |
 | `redb 4.4.0` | `std`; optional metrics and experimental APIs | Requires Rust 1.90. No CPU SIMD or general parallel execution feature is exposed. | Measure transaction count, cache behavior, serialization, and write batching rather than adding CPU flags. |
-| `randomx-bindings 0.1.4`, local `randomx-bindings-sys 0.1.5` | Vendored C++ uses x86 AES/SSSE3/AVX2 checks, ARM AES capability checks, and architecture-specific JIT assembly | Built by CMake and bindgen. Rust's `target-cpu` does not set CMake's `ARCH` option. | Keep runtime selection and published hash vectors. Verify native and portable build modes on each platform. |
+| `randomx-bindings 0.1.4`, local `randomx-bindings-sys 0.1.5` | Vendored C++ uses x86 AES/SSSE3/AVX2 checks, ARM AES capability checks, and architecture-specific JIT assembly | Built by CMake with manually maintained Rust FFI declarations. Rust's `target-cpu` does not set CMake's `ARCH` option. | Keep runtime selection and published hash vectors. Verify native and portable build modes on each platform. |
 | `ring 0.17.14` and `curve25519-dalek 4.1.3`, through Snow | Architecture-specific implementations; Dalek includes x86 vector-backend selection | Existing dependency backends are used for transport cryptography. Ring builds C/assembly. | Keep audited backend selection; include native build requirements and transport tests in the platform matrix. |
 
-RandomX needs CMake, C/C++, and libclang; Ring also builds native code. macOS
-needs Xcode CLT, CMake, and libclang; Windows MSVC needs Visual Studio C++ Build
-Tools, CMake, and LLVM/libclang. RandomX's script handles MSVC runtime linkage
+RandomX needs CMake and a C/C++ toolchain; Ring also builds native code. macOS
+needs Xcode CLT and CMake; Windows MSVC needs Visual Studio C++ Build Tools and
+CMake. RandomX's script handles MSVC runtime linkage
 and multi-configuration output directories. The configured CI matrix still
 needs actual Linux aarch64, macOS Intel/Apple Silicon, and Windows MSVC results;
 this Linux x86_64 session does not establish support on those platforms.

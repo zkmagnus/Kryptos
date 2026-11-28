@@ -10,7 +10,7 @@
 //! counterpart that could support non-hardened derivation.
 
 use subtle::{Choice, ConstantTimeEq};
-use zeroize::{Zeroize, ZeroizeOnDrop};
+use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 
 use crate::hash::{blake2b_wide, prf_expand, KRYPTOS_HD_MASTER, WIDE_OUTPUT_LEN};
 use crate::keys::{SpendingKey, SPENDING_KEY_LEN};
@@ -75,10 +75,8 @@ impl ExtendedSpendingKey {
         if !(MIN_SEED_LEN..=MAX_SEED_LEN).contains(&seed.len()) {
             return Err(Error::InvalidDerivation("seed length out of range"));
         }
-        Ok(Self::from_wide(
-            &blake2b_wide(KRYPTOS_HD_MASTER, &[seed]),
-            0,
-        ))
+        let wide = Zeroizing::new(blake2b_wide(KRYPTOS_HD_MASTER, &[seed]));
+        Ok(Self::from_wide(&wide, 0))
     }
 
     /// The hardened child at `index`.
@@ -90,14 +88,13 @@ impl ExtendedSpendingKey {
             .depth
             .checked_add(1)
             .ok_or(Error::InvalidDerivation("depth exhausted"))?;
-        let mut tag = Vec::with_capacity(1 + SPENDING_KEY_LEN + 4);
+        let mut tag = Zeroizing::new(Vec::with_capacity(1 + SPENDING_KEY_LEN + 4));
         tag.push(CHILD_TAG);
-        tag.extend_from_slice(&self.sk.to_bytes());
+        let spending_key = Zeroizing::new(self.sk.to_bytes());
+        tag.extend_from_slice(&spending_key[..]);
         tag.extend_from_slice(&index.raw().to_le_bytes());
-        Ok(Self::from_wide(
-            &prf_expand(&self.chain_code.0, &tag),
-            depth,
-        ))
+        let wide = Zeroizing::new(prf_expand(&self.chain_code.0, &tag));
+        Ok(Self::from_wide(&wide, depth))
     }
 
     /// Derives along `path`, one hardened child at a time.
@@ -134,13 +131,13 @@ impl ExtendedSpendingKey {
 
     fn from_wide(wide: &[u8; WIDE_OUTPUT_LEN], depth: u8) -> Self {
         let (sk, chain_code) = wide.split_at(SPENDING_KEY_LEN);
-        let mut sk_bytes = [0u8; SPENDING_KEY_LEN];
+        let mut sk_bytes = Zeroizing::new([0u8; SPENDING_KEY_LEN]);
         sk_bytes.copy_from_slice(sk);
-        let mut cc_bytes = [0u8; 32];
+        let mut cc_bytes = Zeroizing::new([0u8; 32]);
         cc_bytes.copy_from_slice(chain_code);
         Self {
-            sk: SpendingKey::from_bytes(sk_bytes),
-            chain_code: ChainCode(cc_bytes),
+            sk: SpendingKey::from_bytes(*sk_bytes),
+            chain_code: ChainCode(*cc_bytes),
             depth,
         }
     }

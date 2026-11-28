@@ -99,13 +99,27 @@ async fn wait_for_service(network: &TorNetwork) {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn mining_waits_for_tor_and_rejects_late_work_until_recovery() {
     let identity = NetAddr::TorV3([211; 32]);
+    let peer_identity = NetAddr::TorV3([212; 32]);
+    let (peer_network, peer_incoming) = test_support::network(peer_identity, &[DEFAULT_P2P_PORT]);
+    let peer = spawn_with_network(
+        Config {
+            offline: false,
+            p2p: true,
+            max_outbound: 0,
+            ..Config::test()
+        },
+        peer_network,
+        peer_incoming,
+    )
+    .await
+    .unwrap();
     let (network, incoming) = test_support::network(identity, &[DEFAULT_P2P_PORT]);
     test_support::set_ready(&network, false);
     let node = spawn_with_network(
         Config {
             offline: false,
             p2p: true,
-            bootstrap_mining: true,
+            connect: vec![peer_identity.endpoint(DEFAULT_P2P_PORT)],
             mining_ready_secs: 0,
             ..Config::test()
         },
@@ -180,6 +194,7 @@ async fn mining_waits_for_tor_and_rejects_late_work_until_recovery() {
         Response::Status { height: 1, hash: tip, mined: 1, .. } if tip == hash
     ));
     node.shutdown().await;
+    peer.shutdown().await;
 }
 
 async fn request_template(node: &Handle) -> Result<Template, NotReady> {

@@ -28,7 +28,7 @@ use pasta_curves::pallas;
 use rand_core::{CryptoRng, RngCore};
 use reddsa::orchard::SpendAuth;
 use reddsa::{SigningKey, VerificationKey};
-use subtle::{Choice, ConstantTimeEq};
+use subtle::{Choice, ConditionallySelectable, ConstantTimeEq};
 use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 
 use crate::curve::{base_to_scalar, diversified_base, extract_x, is_identity};
@@ -477,8 +477,10 @@ impl FullViewingKey {
 
     /// Derives the diversifier key, which maps indices to diversifiers.
     pub fn diversifier_key(&self) -> DiversifierKey {
-        let [rivk, ak, nk] = self.viewing_key_material();
-        DiversifierKey::from_bytes(blake2b_short(DK, &[&rivk, &ak, &nk]))
+        let material = Zeroizing::new(self.viewing_key_material());
+        let [rivk, ak, nk] = &*material;
+        let key = Zeroizing::new(blake2b_short(DK, &[rivk, ak, nk]));
+        DiversifierKey::from_bytes(*key)
     }
 
     /// Derives the version-2 diversifier key scoped to one chain.
@@ -581,6 +583,12 @@ impl Diversifier {
 /// `pk_d`: the public key part of a payment address.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct DiversifiedTransmissionKey(pallas::Point);
+
+impl ConditionallySelectable for DiversifiedTransmissionKey {
+    fn conditional_select(a: &Self, b: &Self, choice: Choice) -> Self {
+        Self(pallas::Point::conditional_select(&a.0, &b.0, choice))
+    }
+}
 
 impl DiversifiedTransmissionKey {
     /// Compressed encoding.

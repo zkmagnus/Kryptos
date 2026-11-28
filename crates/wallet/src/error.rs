@@ -22,6 +22,9 @@ pub enum Error {
     /// be overwritten.
     #[error("wallet file does not match this network or already exists")]
     WrongWallet,
+    /// The wallet has viewing authority but no spending key.
+    #[error("watch-only wallet has no spending authority")]
+    WatchOnly,
     /// The wallet encryption format is not supported by this build.
     #[error("wallet encryption format is not supported")]
     UnsupportedWalletEncryption,

@@ -16,6 +16,7 @@ thiserror.workspace = true
 rand_core = { workspace = true, features = ["getrandom"] }
 uint.workspace = true
 randomx-bindings.workspace = true
+self_cell.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true

@@ -7,10 +7,10 @@ No advisory is ignored and the CI audit still denies warnings.
 
 ## Source layout
 
-Registry packages live in the sibling repository at `../dependency/registry/`,
-including the locally patched bindgen source and its checksum. The RandomX path
-patch lives separately in `../dependency/patches/randomx-bindings-sys/`. Keep both
-groups when updating the independent dependency repository. Kryptos records the
+Registry packages live in the sibling repository at `../dependency/registry/`.
+The RandomX path patch lives at
+`../dependency/patches/randomx-bindings-sys/`. Keep both groups when updating the
+independent dependency repository. Kryptos records the
 reviewed source commit in `DEPENDENCY_REV`; run
 `python3 scripts/setup_dependencies.py --check` from the Kryptos root to verify
 the prepared snapshot offline. The setup script normalizes older flat snapshots
@@ -103,10 +103,10 @@ would require reviewing its additional LGPL dependencies and distribution terms.
 Arti's native TLS backend uses OpenSSL development headers/pkg-config on Linux
 and platform TLS on macOS/Windows. CI installs Linux native prerequisites. Keep
 runtime shared libraries available when packaging binaries. New registry sources
-are vendored alongside existing packages without overwriting locally patched
-RandomX or bindgen sources. A dependency update must refresh `Cargo.lock`, vendor
-sources/checksums and the package-license review together. Do not run a vendor
-replacement that discards existing local patches.
+are vendored alongside existing packages without overwriting the local RandomX
+patch. A dependency update must refresh `Cargo.lock`, vendor sources/checksums and
+the package-license review together. Do not run a vendor replacement that
+discards existing local patches.
 
 The migration's isolated API probe compiled successfully and workspace metadata
 resolved offline with an empty Cargo home, entirely from this repository. Final
@@ -181,14 +181,41 @@ This fresh online result supersedes the cached recheck for release status.
 The configured audit remains a release blocker. No dependencies, vendor sources,
 lockfile entries, or advisory exclusions were changed by this audit.
 
-## RandomX binding generation
+## RandomX C API declarations
 
-Keep bindgen 0.58.1 and enable only its `runtime` feature. The build script uses
-the Rust builder API and dynamic libclang, not bindgen's command-line parser,
-logging frontend, or PATH search for rustfmt. Disabling those default features
-removes clap 2, env_logger, ansi_term and atty from the lockfile. This closes
-`RUSTSEC-2021-0139`, `RUSTSEC-2024-0375` and `RUSTSEC-2021-0145` for this dependency
-graph without changing the generator version or native ABI.
+`randomx-bindings-sys` keeps only the C API declarations used by
+`randomx-bindings` in its Rust source. Its build script compiles the vendored
+RandomX C++ library with CMake and does not run bindgen. A normal build therefore
+needs a C/C++ toolchain and CMake, but no libclang. The old vendored bindgen crate
+and its dependency edges should remain absent from the root workspace lockfile.
+Remove registry sources only when no remaining package or enabled feature uses
+them; other dependencies may still carry optional bindgen support.
+
+### Shared RandomX dataset construction
+
+The vendored `randomx-bindings` wrapper has a local `RandomxDataset::from_cache`
+constructor so Fast Mode can reuse the process's initialized cache instead of
+allocating a second construction cache. The constructor divides native
+`randomx_init_dataset` calls into disjoint ranges and joins every initialization
+thread before returning the dataset. Spawn/join failures are returned as errors
+after all active writers finish; an incomplete dataset is never published.
+Range calculations use C's `unsigned long` type to match the native API on
+Windows as well as Unix. Zero initialization threads return an error.
+
+The wrapper's default-flag documentation also reflects the native
+`randomx_get_flags()` behavior: JIT is included when supported by the build,
+along with CPU-supported AES and Argon2 optimizations. Kryptos adds `FULL_MEM`
+to dataset and mining VM flags, and retries cache/dataset/VM allocations without
+`LARGE_PAGES` when necessary. The fallback retains the other flags. These wrapper
+changes do not modify the RandomX algorithm, key schedule, or hash outputs.
+
+Keep the hashes for edited wrapper files in
+`vendor/registry/randomx-bindings/.cargo-checksum.json` synchronized with their
+contents, preserving the upstream package archive checksum. Rebuild the wrapper
+after editing vendored sources; Cargo treats registry sources as immutable and
+may otherwise reuse a cached build. Validate item-range coverage and published
+vectors, plus the shared-memory, fallback, and worker-lifetime regressions in
+the [RandomX mining guide](../guides/randomx-mining.md).
 
 ## RedDSA feature selection
 
@@ -208,8 +235,11 @@ remain unchanged.
 
 ## Verification
 
-Check generated RandomX binding declarations against the previous output,
-build the native dependency, and verify a published RandomX hash vector. Run
+Review the manually maintained RandomX declarations against
+`randomx/src/randomx.h` whenever the C API or wrapper changes, build the native
+dependency, and verify the published RandomX hash vectors. The
+`pow::tests::manual_ffi_matches_the_published_randomx_vectors` regression test
+exercises the Rust declarations together with the native library. Run
 the crypto tests to cover signatures, malformed inputs, batching and basepoints,
 then run the workspace checks with the committed lockfile. Run `cargo audit
 --deny warnings` against a freshly fetched advisory database, including yanked
@@ -217,19 +247,14 @@ release checks. A no-fetch cached check is useful during development but does
 not replace that final online audit.
 
 The feature-only update passed `cargo check -p crypto -p chain --all-targets
---offline` on Rust 1.90.0. Generated RandomX FFI declarations match the previous
-output; differences are formatting/trailing commas and a stale generated doc
-comment, not types or function signatures. The regression test
-`pow::tests::native_bindings_match_the_published_randomx_vectors` uses upstream
+--offline` on Rust 1.90.0. The published RandomX vector regression test uses upstream
 `test_a` and `test_b` from `../dependency/patches/randomx-bindings-sys/randomx/src/tests/tests.cpp`
 (relative to the Kryptos repository root).
 
 A fresh `cargo audit --deny warnings` fetched 1,509 RustSec advisories and
 checked 214 locked packages successfully, including yanked-release checking.
 The advisory result is a point-in-time check; CI refreshes it on every audit
-run. The local bindgen 0.58.1 future-incompatibility fix and its vendor checksum must
-be preserved. A future generator update should recheck the ABI and RandomX
-vectors. Historical audit results above predate the embedded Arti graph; refresh
+run. Historical audit results above predate the embedded Arti graph; refresh
 RustSec rather than treating them as current coverage.
 
 ## Unused vendor source cleanup

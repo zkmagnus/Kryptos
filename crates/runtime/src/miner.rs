@@ -2,7 +2,7 @@
 
 use chain::difficulty::{next_target, Sample};
 use chain::params::ChainParams;
-use chain::pow::RandomXPow;
+use chain::pow::{RandomXMining, RandomXPow};
 use chain::target::Target;
 use circuit::proof::ProvingKey;
 use p2p::transport::TorStatus;
@@ -309,6 +309,9 @@ impl Miner {
 /// once first, which takes a few seconds. Each worker fetches its own
 /// template and mines from a random nonce, so workers explore disjoint
 /// nonce ranges with overwhelming probability and their throughput adds up.
+/// Workers use Fast Mode with one shared 2,080 MiB `RandomX` dataset, built on
+/// the blocking pool before mining starts. Each worker creates and retains its
+/// own VM on one blocking thread; only the initialized dataset is shared.
 pub fn start(
     payout: KryptosAddress,
     params: ChainParams,
@@ -316,7 +319,7 @@ pub fn start(
     events: mpsc::Sender<Event>,
     tip: watch::Receiver<BlockHash>,
 ) -> Miner {
-    start_for_node(payout, params, threads, events, tip, None, None)
+    start_for_node(payout, params, threads, events, tip, 0, None, None)
 }
 
 /// Starts workers that cancel work when transport, peers or sync lose readiness.
@@ -327,6 +330,7 @@ pub(crate) fn start_for_node(
     threads: usize,
     events: mpsc::Sender<Event>,
     tip: watch::Receiver<BlockHash>,
+    initial_height: u32,
     tor_status: Option<watch::Receiver<TorStatus>>,
     mining_allowed: Option<watch::Receiver<bool>>,
 ) -> Miner {
@@ -335,29 +339,49 @@ pub(crate) fn start_for_node(
     let flag = Arc::clone(&stop);
     let payout_for_task = payout.clone();
     let task = tokio::spawn(async move {
+        if flag.load(Ordering::Relaxed) {
+            return Ok(());
+        }
         let pk = Arc::new(
             tokio::task::spawn_blocking(ProvingKey::build)
                 .await
                 .map_err(|_| Error::Stopped)??,
         );
-        let pow = RandomXPow::new(params.randomx_key)?;
-        let mut workers = Vec::with_capacity(threads);
+        if flag.load(Ordering::Relaxed) {
+            return Ok(());
+        }
+        let initial_key = params.randomx_key_at(initial_height.saturating_add(1));
+        let mining = tokio::task::spawn_blocking(move || RandomXMining::new(&initial_key, threads))
+            .await
+            .map_err(|_| Error::Stopped)??;
+        if flag.load(Ordering::Relaxed) {
+            return Ok(());
+        }
+        let mut tasks = tokio::task::JoinSet::new();
         for _ in 0..threads {
             let worker = Worker {
                 payout: payout_for_task.clone(),
-                pow: pow.fork()?,
+                mining: mining.clone(),
+                init_threads: threads,
                 pk: Arc::clone(&pk),
                 stop: Arc::clone(&flag),
                 tip: tip.clone(),
                 tor_status: tor_status.clone(),
                 mining_allowed: mining_allowed.clone(),
             };
-            workers.push(tokio::spawn(worker.run(events.clone())));
+            let events = events.clone();
+            tasks.spawn_blocking(move || worker.run(events));
         }
-        for worker in workers {
-            worker.await.map_err(|_| Error::Stopped)??;
+        drop(mining);
+        let mut failure = None;
+        while let Some(result) = tasks.join_next().await {
+            let result = result.map_err(|_| Error::Stopped).and_then(|result| result);
+            if let Err(error) = result {
+                flag.store(true, Ordering::Relaxed);
+                failure.get_or_insert(error);
+            }
         }
-        Ok(())
+        failure.map_or(Ok(()), Err)
     });
     Miner {
         stop,
@@ -390,7 +414,8 @@ fn policy_allows_mining(allowed: Option<&watch::Receiver<bool>>) -> bool {
 /// What one worker needs.
 struct Worker {
     payout: KryptosAddress,
-    pow: RandomXPow,
+    mining: RandomXMining,
+    init_threads: usize,
     pk: Arc<ProvingKey>,
     stop: Arc<AtomicBool>,
     tip: watch::Receiver<BlockHash>,
@@ -398,89 +423,222 @@ struct Worker {
     mining_allowed: Option<watch::Receiver<bool>>,
 }
 
+/// A complete per-worker RandomX generation. The new value is assembled
+/// before assignment so a worker never hashes with a partially prepared key.
+struct WorkerGeneration {
+    mining: RandomXMining,
+    pow: RandomXPow,
+}
+
+struct PreloadedMining {
+    key: Vec<u8>,
+    task: JoinHandle<chain::Result<RandomXMining>>,
+}
+
+impl WorkerGeneration {
+    fn from_mining(mining: RandomXMining) -> Result<Self> {
+        let pow = mining.fork()?;
+        Ok(Self { mining, pow })
+    }
+}
+
+fn preload_mining_key(key: Vec<u8>, init_threads: usize) -> PreloadedMining {
+    let build_key = key.clone();
+    let task = tokio::runtime::Handle::current()
+        .spawn_blocking(move || RandomXMining::new(&build_key, init_threads));
+    PreloadedMining { key, task }
+}
+
+fn complete_preload(
+    preload: &mut Option<PreloadedMining>,
+    key: &[u8],
+    threads: usize,
+) -> Result<RandomXMining> {
+    let task = match preload.take() {
+        Some(preloaded) if preloaded.key == key => preloaded.task,
+        Some(preloaded) => {
+            preloaded.task.abort();
+            let _ = tokio::runtime::Handle::current().block_on(preloaded.task);
+            preload_mining_key(key.to_vec(), threads).task
+        }
+        None => preload_mining_key(key.to_vec(), threads).task,
+    };
+    tokio::runtime::Handle::current()
+        .block_on(task)
+        .map_err(|_| Error::Stopped)?
+        .map_err(Into::into)
+}
+
+fn next_epoch_boundary(height: u32, interval: u32) -> Option<u32> {
+    let interval = interval.max(1);
+    (height / interval).checked_add(1)?.checked_mul(interval)
+}
+
+fn should_prebuild_before_boundary(height: u32, boundary: u32, interval: u32) -> bool {
+    height >= boundary.saturating_sub((interval.max(1) / 2).max(1))
+}
+
+fn schedule_next_epoch(
+    preload: &mut Option<PreloadedMining>,
+    generation: &WorkerGeneration,
+    params: &ChainParams,
+    height: u32,
+    threads: usize,
+) {
+    let interval = params.randomx_key_rotation_interval.max(1);
+    let Some(boundary) = next_epoch_boundary(height, interval) else {
+        return;
+    };
+    if !should_prebuild_before_boundary(height, boundary, interval) {
+        return;
+    }
+    let key = params.randomx_key_at(boundary);
+    if key == generation.mining.key() {
+        if let Some(stale) = preload.take() {
+            stale.task.abort();
+            let _ = tokio::runtime::Handle::current().block_on(stale.task);
+        }
+        return;
+    }
+    if preload
+        .as_ref()
+        .is_some_and(|candidate| candidate.key == key)
+    {
+        return;
+    }
+    if let Some(stale) = preload.take() {
+        stale.task.abort();
+        let _ = tokio::runtime::Handle::current().block_on(stale.task);
+    }
+    *preload = Some(preload_mining_key(key, threads));
+}
+
 impl Worker {
-    /// Fetches a template, mines it on the blocking pool, submits any block
-    /// found, and repeats until stopped or the node loop is gone.
-    async fn run(self, events: mpsc::Sender<Event>) -> Result<()> {
+    /// Creates and uses one VM on this worker's blocking thread. The VM is
+    /// never cloned or sent to another thread between batches.
+    fn run(self, events: mpsc::Sender<Event>) -> Result<()> {
+        if self.stop.load(Ordering::Relaxed) {
+            return Ok(());
+        }
+        let mut generation = WorkerGeneration::from_mining(self.mining)?;
+        let mut preload = None;
         let mut prepared: Option<PreparedWork> = None;
         while !self.stop.load(Ordering::Relaxed) {
             let (reply, response) = oneshot::channel();
-            events
-                .send(Event::TemplateRequest(reply))
-                .await
-                .map_err(|_| Error::Stopped)?;
-            let template = match response.await {
-                Ok(Ok(template)) => template,
-                Ok(Err(_)) => {
+            let response = wait_while_running(&self.stop, async {
+                events
+                    .send(Event::TemplateRequest(reply))
+                    .await
+                    .map_err(|_| Error::Stopped)?;
+                response.await.map_err(|_| Error::Stopped)
+            })?;
+            let template = match response {
+                None => break,
+                Some(Ok(template)) => template,
+                Some(Err(_)) => {
                     prepared = None;
                     // The node logs why; mining on its tip now would only
                     // find blocks the network has already moved past.
-                    tokio::time::sleep(NOT_READY_RETRY).await;
+                    std::thread::sleep(NOT_READY_RETRY);
                     continue;
                 }
-                Err(_) => return Err(Error::Stopped),
             };
-            let (payout, pow, pk) = (self.payout.clone(), self.pow.clone(), Arc::clone(&self.pk));
-            let (stop, tip, parent) = (
-                Arc::clone(&self.stop),
-                self.tip.clone(),
-                template.parent.hash(),
-            );
-            let tor_status = self.tor_status.clone();
-            let mining_allowed = self.mining_allowed.clone();
-            // Proving and solving are CPU-bound; run them on the blocking pool
-            // so many workers use many cores without starving the runtime.
-            let (retained, found) = tokio::task::spawn_blocking(move || -> Result<_> {
-                let can_mine = || {
-                    worth_mining(&stop, &tip, parent, tor_status.as_ref())
-                        && policy_allows_mining(mining_allowed.as_ref())
-                };
-                if !can_mine() {
-                    return Ok((None, None));
-                }
-                let mut rng = rand::rngs::OsRng;
-                let mut work = match prepared.filter(|work| work.source.same_work(&template)) {
-                    Some(mut work) => {
-                        work.refresh(&template);
-                        work
-                    }
-                    None => {
-                        let (header, transactions) =
-                            template.assemble(&payout, pk.as_ref(), &mut rng)?;
-                        PreparedWork {
-                            source: template,
-                            header,
-                            transactions,
-                        }
-                    }
-                };
-                // Age from completion of proving so a slow proof does not use
-                // the whole nonce budget. Cancellation is checked after proving
-                // and before every nonce, including across batch boundaries.
-                work.header.timestamp = crate::now().max(work.header.timestamp);
-                let found = work.mine_batch(&pow, &mut rng, can_mine)?;
-                if !can_mine() {
-                    return Ok((None, None));
-                }
-                if found {
-                    Ok((None, Some(Block::new(work.header, work.transactions))))
-                } else {
-                    Ok((Some(work), None))
-                }
-            })
-            .await
-            .map_err(|_| Error::Stopped)??;
-            prepared = retained;
-            if let Some(block) = found {
-                events
-                    .send(Event::Mined(Box::new(block)))
-                    .await
-                    .map_err(|_| Error::Stopped)?;
+            let height = next_height(template.parent.height)?;
+            let job_key = template.params.randomx_key_at(height);
+            if generation.mining.key() != job_key {
+                prepared = None;
+                // The epoch dataset is normally already prepared in the
+                // background. Complete it and create the VM on this worker
+                // thread before replacing the current generation.
+                let mining = complete_preload(&mut preload, &job_key, self.init_threads)?;
+                generation = WorkerGeneration::from_mining(mining)?;
             }
-            tokio::task::yield_now().await;
+            schedule_next_epoch(
+                &mut preload,
+                &generation,
+                &template.params,
+                height,
+                self.init_threads,
+            );
+            let parent = template.parent.hash();
+            let can_mine = || {
+                worth_mining(&self.stop, &self.tip, parent, self.tor_status.as_ref())
+                    && policy_allows_mining(self.mining_allowed.as_ref())
+            };
+            if !can_mine() {
+                prepared = None;
+                continue;
+            }
+            let mut rng = rand::rngs::OsRng;
+            let mut work = match prepared
+                .take()
+                .filter(|work| work.source.same_work(&template))
+            {
+                Some(mut work) => {
+                    work.refresh(&template);
+                    work
+                }
+                None => {
+                    let (header, transactions) =
+                        template.assemble(&self.payout, self.pk.as_ref(), &mut rng)?;
+                    PreparedWork {
+                        source: template,
+                        header,
+                        transactions,
+                    }
+                }
+            };
+            // Age from completion of proving so a slow proof does not use the
+            // nonce budget. Recheck readiness after proving and every nonce.
+            work.header.timestamp = crate::now().max(work.header.timestamp);
+            let found = work.mine_batch(&generation.pow, &mut rng, can_mine)?;
+            if !can_mine() {
+                continue;
+            }
+            if found {
+                let block = Block::new(work.header, work.transactions);
+                if wait_while_running(&self.stop, async {
+                    events
+                        .send(Event::Mined(Box::new(block)))
+                        .await
+                        .map_err(|_| Error::Stopped)
+                })?
+                .is_none()
+                {
+                    break;
+                }
+            } else {
+                prepared = Some(work);
+            }
+        }
+        if let Some(preloaded) = preload {
+            // A started `spawn_blocking` allocation cannot be cancelled by
+            // Tokio. Abort it if it has not started, then join it so shutdown
+            // does not leave a detached full-dataset build behind.
+            preloaded.task.abort();
+            let _ = tokio::runtime::Handle::current().block_on(preloaded.task);
         }
         Ok(())
     }
+}
+
+/// Wait for node communication on this blocking thread while allowing worker
+/// shutdown to interrupt a pending send or template response.
+fn wait_while_running<T>(
+    stop: &AtomicBool,
+    action: impl std::future::Future<Output = Result<T>>,
+) -> Result<Option<T>> {
+    tokio::runtime::Handle::current().block_on(async {
+        tokio::select! {
+            biased;
+            () = async {
+                while !stop.load(Ordering::Relaxed) {
+                    tokio::time::sleep(Duration::from_millis(50)).await;
+                }
+            } => Ok(None),
+            result = action => result.map(Some),
+        }
+    })
 }
 
 #[cfg(test)]
@@ -493,6 +651,38 @@ mod tests {
 
     use super::*;
     use rand::SeedableRng;
+
+    #[test]
+    fn next_epoch_dataset_prebuild_starts_half_an_epoch_early() {
+        assert_eq!(next_epoch_boundary(1, 256), Some(256));
+        assert!(!should_prebuild_before_boundary(127, 256, 256));
+        assert!(should_prebuild_before_boundary(128, 256, 256));
+        assert!(should_prebuild_before_boundary(255, 256, 256));
+        assert_eq!(next_epoch_boundary(u32::MAX, 1), None);
+    }
+
+    #[tokio::test]
+    async fn worker_stop_interrupts_a_pending_template_response() {
+        let stop = Arc::new(AtomicBool::new(false));
+        let worker_stop = Arc::clone(&stop);
+        let (requested, request_received) = oneshot::channel();
+        let (reply, response) = oneshot::channel::<()>();
+        let worker = tokio::task::spawn_blocking(move || {
+            wait_while_running(&worker_stop, async {
+                requested.send(()).unwrap();
+                response.await.map_err(|_| Error::Stopped)
+            })
+        });
+        request_received.await.unwrap();
+        stop.store(true, Ordering::Relaxed);
+        let result = tokio::time::timeout(Duration::from_secs(2), worker)
+            .await
+            .expect("stopping must interrupt the pending template response")
+            .unwrap()
+            .unwrap();
+        assert_eq!(result, None);
+        assert!(reply.is_closed(), "the abandoned response must be dropped");
+    }
 
     fn fixture() -> (Template, KryptosAddress) {
         let params = ChainParams::test();
@@ -673,11 +863,13 @@ mod tests {
         let (tip, watched) = watch::channel(parent);
         let stop = AtomicBool::new(false);
         tip.send_replace(BlockHash::from_bytes([99; 32]));
-        assert!(!work
-            .mine_batch(&pow, &mut rng, || worth_mining(
-                &stop, &watched, parent, None
-            ))
-            .unwrap());
+        assert!(
+            !work
+                .mine_batch(&pow, &mut rng, || worth_mining(
+                    &stop, &watched, parent, None
+                ))
+                .unwrap()
+        );
         assert_eq!(work.header, before, "tip movement cancels retained work");
         // Retained work still produces a valid solution after cancellation.
         assert!(work.mine_batch(&pow, &mut rng, || true).unwrap());

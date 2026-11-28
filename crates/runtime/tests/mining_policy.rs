@@ -17,7 +17,8 @@ use p2p::message::Message;
 use p2p::peer::version_info;
 use p2p::transport::{split, test_support, ConnectionReader, ConnectionWriter};
 use runtime::config::{Config, DEFAULT_P2P_PORT};
-use runtime::node::{spawn_with_network, Handle, NotReady, Request, Response};
+use runtime::node::{spawn_with_network, Event, Handle, NotReady, Request, Response};
+use tokio::sync::oneshot;
 use tokio::time::sleep;
 
 async fn readiness(node: &Handle) -> Option<NotReady> {
@@ -58,6 +59,25 @@ async fn online_mining_waits_for_an_outbound_peer() {
     let node = fixture.spawn(online(Config::test())).await;
 
     wait_readiness(&node, Some(NotReady::NoPeers)).await;
+    let (reply, response) = oneshot::channel();
+    node.events()
+        .send(Event::TemplateRequest(reply))
+        .await
+        .unwrap();
+    assert!(matches!(response.await.unwrap(), Err(NotReady::NoPeers)));
+
+    let Response::Block(Some(genesis)) = node.request(Request::Block(0)).await.unwrap() else {
+        panic!("expected genesis");
+    };
+    node.events().send(Event::Mined(genesis)).await.unwrap();
+    // This request follows Mined in the actor queue. Readiness must reject the
+    // result before block validation, even though genesis is a known block.
+    let Response::Metrics(metrics) = node.request(Request::Metrics).await.unwrap() else {
+        panic!("expected metrics");
+    };
+    assert_eq!(metrics.height, 0);
+    assert_eq!(metrics.blocks_mined, 0);
+    assert_eq!(metrics.blocks_mined_blocked, 1);
     node.shutdown().await;
 }
 
@@ -100,22 +120,6 @@ async fn inbound_only_connectivity_does_not_unlock_mining() {
     assert!(peers.iter().any(|peer| peer.ready));
     wait_readiness(&node, Some(NotReady::NoPeers)).await;
     drop((writer, reader));
-    node.shutdown().await;
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn bootstrap_mode_allows_the_first_node_to_mine_without_a_peer() {
-    let fixture = TorFixture::new();
-    let node = fixture
-        .spawn(online(Config {
-            bootstrap_mining: true,
-            ..Config::test()
-        }))
-        .await;
-
-    // Bootstrap mode is explicit: it bypasses the outbound-peer requirement
-    // while retaining Tor readiness and any sync checks.
-    wait_readiness(&node, None).await;
     node.shutdown().await;
 }
 
@@ -201,14 +205,15 @@ async fn equal_height_outbound_peer_requires_sync_and_reconnect_requires_a_new_c
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn bootstrap_still_waits_for_tor_and_stable_recovery() {
+async fn valid_peer_mining_waits_for_tor_and_stable_recovery() {
+    let mut service = ScriptedService::new();
     let (network, incoming) = test_support::network(NetAddr::TorV3([219; 32]), &[DEFAULT_P2P_PORT]);
     test_support::set_ready(&network, false);
     let node = spawn_with_network(
         Config {
             offline: false,
             p2p: true,
-            bootstrap_mining: true,
+            connect: vec![service.identity.endpoint(DEFAULT_P2P_PORT)],
             mining_ready_secs: 1,
             ..Config::test()
         },
@@ -220,6 +225,10 @@ async fn bootstrap_still_waits_for_tor_and_stable_recovery() {
     wait_readiness(&node, Some(NotReady::TorUnavailable)).await;
 
     test_support::set_ready(&network, true);
+    let mut remote = RemotePeer::accept(&mut service, 0).await;
+    remote.until_headers_request().await;
+    wait_readiness(&node, Some(NotReady::Syncing)).await;
+    remote.send(Message::Headers(Vec::new())).await;
     wait_readiness(&node, Some(NotReady::Stabilizing)).await;
     sleep(Duration::from_millis(250)).await;
     assert_eq!(readiness(&node).await, Some(NotReady::Stabilizing));
@@ -227,7 +236,22 @@ async fn bootstrap_still_waits_for_tor_and_stable_recovery() {
 
     test_support::set_ready(&network, false);
     wait_readiness(&node, Some(NotReady::TorUnavailable)).await;
+    tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            if matches!(node.request(Request::Peers).await.unwrap(), Response::Peers(peers) if peers.is_empty()) {
+                break;
+            }
+            sleep(Duration::from_millis(25)).await;
+        }
+    })
+    .await
+    .expect("Tor loss must remove the previous peer before recovery");
+    drop(remote);
     test_support::set_ready(&network, true);
+    let mut reconnected = RemotePeer::accept(&mut service, 0).await;
+    reconnected.until_headers_request().await;
+    wait_readiness(&node, Some(NotReady::Syncing)).await;
+    reconnected.send(Message::Headers(Vec::new())).await;
     wait_readiness(&node, Some(NotReady::Stabilizing)).await;
     sleep(Duration::from_millis(250)).await;
     assert_eq!(readiness(&node).await, Some(NotReady::Stabilizing));
@@ -276,7 +300,8 @@ async fn pool_submissions_are_blocked_before_import_when_online_node_has_no_peer
     let response = node.request(Request::SubmitBlock(genesis)).await.unwrap();
     assert!(matches!(
         response,
-        Response::BlockSubmitted(runtime::node::Submission::Rejected(_))
+        Response::BlockSubmitted(runtime::node::Submission::Rejected(reason))
+            if reason == format!("mining not ready: {}", NotReady::NoPeers)
     ));
     node.shutdown().await;
 }
@@ -363,11 +388,10 @@ async fn each_required_outbound_identity_must_complete_initial_sync() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn bootstrap_does_not_treat_absent_online_transport_as_offline_permission() {
+async fn absent_online_transport_does_not_allow_mining() {
     let node = runtime::node::spawn(Config {
         offline: false,
         p2p: false,
-        bootstrap_mining: true,
         mining_ready_secs: 0,
         ..Config::test()
     })

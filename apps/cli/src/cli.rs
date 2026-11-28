@@ -8,7 +8,7 @@ use chain::genesis::genesis;
 use circuit::proof::ProvingKey;
 use clap::{Parser, Subcommand};
 use crypto::encoding::{from_hex, to_hex};
-use crypto::keys::SpendingKey;
+use crypto::keys::{FullViewingKey, SpendingKey, FULL_VIEWING_KEY_LEN};
 use protocol::address::KryptosAddress;
 use protocol::amount::RawCoin;
 use protocol::block::{Block, BlockHash, BlockHeader, HEADER_LEN};
@@ -16,12 +16,13 @@ use protocol::bytes::Encodable;
 use protocol::compact::CompactBlock;
 use protocol::consensus::{next_height, BranchId};
 use protocol::transaction::Transaction;
+use serde::{Deserialize, Serialize};
 use wallet::keys::WalletKeys;
 use wallet::operations::{Operation, OperationStatus};
 use wallet::seed::SeedPhrase;
 use wallet::spend::{build_payment_with_options, prepare_payment_operation, Payment};
 use wallet::wallet::Wallet;
-use zeroize::Zeroizing;
+use zeroize::{Zeroize, Zeroizing};
 
 use runtime::config::{Config, Network};
 use runtime::node::TxStatus;
@@ -51,6 +52,24 @@ pub struct WalletArgs {
     /// Wallet file.
     #[arg(long)]
     pub wallet: PathBuf,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct ViewKeyBundle {
+    format: String,
+    version: u32,
+    encoding: String,
+    genesis: String,
+    full_viewing_key: String,
+    address_end: u64,
+    current_receive_index: Option<u64>,
+}
+
+impl Drop for ViewKeyBundle {
+    fn drop(&mut self) {
+        self.full_viewing_key.zeroize();
+    }
 }
 
 /// How a command reaches a node's control socket.
@@ -207,10 +226,7 @@ pub enum Command {
         /// Miner worker threads; defaults to one. Ignored when mining is disabled.
         #[arg(long, default_value_t = 1)]
         mining_threads: usize,
-        /// Allow mining without peers when creating the first node of a chain.
-        #[arg(long)]
-        bootstrap_mining: bool,
-        /// Distinct authenticated maintained peers required before online mining.
+        /// Distinct authenticated maintained peers required before online mining (at least 1).
         #[arg(long, default_value_t = 1)]
         mining_min_peers: usize,
         /// Seconds readiness must remain stable before mining starts or resumes.
@@ -303,6 +319,32 @@ pub enum Command {
         #[arg(long)]
         wallet: PathBuf,
         /// Network recorded in the backup.
+        #[arg(long, default_value = "main")]
+        network: Network,
+    },
+    /// Export a plaintext full viewing key for read-only wallet use.
+    #[command(name = "export-view-key")]
+    ExportViewKey {
+        /// The wallet.
+        #[command(flatten)]
+        wallet: WalletArgs,
+        /// Where to create the plaintext viewing-key bundle.
+        #[arg(long)]
+        out: PathBuf,
+        /// Network, for a wallet file.
+        #[arg(long, default_value = "main")]
+        network: Network,
+    },
+    /// Create an encrypted watch-only wallet from a viewing-key bundle.
+    #[command(name = "import-view-key")]
+    ImportViewKey {
+        /// Plaintext viewing-key bundle.
+        #[arg(long)]
+        view_key: PathBuf,
+        /// New encrypted watch-only wallet file.
+        #[arg(long)]
+        wallet: PathBuf,
+        /// Network, for a wallet file.
         #[arg(long, default_value = "main")]
         network: Network,
     },
@@ -410,7 +452,6 @@ pub async fn run(cli: Cli) -> Result<()> {
             mine,
             wallet,
             mining_threads,
-            bootstrap_mining,
             mining_min_peers,
             mining_ready_secs,
             rpc,
@@ -463,7 +504,6 @@ pub async fn run(cli: Cli) -> Result<()> {
                 mine,
                 wallet,
                 mining_threads,
-                bootstrap_mining,
                 mining_min_peers,
                 mining_ready_secs,
                 rpc,
@@ -507,6 +547,16 @@ pub async fn run(cli: Cli) -> Result<()> {
             wallet,
             network,
         } => restore_wallet(&backup, &wallet, network),
+        Command::ExportViewKey {
+            wallet,
+            out,
+            network,
+        } => export_view_key(&wallet, &out, network),
+        Command::ImportViewKey {
+            view_key,
+            wallet,
+            network,
+        } => import_view_key(&view_key, &wallet, network),
         Command::Address { wallet, network } => show_address(&wallet, network),
         Command::SetReceiveRotation {
             wallet,
@@ -574,6 +624,7 @@ async fn send(
     let network = network_of(&genesis)?;
     let recipient = KryptosAddress::decode(to, network.address_network())?;
     let wallet = open_wallet(wallet, genesis)?;
+    ensure_spending_wallet(&wallet)?;
     let params = network.params();
     let scanned = sync_wallet(&mut client, &wallet, light).await?;
     print_pending_payments(&wallet)?;
@@ -630,6 +681,7 @@ async fn retry_send(wallet: &WalletArgs, id: u64, rpc: &RpcArgs) -> Result<()> {
     let mut client = rpc.connect().await?;
     let genesis = fetch_genesis(&mut client).await?;
     let wallet = open_wallet(wallet, genesis)?;
+    ensure_spending_wallet(&wallet)?;
     let operation = wallet.operation(id)?;
     let txid = submit_saved_payment(&mut client, &wallet, operation).await?;
     println!("payment operation {id} transaction {txid}");
@@ -664,7 +716,6 @@ struct RunOptions {
     mine: Option<String>,
     wallet: Option<PathBuf>,
     mining_threads: usize,
-    bootstrap_mining: bool,
     mining_min_peers: usize,
     mining_ready_secs: u64,
     rpc: Option<SocketAddr>,
@@ -687,7 +738,6 @@ async fn run_node(opts: RunOptions) -> Result<()> {
         mine,
         wallet,
         mining_threads,
-        bootstrap_mining,
         mining_min_peers,
         mining_ready_secs,
         rpc,
@@ -732,7 +782,6 @@ async fn run_node(opts: RunOptions) -> Result<()> {
         tor,
         mine_to,
         mining_threads,
-        bootstrap_mining,
         mining_min_peers,
         mining_ready_secs,
         rpc,
@@ -748,15 +797,9 @@ async fn run_node(opts: RunOptions) -> Result<()> {
         if let Some(address) = mining_payout {
             log(&format!("mining payout {address}"));
         }
-        if bootstrap_mining {
-            runtime::logging::warn(
-                "bootstrap mining enabled: may create a separate chain without peers",
-            );
-        } else {
-            log(&format!(
-                "mining requires {mining_min_peers} distinct authenticated peers and completed sync"
-            ));
-        }
+        log(&format!(
+            "mining requires {mining_min_peers} distinct authenticated peers and completed sync"
+        ));
     }
     log(if p2p {
         "peers      embedded onion service enabled"
@@ -1124,6 +1167,107 @@ fn backup_wallet(wallet: &WalletArgs, out: &Path, network: Network) -> Result<()
     write_wallet_backup(&wallet, out)
 }
 
+fn export_view_key(wallet_args: &WalletArgs, out: &Path, network: Network) -> Result<()> {
+    let genesis_hash = genesis(&network.params()).hash();
+    let wallet = open_wallet(wallet_args, genesis_hash)?;
+    let bytes = encode_view_key_bundle(&wallet, genesis_hash)?;
+    write_sensitive_file(out, &bytes)?;
+    println!("wrote plaintext full viewing key to {}", out.display());
+    println!("the key can reveal this wallet's activity but cannot spend funds");
+    Ok(())
+}
+
+fn encode_view_key_bundle(wallet: &Wallet, genesis_hash: BlockHash) -> Result<Zeroizing<Vec<u8>>> {
+    let range = wallet.address_scan_range()?;
+    let current_receive_index = wallet.current_receive_address()?.map(|(index, _)| index);
+    let fvk_bytes = Zeroizing::new(wallet.keys().full_viewing_key().to_bytes());
+    let bundle = ViewKeyBundle {
+        format: "kryptos-view-key".into(),
+        version: 1,
+        encoding: "hex".into(),
+        genesis: to_hex(genesis_hash.as_bytes()),
+        full_viewing_key: to_hex(&fvk_bytes[..]),
+        address_end: range.end,
+        current_receive_index,
+    };
+    let bytes = Zeroizing::new(
+        serde_json::to_vec_pretty(&bundle)
+            .map_err(|_| Error::Argument("could not encode view-key bundle".into()))?,
+    );
+    Ok(bytes)
+}
+
+fn import_view_key(input: &Path, out: &Path, network: Network) -> Result<()> {
+    let bytes = Zeroizing::new(std::fs::read(input)?);
+    let genesis_hash = genesis(&network.params()).hash();
+    let (fvk, address_end, current_receive_index) = decode_view_key_bundle(&bytes, genesis_hash)?;
+    let password = prompt_new_wallet_password()?;
+    let wallet = Wallet::create_view_only(
+        out,
+        fvk,
+        genesis_hash,
+        password.as_bytes(),
+        address_end,
+        current_receive_index,
+        &mut rand::rngs::OsRng,
+    )?;
+    println!("created encrypted watch-only wallet at {}", out.display());
+    println!("scanning starts at genesis; this wallet cannot send funds");
+    if let Some((index, address)) = wallet.current_receive_address()? {
+        println!("current_receive_index: {index}");
+        println!("address: {}", address.encode(network.address_network()));
+    }
+    Ok(())
+}
+
+fn decode_view_key_bundle(
+    bytes: &[u8],
+    expected_genesis: BlockHash,
+) -> Result<(FullViewingKey, u64, Option<u64>)> {
+    let bundle: ViewKeyBundle = serde_json::from_slice(bytes)
+        .map_err(|error| Error::Argument(format!("invalid view-key bundle: {error}")))?;
+    if bundle.format != "kryptos-view-key" || bundle.version != 1 || bundle.encoding != "hex" {
+        return Err(Error::Argument("unsupported view-key bundle format".into()));
+    }
+    let bundled_genesis: [u8; 32] = from_hex(&bundle.genesis)?
+        .try_into()
+        .map_err(|_| Error::Argument("view-key genesis must be 32 bytes".into()))?;
+    if bundled_genesis != *expected_genesis.as_bytes() {
+        return Err(Error::Argument(
+            "view-key bundle is for another network".into(),
+        ));
+    }
+    let fvk_bytes = Zeroizing::new(from_hex(&bundle.full_viewing_key)?);
+    let fvk_bytes: Zeroizing<[u8; FULL_VIEWING_KEY_LEN]> = Zeroizing::new(
+        fvk_bytes
+            .as_slice()
+            .try_into()
+            .map_err(|_| Error::Argument("full viewing key has the wrong length".into()))?,
+    );
+    let fvk = FullViewingKey::from_bytes(&fvk_bytes)?;
+    Ok((fvk, bundle.address_end, bundle.current_receive_index))
+}
+
+fn write_sensitive_file(out: &Path, bytes: &[u8]) -> Result<()> {
+    let parent = out
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    let mut file = tempfile::Builder::new()
+        .prefix(".kryptos-view-key-")
+        .tempfile_in(parent)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        file.as_file()
+            .set_permissions(std::fs::Permissions::from_mode(0o600))?;
+    }
+    file.write_all(bytes)?;
+    file.as_file().sync_all()?;
+    file.persist_noclobber(out).map_err(|error| error.error)?;
+    Ok(())
+}
+
 fn write_wallet_backup(wallet: &Wallet, out: &Path) -> Result<()> {
     let bytes = wallet.backup_json()?;
     let parent = out
@@ -1159,7 +1303,15 @@ fn keygen(network: Network) -> Result<()> {
     let phrase = SeedPhrase::generate(&mut rand::rngs::OsRng)?;
     let keys = WalletKeys::from_spending_key(phrase.spending_key(0)?)?;
     println!("seed_phrase: {}", *phrase.words());
-    println!("spending_key: {}", to_hex(&keys.spending_key().to_bytes()));
+    println!(
+        "spending_key: {}",
+        to_hex(
+            &keys
+                .spending_key()
+                .ok_or_else(|| Error::Argument("generated wallet has no spending key".into()))?
+                .to_bytes()
+        )
+    );
     println!(
         "address: {}",
         keys.default_address()?.encode(network.address_network())
@@ -1220,6 +1372,16 @@ fn open_wallet(args: &WalletArgs, genesis: BlockHash) -> Result<Wallet> {
 
 fn open_wallet_file(path: &Path, genesis: BlockHash, password: &[u8]) -> Result<Wallet> {
     Ok(Wallet::open(path, genesis, password)?)
+}
+
+fn ensure_spending_wallet(wallet: &Wallet) -> Result<()> {
+    if wallet.can_spend() {
+        Ok(())
+    } else {
+        Err(Error::Argument(
+            "watch-only wallet cannot send or retry payments".into(),
+        ))
+    }
 }
 
 fn prompt_wallet_password() -> Result<Zeroizing<String>> {
@@ -1465,6 +1627,28 @@ pub async fn fetch_block(client: &mut impl Control, height: u32) -> Result<Block
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn view_key_bundle_round_trips_with_network_and_address_metadata() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("wallet.redb");
+        let mut rng = rand::rngs::OsRng;
+        let wallet = Wallet::create(
+            &path,
+            &SpendingKey::from_bytes([73; 32]),
+            BlockHash::ZERO,
+            b"wallet test password",
+            &mut rng,
+        )
+        .unwrap();
+        let bytes = encode_view_key_bundle(&wallet, BlockHash::ZERO).unwrap();
+        let (fvk, address_end, current_receive_index) =
+            decode_view_key_bundle(&bytes, BlockHash::ZERO).unwrap();
+        assert_eq!(fvk.to_bytes(), wallet.keys().full_viewing_key().to_bytes());
+        assert_eq!(address_end, 1);
+        assert_eq!(current_receive_index, Some(0));
+        assert!(decode_view_key_bundle(&bytes, BlockHash::from_bytes([1; 32])).is_err());
+    }
 
     fn journal_transaction() -> Transaction {
         use crypto::encoding::ENCODED_LEN;
@@ -2225,6 +2409,19 @@ mod tests {
         let resolved = node_datadir(Some(chain.clone()), Network::Testnet).unwrap();
         assert_eq!(resolved, chain.clone());
         assert!(chain.is_dir());
+    }
+
+    #[test]
+    fn mining_requires_peers_and_has_no_bootstrap_option() {
+        assert!(Cli::try_parse_from(["kryptos", "run", "--bootstrap-mining"]).is_err());
+        let cli = Cli::try_parse_from(["kryptos", "run"]).unwrap();
+        let Command::Run {
+            mining_min_peers, ..
+        } = cli.command
+        else {
+            panic!("run command")
+        };
+        assert_eq!(mining_min_peers, 1);
     }
 
     #[test]

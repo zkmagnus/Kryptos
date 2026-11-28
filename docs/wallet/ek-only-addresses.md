@@ -4,8 +4,9 @@ Status: reverted on 2026-11-27. This document records the withdrawn ek-only
 working-tree design. It is not the active address, ownership, scanning or backup
 specification, and its K18 proof validation was not completed on the local host.
 
-The active design uses composite `d || pk_d || ek` addresses and the restored
-Pallas diversified ownership relation. ML-KEM protects encrypted payloads only;
+The active design uses wire-version-1 composite `version || d || pk_d || ek`
+addresses and the restored Pallas diversified ownership relation. ML-KEM
+protects encrypted payloads only;
 its key generation is outside the spend circuit. A full viewing key derives the
 incoming Pallas key and the per-diversifier ML-KEM receiving keys for a bounded
 scan range. See the [current address design](diversified-ml-kem-addresses.md) and

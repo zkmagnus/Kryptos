@@ -1,24 +1,24 @@
 # Kryptos dependency snapshot
 
-This independent repository stores the Rust dependency sources vendored by the Kryptos blockchain project. Keep it at `dependency/` next to the `Kryptos/` node checkout. Cargo resolves registry crates from `registry/` so prepared builds can run reproducibly without network access. Kryptos `DEPENDENCY_REV` records the reviewed source commit used by its setup script.
+This directory stores the Rust dependency sources vendored by the Kryptos blockchain project. Cargo resolves registry crates from `vendor/registry/` so builds can run reproducibly without network access. `DEPENDENCY_REV` records the reviewed source commit used by the dependency setup script.
 
 ## Layout
 
 | Location | Contents |
 |---|---|
-| [`registry/`](registry/) | 578 registry packages selected by Kryptos `Cargo.lock`, including target-specific dependencies. |
+| [`registry/`](registry/) | Registry package sources used by the checked-in Cargo lockfile, including target-specific dependencies. |
 | [`patches/randomx-bindings-sys/`](patches/randomx-bindings-sys/) | The local RandomX path patch selected by Kryptos `[patch.crates-io]`. |
-| [`INVENTORY.md`](INVENTORY.md) | All 579 packages, their versions, source repositories, checksums, and directory links. |
+| [`INVENTORY.md`](INVENTORY.md) | All 578 listed packages, their versions, source repositories, checksums, and directory links. |
 
-Kryptos points its Cargo directory source at `../dependency/registry/` and its
-RandomX path patch at `../dependency/patches/randomx-bindings-sys/`. Registry
+Kryptos points its Cargo directory source at `vendor/registry/` and its
+RandomX path patch at `vendor/patches/randomx-bindings-sys/`. Registry
 packages stay in a flat directory so Cargo can discover every version. Version
 suffixes distinguish packages with multiple locked versions.
 
 Keep each package directory intact, including Cargo metadata, license files,
-build scripts, tests, fixtures, and platform sources. The locally patched
-`registry/bindgen/` source and its checksum are part of this snapshot and must
-also be preserved.
+build scripts, tests, fixtures, and platform sources. The RandomX sys crate
+declares its small C ABI manually, so bindgen and libclang are not build
+dependencies.
 
 ## Why versions are pinned
 
@@ -27,7 +27,7 @@ Kryptos uses `--locked --offline`. Keeping these exact source snapshots makes bu
 ## Updating
 
 1. Update the dependency declarations and `Cargo.lock` in Kryptos intentionally.
-2. Refresh registry sources in `registry/` from the reviewed lockfile; preserve package license and notice files, the local bindgen fix, and the RandomX path patch in `patches/`.
+2. Refresh registry sources in `registry/` from the reviewed lockfile; preserve package license and notice files and the RandomX FFI path patch in `patches/`.
 3. Update `INVENTORY.md` to match the package manifests and lockfile.
 4. Compare the resulting tree and run the Kryptos build, tests, and lint checks with `--locked --offline`.
 5. Commit and publish the dependency snapshot here, then update Kryptos `DEPENDENCY_REV` to that commit together with any manifest, lockfile, or Cargo path changes.
@@ -43,6 +43,15 @@ pinned revision when needed; `--update` explicitly switches a clean checkout to 
 new pin. For older published flat snapshots, setup moves complete crate
 directories into `registry/` and `patches/` without editing their contents. Those
 layout moves remain local Git changes until committed in this repository.
+
+## Local security modifications
+
+`registry/ml-kem` contains local sampling and modular-reduction hardening on top
+of upstream version 0.2.3. Its Cargo file checksums are updated; the package
+archive checksum retains upstream provenance. Preserve this tracked source diff
+when refreshing dependencies, rebuild affected cached artifacts, and rerun the
+compatibility checks described in the [hardening report](../docs/reports/side-channel-hardening.md).
+This local patch does not replace an independent audit of the package.
 
 ## Licensing
 

@@ -80,8 +80,8 @@ jobs:
       - name: Deny arithmetic side effects in consensus and storage targets
         run: cargo clippy -p chain -p protocol -p storage --all-targets --locked -- -D clippy::arithmetic_side_effects
       - name: Run unit, integration, and documentation tests
-        # Limit concurrent provers/RandomX instances on the hosted runner.
-        run: cargo test --workspace --locked -- --test-threads=2
+        # Each active miner now holds a shared ~2 GiB Fast Mode dataset.
+        run: cargo test --workspace --locked -- --test-threads=1
 
   portability:
     name: Portable build (${{ matrix.name }})
@@ -133,7 +133,7 @@ jobs:
       - name: Check portable release vectors and proof validation
         run: |
           cargo test --release --locked -p crypto -p circuit -p protocol -- --test-threads=2
-          cargo test --release --locked -p chain --lib pow::tests::native_bindings_match_the_published_randomx_vectors
+          cargo test --release --locked -p chain --lib pow::tests -- --test-threads=1
       - name: Check native release vectors and proof validation
         env:
           # Isolate comparison tests from the portable release artifacts.
@@ -141,7 +141,7 @@ jobs:
           RUSTFLAGS: "-C target-cpu=native"
         run: |
           cargo test --release --locked -p crypto -p circuit -p protocol -- --test-threads=2
-          cargo test --release --locked -p chain --lib pow::tests::native_bindings_match_the_published_randomx_vectors
+          cargo test --release --locked -p chain --lib pow::tests -- --test-threads=1
 
   dependencies:
     name: Dependency policy and advisories

@@ -184,17 +184,20 @@ async fn proving_key() -> Arc<ProvingKey> {
     )
 }
 
-async fn ready_peer(node: &Handle) {
-    tokio::time::timeout(Duration::from_secs(30), async {
+async fn ready_for_mining(node: &Handle, timeout: Duration) {
+    tokio::time::timeout(timeout, async {
         loop {
-            if metrics(node).await.peers_outbound > 0 {
+            if matches!(
+                node.request(Request::MiningReadiness).await.unwrap(),
+                Response::MiningReadiness(None)
+            ) {
                 break;
             }
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
     })
     .await
-    .expect("an outbound application handshake must complete");
+    .expect("an authenticated peer must complete initial synchronization");
 }
 
 async fn accepted_after(node: &Handle, hash: protocol::block::BlockHash, start: Instant) -> u64 {
@@ -240,9 +243,9 @@ async fn delayed_three_node_relay_reports_timings() {
         Config {
             offline: false,
             p2p: true,
-            bootstrap_mining: true,
+            connect: vec![second_id.endpoint(DEFAULT_P2P_PORT)],
             mining_ready_secs: 0,
-            max_outbound: 0,
+            max_outbound: 1,
             ..Config::test()
         },
         first_net,
@@ -278,8 +281,11 @@ async fn delayed_three_node_relay_reports_timings() {
     )
     .await
     .unwrap();
-    ready_peer(&second).await;
-    ready_peer(&third).await;
+    tokio::join!(
+        ready_for_mining(&first, Duration::from_secs(30)),
+        ready_for_mining(&second, Duration::from_secs(30)),
+        ready_for_mining(&third, Duration::from_secs(30)),
+    );
     let key = proving_key().await;
     let payout = payout();
     let mut first_hop = Vec::new();
@@ -439,6 +445,7 @@ async fn public_tor_relay(network: runtime::config::Network) {
     .await
     .expect("both public onion services must become ready");
     let first_id = first_net.status().borrow().onion.unwrap();
+    let second_id = second_net.status().borrow().onion.unwrap();
     let first = node::spawn_with_network(
         Config {
             network,
@@ -446,9 +453,9 @@ async fn public_tor_relay(network: runtime::config::Network) {
             cleanup_datadir: false,
             offline: false,
             p2p: true,
-            bootstrap_mining: true,
+            connect: vec![second_id.endpoint(DEFAULT_P2P_PORT)],
             mining_ready_secs: 0,
-            max_outbound: 0,
+            max_outbound: 1,
             ..Config::test()
         },
         first_net,
@@ -473,16 +480,10 @@ async fn public_tor_relay(network: runtime::config::Network) {
     )
     .await
     .unwrap();
-    tokio::time::timeout(Duration::from_secs(300), async {
-        loop {
-            if metrics(&second).await.peers_outbound > 0 {
-                break;
-            }
-            tokio::time::sleep(Duration::from_secs(1)).await;
-        }
-    })
-    .await
-    .expect("application handshake over public Tor");
+    tokio::join!(
+        ready_for_mining(&first, Duration::from_secs(300)),
+        ready_for_mining(&second, Duration::from_secs(300)),
+    );
     let key = proving_key().await;
     let payout = payout();
     let samples: usize = std::env::var("KRYPTOS_PROPAGATION_SAMPLES").map_or(SAMPLES, |value| {

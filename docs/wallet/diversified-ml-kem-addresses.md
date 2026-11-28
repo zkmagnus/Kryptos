@@ -7,10 +7,12 @@ external audit is implied.
 
 ## Address and ownership relation
 
-An address contains `d || pk_d || ek`: an 11-byte diversifier, a 32-byte Pallas
-transmission key and a canonical 1,184-byte ML-KEM-768 encapsulation key. The
-network text prefix and checksum wrap these raw bytes. Capsule ownership uses
-the Pallas relation:
+The current wire-version-1 address contains `version(1) || d || pk_d || ek`:
+an 11-byte diversifier, a 32-byte Pallas transmission key and a canonical
+1,184-byte ML-KEM-768 encapsulation key, preceded by one version byte. The
+network text prefix wraps the raw bytes, and the checksum covers the version
+byte too. Wire version 2 is reserved for the Stage 2 ownership-key encoding.
+Capsule ownership uses the Pallas relation:
 
 ```text
 sk -> ask, nk, rivk             (separate PRF tags)
@@ -70,8 +72,9 @@ Reusing an identical current address also remains recognizable.
 ## Scanning and recovery
 
 Derive each configured per-diversifier ML-KEM key and prepared Pallas incoming
-viewing key once for a scan context. For each action, try every candidate whose
-birthday has been reached, including after an ownership match. Full scanning
+viewing key once for a scan context. For each action, try every configured
+candidate, including after an ownership match. Birthday eligibility masks
+acceptance without skipping a key trial. Full scanning
 authenticates the AEAD ciphertext and reconstructs the commitment. Compact
 scanning decrypts the lead and confirms the same commitment. The recovered
 diversifier and Pallas key must match the candidate, and the wallet's FVK
@@ -94,6 +97,14 @@ for receive/change reservations and exhaustion behavior.
 
 Candidate-loop parity and commitment checks do not establish a constant-time
 guarantee. No public routing hint or stable receiver-key identifier is added.
+The [local arithmetic hardening](../reports/side-channel-hardening.md) removes
+secret-indexed ML-KEM sampling and variable-width FF1 arithmetic while preserving
+the existing address derivation. Its masked scanner kernel uses fixed plaintext
+buffers, reconstructs every candidate commitment, and mask-selects results.
+One detection slot is populated for every public output before owned/zero-value
+filtering begins. Final result release and wallet/database writes remain
+ownership-dependent, so this does not add a whole-scanner guarantee. Trying
+future-birthday keys is an intentional extra CPU cost of the masked kernel.
 Independent protocol and cryptography review remains required before a public
 activation under [CONTRIBUTING.md](../../CONTRIBUTING.md).
 

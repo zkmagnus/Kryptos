@@ -560,7 +560,7 @@ mod tests {
             Err(Error::WrongPassword)
         ));
         let stored = std::fs::read(&destination).unwrap();
-        let spending_key = source.keys().spending_key().to_bytes();
+        let spending_key = source.keys().spending_key().unwrap().to_bytes();
         assert!(!stored
             .windows(spending_key.len())
             .any(|bytes| bytes == spending_key));
@@ -570,8 +570,8 @@ mod tests {
         let restored = Wallet::open(&destination, BlockHash::ZERO, restored_password).unwrap();
         assert_eq!(restored.backup_json().unwrap(), backup);
         assert_eq!(
-            restored.keys().spending_key().to_bytes(),
-            source.keys().spending_key().to_bytes()
+            restored.keys().spending_key().unwrap().to_bytes(),
+            source.keys().spending_key().unwrap().to_bytes()
         );
         assert_eq!(restored.balance().unwrap(), 23);
         assert_eq!(restored.scanned_height().unwrap(), Some(1));

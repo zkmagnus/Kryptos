@@ -83,7 +83,7 @@ pub enum NotReady {
     TorUnavailable,
     /// Transport, peer and sync checks must remain ready before resuming.
     Stabilizing,
-    /// No peer has finished its handshake, on a network that needs one.
+    /// Too few authenticated maintained peers have completed their handshake.
     NoPeers,
     /// Blocks are downloading, or a peer reported a longer chain.
     Syncing,
@@ -797,7 +797,8 @@ async fn spawn_inner(
             }
         }
     });
-    let tip = watch::Sender::new(chain.tip()?.hash);
+    let chain_tip = chain.tip()?;
+    let tip = watch::Sender::new(chain_tip.hash);
     let mining_allowed = watch::Sender::new(false);
     let (peers_path, mut book) = saved_book(&config);
     let configured = starting_peers(&config, &mut book);
@@ -819,6 +820,7 @@ async fn spawn_inner(
             &config,
             &events,
             &tip,
+            chain_tip.height,
             tor.as_ref(),
             mining_allowed.subscribe(),
         );
@@ -864,7 +866,7 @@ async fn spawn_inner(
         sync_progress_at: 0,
         mining_blocked: None,
         mining_requires_tor: !config.offline || tor.is_some(),
-        mining_needs_peers: !config.offline && !config.bootstrap_mining,
+        mining_needs_peers: !config.offline,
         mining_min_peers: config.mining_min_peers,
         mining_ready_delay: std::time::Duration::from_secs(if config.offline {
             0
@@ -1144,6 +1146,7 @@ fn spawn_miner(
     config: &Config,
     events: &mpsc::Sender<Event>,
     tip: &watch::Sender<BlockHash>,
+    initial_height: u32,
     tor: Option<&Arc<TorNetwork>>,
     mining_allowed: watch::Receiver<bool>,
 ) -> (oneshot::Sender<()>, oneshot::Receiver<()>) {
@@ -1153,6 +1156,7 @@ fn spawn_miner(
         config.mining_threads,
         events.clone(),
         tip.subscribe(),
+        initial_height,
         tor.map(|network| network.status()),
         Some(mining_allowed),
     );

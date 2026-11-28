@@ -121,8 +121,9 @@ for future allocation when the current account reaches its bound.
 
 Legacy shared-key address recovery and scanning are no longer supported. Wallets
 with unsupported address metadata, including the reverted ek-only scheme 3,
-are rejected. The active format is composite `d || pk_d || ek`, with wallet
-scheme marker 1 and plaintext backup version 1. A full viewing key derives the
+are rejected. The active address wire format is 1 (`version(1) || d || pk_d || ek`),
+with wallet scheme marker 1 and plaintext backup version 1. These version fields
+are separate. A full viewing key derives the
 per-diversifier receiving keys without exposing the spending root. Scanning tries each allocated
 per-diversifier ML-KEM key. Automatic
 rotation therefore increases scan cost as the allocated range grows. It does not

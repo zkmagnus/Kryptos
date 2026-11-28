@@ -153,9 +153,10 @@ Submission-to-follower-tip samples were 1.510849, 1.810956, 2.206256 and
 This is a same-host, two-node isolated chain with no competing miners or user
 transactions. It does not measure a geographically distributed mainnet,
 transaction throughput, sustained production block intervals, or adversarial
-hashrate. Bootstrap mining and a zero mining-readiness delay are explicitly
-selected in the fixture. The existing test-network fixture is preserved as a
-separate wrapper around the same relay scenario.
+hashrate. That historical run selected bootstrap mining and a zero
+mining-readiness delay. Bootstrap mining has since been removed; the current
+fixture requires a valid peer and completed synchronization. The existing
+test-network fixture is preserved as a separate wrapper around the same relay scenario.
 
 The subsequent full workspace run (`cargo test --workspace --locked --offline
 --no-fail-fast -- --test-threads=2`) exited successfully: **701 passed, 0 failed, 13 ignored**, across 46 result groups.

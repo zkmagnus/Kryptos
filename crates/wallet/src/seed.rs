@@ -51,12 +51,12 @@ impl SeedPhrase {
     /// Returns [`Error::SeedPhrase`] for anything but a valid English
     /// mnemonic of 12 to 24 words.
     pub fn parse(text: &str) -> Result<Self> {
-        let normalized: Zeroizing<String> = Zeroizing::new(
+        let words = Zeroizing::new(
             text.split_whitespace()
                 .map(str::to_lowercase)
-                .collect::<Vec<_>>()
-                .join(" "),
+                .collect::<Vec<_>>(),
         );
+        let normalized = Zeroizing::new(words.join(" "));
         Mnemonic::parse_in(LANGUAGE, normalized.as_str())
             .map(Self)
             .map_err(|e| Error::SeedPhrase(e.to_string()))

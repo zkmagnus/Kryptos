@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1
 FROM rust:1.100.0-bookworm AS build
 RUN apt-get update && apt-get install --yes --no-install-recommends \
-    cmake clang libclang-dev pkg-config libssl-dev libsqlite3-dev liblzma-dev libzstd-dev \
+    cmake pkg-config libssl-dev libsqlite3-dev liblzma-dev libzstd-dev \
     && rm -rf /var/lib/apt/lists/*
 WORKDIR /src/Kryptos
 COPY Cargo.toml Cargo.lock rust-toolchain.toml ./

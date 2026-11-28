@@ -7,6 +7,11 @@ use protocol::transaction::Anchor;
 
 use crate::target::{ChainWork, Target};
 
+/// Mainnet RandomX key epoch length in blocks.
+pub const MAINNET_RANDOMX_EPOCH_BLOCKS: u32 = 2_048;
+/// Testnet RandomX key epoch length in blocks.
+pub const TESTNET_RANDOMX_EPOCH_BLOCKS: u32 = 256;
+
 /// A block every node must agree on: no chain that disagrees with it is
 /// accepted, and no reorganization may revert it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -72,6 +77,9 @@ pub struct PowLimitChange {
 pub struct ChainParams {
     /// RandomX key that separates this network's proof-of-work domain.
     pub randomx_key: &'static [u8],
+    /// Number of blocks in one RandomX key epoch. Epochs after zero derive a
+    /// new key from `randomx_key` using the consensus derivation domain.
+    pub randomx_key_rotation_interval: u32,
     /// The easiest allowed target at genesis; see [`Self::pow_limit_at`].
     pub pow_limit: Target,
     /// A later easiest allowed target, if the network changed it.
@@ -128,6 +136,26 @@ impl ChainParams {
         }
     }
 
+    /// RandomX key for the block at `height`. Epoch zero uses the configured
+    /// key. Later epochs derive a 32-byte key from that root and the epoch id.
+    pub fn randomx_key_at(&self, height: u32) -> Vec<u8> {
+        let interval = self.randomx_key_rotation_interval.max(1);
+        let epoch = u64::from(height / interval);
+        if epoch == 0 {
+            return self.randomx_key.to_vec();
+        }
+        crypto::hash::blake2b_short(
+            crypto::hash::RANDOMX_EPOCH_KEY,
+            &[self.randomx_key, &epoch.to_le_bytes()],
+        )
+        .to_vec()
+    }
+
+    /// Whether the configured epoch length is valid.
+    pub fn randomx_key_rotation_is_well_formed(&self) -> bool {
+        self.randomx_key_rotation_interval > 0
+    }
+
     /// The consensus branch in force at `height`: that of the last upgrade
     /// activated at or below it, or the genesis branch.
     pub fn branch_at(&self, height: u32) -> BranchId {
@@ -165,6 +193,7 @@ impl ChainParams {
     pub fn mainnet() -> Self {
         Self {
             randomx_key: b"Kryptos Mainnet RandomX v1",
+            randomx_key_rotation_interval: MAINNET_RANDOMX_EPOCH_BLOCKS,
             pow_limit: Target::from_compact(0x207f_ffff).expect("valid compact target"),
             pow_limit_change: None,
             block_interval: 120,
@@ -191,6 +220,7 @@ impl ChainParams {
     pub fn test() -> Self {
         Self {
             randomx_key: b"Kryptos Testnet RandomX v1",
+            randomx_key_rotation_interval: TESTNET_RANDOMX_EPOCH_BLOCKS,
             pow_limit: Target::from_compact(0x207f_ffff).expect("valid compact target"),
             pow_limit_change: None,
             // Long enough that the difficulty rule demands several nonces
@@ -382,5 +412,56 @@ mod tests {
             ChainParams::test().pow_limit,
             ChainParams::mainnet().pow_limit
         );
+    }
+
+    #[test]
+    fn randomx_key_epoch_vectors_and_boundaries_are_pinned() {
+        let params = ChainParams {
+            randomx_key_rotation_interval: 5,
+            ..ChainParams::test()
+        };
+        let genesis_key = params.randomx_key_at(0);
+        assert_eq!(params.randomx_key_at(4), genesis_key);
+        let epoch_one = params.randomx_key_at(5);
+        assert_eq!(epoch_one, params.randomx_key_at(9));
+        assert_ne!(epoch_one, genesis_key);
+        assert_ne!(params.randomx_key_at(10), epoch_one);
+        assert!(params.randomx_key_rotation_is_well_formed());
+        assert!(
+            !ChainParams {
+                randomx_key_rotation_interval: 0,
+                ..params
+            }
+            .randomx_key_rotation_is_well_formed()
+        );
+
+        let mainnet = ChainParams::mainnet();
+        let testnet = ChainParams::test();
+        assert_eq!(
+            mainnet.randomx_key_rotation_interval,
+            MAINNET_RANDOMX_EPOCH_BLOCKS
+        );
+        assert_eq!(
+            testnet.randomx_key_rotation_interval,
+            TESTNET_RANDOMX_EPOCH_BLOCKS
+        );
+        for (params, expected_epoch_one) in [
+            (
+                mainnet,
+                "aa54192de0842719e5f24f0430c788d2e37c00a4a763b4b06c4bae949c7e438e",
+            ),
+            (
+                testnet,
+                "c6417038286afec742f6f9b8a18087064d6de81e67755ccbff4ffa03f806bd10",
+            ),
+        ] {
+            let interval = params.randomx_key_rotation_interval;
+            assert_eq!(params.randomx_key_at(0), params.randomx_key);
+            assert_eq!(params.randomx_key_at(interval - 1), params.randomx_key);
+            let epoch_one = params.randomx_key_at(interval);
+            assert_eq!(crypto::encoding::to_hex(&epoch_one), expected_epoch_one);
+            assert_eq!(params.randomx_key_at(interval * 2 - 1), epoch_one);
+            assert_ne!(params.randomx_key_at(interval * 2), epoch_one);
+        }
     }
 }

@@ -1,9 +1,7 @@
-extern crate bindgen;
 extern crate cmake;
 
 use std::env;
 use std::error::Error;
-use std::path::PathBuf;
 
 fn main() -> Result<(), Box<dyn Error>> {
     // TODO: Env var for setting `-DARCH=native`.
@@ -36,13 +34,5 @@ fn main() -> Result<(), Box<dyn Error>> {
         println!("cargo:rustc-link-lib=dylib={cxx_runtime}");
     }
 
-    let bindings = bindgen::Builder::default()
-        .header("randomx/src/randomx.h")
-        .parse_callbacks(Box::new(bindgen::CargoCallbacks))
-        .generate()
-        .map_err(|_| std::io::Error::other("bindgen failed to generate RandomX bindings"))?;
-
-    let out_path = PathBuf::from(env::var("OUT_DIR")?);
-    bindings.write_to_file(out_path.join("bindings.rs"))?;
     Ok(())
 }

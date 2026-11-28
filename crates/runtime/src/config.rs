@@ -42,8 +42,8 @@ impl Network {
         }
     }
 
-    /// Online mining normally requires an authenticated outbound peer.
-    /// Explicit bootstrap and offline modes are configured per node.
+    /// Online mining requires an authenticated, synchronized peer.
+    /// Offline embedding is configured per node for controlled tests.
     pub fn mines_only_with_peers(self) -> bool {
         true
     }
@@ -117,9 +117,7 @@ pub struct Config {
     pub mine_to: Option<KryptosAddress>,
     /// Miner worker threads when mining. At least one.
     pub mining_threads: usize,
-    /// Allow the first node to mine without peers; still requires Tor and known sync.
-    pub bootstrap_mining: bool,
-    /// Distinct authenticated maintained peers required for ordinary online mining.
+    /// Distinct authenticated maintained peers required for online mining. At least one.
     pub mining_min_peers: usize,
     /// Seconds of continuous readiness before online mining starts or resumes.
     pub mining_ready_secs: u64,
@@ -152,14 +150,10 @@ impl Config {
         self.tor.validate()?;
         if self.mining_min_peers == 0 {
             return Err(crate::Error::Argument(
-                "mining-min-peers must be positive; use bootstrap-mining for a first node".into(),
+                "mining-min-peers must be at least 1".into(),
             ));
         }
-        if !self.offline
-            && !self.bootstrap_mining
-            && self.mine_to.is_some()
-            && self.mining_min_peers > self.max_outbound
-        {
+        if !self.offline && self.mine_to.is_some() && self.mining_min_peers > self.max_outbound {
             return Err(crate::Error::Argument(
                 "mining-min-peers exceeds max-outbound".into(),
             ));
@@ -200,7 +194,6 @@ impl Config {
             tor: TorConfig::default(),
             mine_to: None,
             mining_threads: 1,
-            bootstrap_mining: false,
             mining_min_peers: 1,
             mining_ready_secs: 5,
             rpc: None,
@@ -289,14 +282,31 @@ mod tests {
         assert!(config.validate().is_err());
     }
     #[test]
-    fn zero_peer_threshold_requires_explicit_bootstrap_instead() {
+    fn mining_always_requires_a_positive_peer_threshold() {
         let mut config = Config::test();
         config.mining_min_peers = 0;
         assert!(config.validate().is_err());
         config.mining_min_peers = 1;
-        config.bootstrap_mining = true;
+        assert!(config.validate().is_ok());
+    }
+
+    #[test]
+    fn online_mining_peer_threshold_must_fit_outbound_capacity() {
+        use crypto::keys::SpendingKey;
+        use rand::SeedableRng;
+        use rand_chacha::ChaCha20Rng;
+        use wallet::keys::WalletKeys;
+
+        let mut rng = ChaCha20Rng::seed_from_u64(501);
+        let keys = WalletKeys::from_spending_key(SpendingKey::random(&mut rng)).unwrap();
+        let mut config = Config::test();
+        config.mine_to = Some(keys.default_address().unwrap());
         config.offline = false;
         config.max_outbound = 0;
+        assert!(config.validate().is_err());
+        config.max_outbound = 1;
         assert!(config.validate().is_ok());
+        config.mining_min_peers = 2;
+        assert!(config.validate().is_err());
     }
 }

@@ -9,16 +9,16 @@ below create a test network over Tor. They do not activate a public release.
 The repository pins Rust 1.100.0 in `rust-toolchain.toml`; install the `x86_64`
 or `aarch64` host toolchain appropriate for the machine. `Cargo.lock` is
 committed, and Cargo is configured to use the checked-in vendor directory
-offline. RandomX builds vendored C++ and assembly with CMake. Bindgen also needs
-libclang at build time.
+offline. RandomX builds vendored C++ and assembly with CMake; its Rust FFI
+declarations are maintained manually, so builds do not need bindgen or libclang.
 
 Install the native build prerequisites for your platform:
 
 | Platform | Prerequisites |
 | --- | --- |
-| Linux x86_64 / aarch64 | C and C++ compilers, CMake, Clang, libclang, and pkg-config; on Debian/Ubuntu: `build-essential cmake clang libclang-dev pkg-config libssl-dev libsqlite3-dev liblzma-dev libzstd-dev` |
-| macOS Intel / Apple Silicon | Xcode Command Line Tools, CMake, LLVM/libclang; with Homebrew: `xcode-select --install` then `brew install cmake llvm` |
-| Windows x86_64 MSVC | Visual Studio Build Tools with the Desktop development with C++ workload, CMake, and LLVM/libclang; make LLVM's `bin` directory available to bindgen through `LIBCLANG_PATH` |
+| Linux x86_64 / aarch64 | C and C++ compilers, CMake, and pkg-config; on Debian/Ubuntu: `build-essential cmake pkg-config libssl-dev libsqlite3-dev liblzma-dev libzstd-dev` |
+| macOS Intel / Apple Silicon | Xcode Command Line Tools and CMake; with Homebrew: `xcode-select --install` then `brew install cmake pkg-config sqlite` |
+| Windows x86_64 MSVC | Visual Studio Build Tools with the Desktop development with C++ workload and Windows SDK, plus CMake and native SQLite libraries |
 
 Build the node and wallet command-line binaries from the repository root:
 
@@ -87,8 +87,12 @@ receiving address receives mining rewards:
 ```sh
 target/release/kryptos run --network test --datadir local-test/node-a \
   --p2p-port 19000 --rpc 127.0.0.1:18444 \
-  --wallet local-test/wallet.redb --mining-threads 1 --bootstrap-mining
+  --wallet local-test/wallet.redb --mining-threads 1
 ```
+
+The built-in miner uses RandomX Fast Mode with a shared 2,080 MiB dataset,
+plus the verifier cache and other node/prover memory. Dataset preparation adds
+startup time; see [RandomX mining modes and memory](randomx-mining.md).
 
 The control RPC listener is disabled by default; set `--rpc <IP:PORT>` to enable
 it on a local address. When mining is enabled from a wallet, the online node
@@ -101,11 +105,11 @@ resumes. Configure these with `--mining-min-peers` (default 1) and
 `--mining-ready-secs` (default 5). Explicitly offline embedded nodes can still
 mine without Tor.
 
-The example uses `--bootstrap-mining` because node A intentionally starts this
-test chain without peers. When joining an existing chain, omit that flag and
-configure `--seed`, `--addnode` or `--connect`. There are no built-in seed peers,
+Node A waits for at least one valid peer and initial synchronization before it
+mines. Start node B below to establish that connection. For an existing network,
+configure `--seed`, `--addnode` or `--connect`; there are no built-in seed peers,
 and `embedded Tor ready` alone does not establish chain synchronization. See
-[mining readiness](mining-readiness.md) for the bootstrap and recovery policy.
+[mining readiness](mining-readiness.md) for the recovery policy.
 
 After service readiness, copy node A's reported onion hostname into
 `KRYPTOS_ONION_A`. The placeholder below is deliberately not a working peer:
@@ -148,9 +152,7 @@ Agree on source revision, genesis and consensus parameters before joining. Suppl
 repeatable `--seed`, `--addnode` or `--connect` onion endpoints. `--no-seeds` disables
 built-in seeds; their lists are currently empty. `--max-outbound` defaults to eight,
 `--max-inbound` to 32, and `--no-p2p` disables inbound P2P. No public bootstrap service
-is provided. Online mining requires synced outbound peers unless the operator
-explicitly selects `--bootstrap-mining`; height growth under bootstrap mode alone
-does not prove membership in another network.
+is provided. Online mining requires at least one valid synced outbound peer.
 
 The old P2P `--listen`, `--socks-port`, `--tor-binary`, `--tor-external`, `--proxy`
 and `--advertise` flags are removed. There is no external Tor configuration to
@@ -250,8 +252,9 @@ are separate from the embedded-network migration's workspace test run.
 
 ## Backup and recovery
 
-Current wallets use composite `d || pk_d || ek` addresses, address scheme
-marker 1 and backup JSON version 1. The ek-only development format (scheme 3,
+Current wallets use address wire format 1 (`version(1) || d || pk_d || ek`),
+address scheme marker 1 and backup JSON version 1. These version fields are
+separate. The ek-only development format (scheme 3,
 backup version 2) has been reverted and is rejected. There is no automatic
 conversion of those databases or exports; preserve them with their matching
 software. See the [address design](../wallet/diversified-ml-kem-addresses.md) and

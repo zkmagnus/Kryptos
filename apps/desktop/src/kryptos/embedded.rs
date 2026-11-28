@@ -49,7 +49,6 @@ impl NodeOptions {
             tor: runtime::config::TorConfig::default(),
             mine_to: None,
             mining_threads: 1,
-            bootstrap_mining: false,
             mining_min_peers: 1,
             mining_ready_secs: 5,
             rpc: None,

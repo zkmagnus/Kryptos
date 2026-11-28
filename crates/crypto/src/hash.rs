@@ -78,6 +78,9 @@ pub const TX_ROOT: Domain = Domain(b"TxRoot__________");
 /// Merkle commitment to complete block-body bytes, including authorization.
 pub const BLOCK_BODY: Domain = Domain(b"BlockBodyTree___");
 
+/// Derivation of a network's height-epoch RandomX key from its genesis key.
+pub const RANDOMX_EPOCH_KEY: Domain = Domain(b"RandXEpochKey___");
+
 /// Append-only Merkle commitment to height-indexed block headers.
 pub const HEADER_TREE: Domain = Domain(b"HeaderTree______");
 

@@ -10,6 +10,27 @@ configuration values or JSON-RPC parameters. Losing the password
 requires recovery from a seed with its address range, or a trusted JSON backup.
 No password-change command is implemented yet.
 
+## Full viewing keys and watch-only wallets
+
+An encrypted spending wallet stores its spending key; the full viewing key is
+derived when it opens. `export-view-key` writes a separate plaintext bundle
+containing the full viewing key, network identity, allocated address range and
+current receive index. It does not export the spending key:
+
+```sh
+target/release/kryptos export-view-key --wallet wallet.dat --out wallet.view.json
+target/release/kryptos import-view-key --view-key wallet.view.json \
+  --wallet wallet-watch.redb
+```
+
+The imported wallet is encrypted with its own password, can scan and show
+activity, and cannot send or retry payments. It scans from genesis for the
+exported address range. Re-export the key after allocating additional addresses
+if the watch-only copy must include those addresses. A full viewing key is
+privacy-sensitive: anyone with it can derive the wallet's addresses and inspect
+its incoming activity, even though it cannot authorize a spend. Protect the
+plaintext bundle like private wallet data.
+
 The chain has not launched. Only the current encrypted database format is
 accepted: there is no plaintext wallet conversion command, automatic schema
 migration or support for older development wallets. Create a fresh wallet for

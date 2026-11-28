@@ -1,26 +1,28 @@
 # Building Kryptos
 
-This guide covers building the node, wallet tools, and tests from this repository.
+This guide covers building the node, wallet tools, desktop application, and tests
+from this repository.
 Run commands from the Kryptos repository root, the directory containing
 `Cargo.toml`, `Cargo.lock`, `rust-toolchain.toml`, `.cargo/`, and `crates/`.
-The independent dependency repository lives next to this checkout at
-`../dependency/`.
 
-The project uses Rust **1.100.0**, edition **2021**, and vendored Cargo dependencies.
+The project uses Rust **1.100.0** and vendored Cargo dependencies. Core crates use
+edition **2021**; the desktop app uses edition **2024**.
 Tor is embedded through Arti. Building does not require a Tor daemon, Tor Browser,
-SOCKS proxy, or running Docker. Docker is an optional packaging route.
+SOCKS proxy, or running Docker. The Docker packaging files are currently out of
+date with the Cargo workspace; see [Docker packaging status](#6-docker-packaging-status).
 
 ## 1. Install native build tools
 
-Rust alone is not sufficient: RandomX compiles C++ and assembly with CMake, and
-bindgen loads libclang to generate its Rust bindings.
+Rust alone is not sufficient: RandomX compiles C++ and assembly with CMake. Its
+C API is declared in the vendored Rust FFI module, so building does not require
+bindgen or libclang.
 
 ### Debian 13 / Ubuntu
 
 ```sh
 sudo apt update
 sudo apt install --yes \
-  build-essential cmake clang libclang-dev pkg-config \
+  build-essential cmake pkg-config \
   libssl-dev libsqlite3-dev liblzma-dev libzstd-dev \
   ca-certificates git curl python3
 ```
@@ -35,12 +37,11 @@ not require running those Python scripts.
 
 ### macOS
 
-Install Xcode Command Line Tools, then CMake and LLVM through Homebrew:
+Install Xcode Command Line Tools, then CMake and pkg-config through Homebrew:
 
 ```sh
 xcode-select --install
-brew install cmake llvm pkg-config sqlite
-export LIBCLANG_PATH="$(brew --prefix llvm)/lib"
+brew install cmake pkg-config sqlite
 export PKG_CONFIG_PATH="$(brew --prefix sqlite)/lib/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
 ```
 
@@ -52,13 +53,8 @@ the path above makes its Homebrew package discoverable. See the portability job 
 ### Windows x86_64 MSVC
 
 Install Visual Studio Build Tools with the **Desktop development with C++**
-workload and Windows SDK, plus CMake and LLVM/libclang. Open a Developer PowerShell
-with the MSVC tools available. Set `LIBCLANG_PATH` to the directory containing
-`libclang.dll`; for the standard LLVM installation:
-
-```powershell
-$env:LIBCLANG_PATH = "$env:ProgramFiles\LLVM\bin"
-```
+workload and Windows SDK, plus CMake. Open a Developer PowerShell with the MSVC
+tools available.
 
 Also provide an MSVC-compatible SQLite development installation, including its
 header, import library, and runtime DLL. The current Arti dependency configuration
@@ -104,55 +100,11 @@ rust-analyzer --version
 
 ## 3. Verify the offline dependency setup
 
-Cargo sources come from the independent
-[kryptos-dependency](https://github.com/zkmagnus/kryptos-dependency) repository.
-Use sibling checkouts rather than nesting repositories:
-
-```text
-workspace/
-├── Kryptos/
-├── dependency/
-└── gui/          # Optional standalone desktop client
-```
-
-For a fresh checkout:
-
-```sh
-git clone https://github.com/zkmagnus/Kryptos.git
-cd Kryptos
-python3 scripts/setup_dependencies.py
-```
-
-`DEPENDENCY_REV` pins the reviewed dependency source commit. The setup script
-clones that snapshot into `../dependency/` when needed. For an older published
-snapshot with a flat crate layout, it moves complete package directories into
-`registry/` and `patches/` without editing package source contents. These layout
-moves appear as local changes in that dependency checkout until committed there.
-The script preserves existing local work; it does not commit or push changes.
-It also installs the checksum-verified application Halo2 source overlay. When
-first applying or refreshing that overlay in an existing build tree, run
-`cargo clean -p halo2_proofs` before rebuilding so cached registry artifacts
-cannot retain the previous backend. See
-[dependency maintenance](docs/development/dependency-maintenance.md) for details.
-
-For an existing prepared checkout, validate the revision and layout offline:
-
-```sh
-python3 scripts/setup_dependencies.py --check
-```
-
-After deliberately changing `DEPENDENCY_REV`, explicitly update a clean checkout:
-
-```sh
-python3 scripts/setup_dependencies.py --update
-```
-
-Keep the complete sibling dependency checkout and Kryptos `.cargo/config.toml`.
-Cargo replaces crates.io with `../dependency/registry/` and defaults to offline
-mode. The local RandomX path patch lives in
-`../dependency/patches/randomx-bindings-sys/`; both directories are required.
-The GUI is a separate application with its own manifest and lockfile; building
-Kryptos does not build or require it.
+The Rust build uses the checked-in `vendor/registry/` source tree. The root
+`.cargo/config.toml` redirects crates.io to that directory and enables offline
+mode; `Cargo.toml` points the RandomX FFI patch into `vendor/` as well.
+The lockfile and vendor tree are included in a fresh checkout, so you do not need
+to clone a sibling dependency repository to build the workspace.
 
 ```sh
 cargo metadata --locked --offline --format-version 1 > /dev/null
@@ -169,9 +121,12 @@ cargo metadata --locked --offline --format-version 1 | Out-Null
 Rust and native system packages before disconnecting: vendoring does not include
 the compiler, OS packages, or Docker base images.
 
-The dependency snapshot contains local RandomX and bindgen fixes. Preserve it
-instead of replacing it with an unreviewed `cargo vendor` run. Dependency maintenance is
-covered in [dependency-maintenance.md](docs/development/dependency-maintenance.md).
+The repository also includes `scripts/setup_dependencies.py` for preparing and
+validating the separately pinned upstream dependency snapshot used by dependency
+maintenance and CI checks. It is not needed for normal Cargo builds from the
+checked-in vendor tree. See
+[dependency maintenance](docs/development/dependency-maintenance.md) for when to
+use that script and how the vendored sources are updated.
 
 The excluded `fuzz/` project has a separate dependency gap: `libfuzzer-sys` is not
 vendored. Normal workspace builds and tests do not build it. Do not assume that
@@ -179,8 +134,8 @@ the commands here also prepare an offline fuzzing environment.
 
 ## 4. Build release binaries
 
-One release build produces the node and wallet CLI (`kryptos`) and the local
-scanner (`kryptoscan`). The commands below select both with `-p runtime --bins`.
+The CLI package is `kryptos-cli`; `runtime` is a library crate. Building all CLI
+binaries produces `kryptos`, `kryptoscan`, and `kryptos-wallet-api`.
 
 Choose one of the following CPU configurations. Two Cargo build jobs are a useful
 starting point for limiting simultaneous compiler processes; reduce this to one
@@ -193,7 +148,7 @@ clear environment overrides before building:
 
 ```sh
 unset CARGO_ENCODED_RUSTFLAGS RUSTFLAGS
-CARGO_BUILD_JOBS=2 cargo build --release --locked --offline -p runtime --bins
+CARGO_BUILD_JOBS=2 cargo build --release --locked --offline -p kryptos-cli --bins
 ```
 
 ### Build for other machines with the same target platform
@@ -202,7 +157,7 @@ Use the target's default CPU baseline instead of the build machine's CPU feature
 
 ```sh
 unset CARGO_ENCODED_RUSTFLAGS
-RUSTFLAGS="" CARGO_BUILD_JOBS=2 cargo build --release --locked --offline -p runtime --bins
+RUSTFLAGS="" CARGO_BUILD_JOBS=2 cargo build --release --locked --offline -p kryptos-cli --bins
 ```
 
 PowerShell, for Windows x86_64:
@@ -211,7 +166,7 @@ PowerShell, for Windows x86_64:
 Remove-Item Env:CARGO_ENCODED_RUSTFLAGS -ErrorAction SilentlyContinue
 $env:RUSTFLAGS = "-C target-cpu=x86-64"
 $env:CARGO_BUILD_JOBS = "2"
-cargo build --release --locked --offline -p runtime --bins
+cargo build --release --locked --offline -p kryptos-cli --bins
 ```
 
 An explicit x86-64 baseline also works in PowerShell versions where assigning an
@@ -236,6 +191,7 @@ job count.
 | --- | --- | --- |
 | `kryptos` | `target/release/kryptos` | Node and wallet command-line interface |
 | `kryptoscan` | `target/release/kryptoscan` | Scan a local chain database into a wallet |
+| `kryptos-wallet-api` | `target/release/kryptos-wallet-api` | Wallet API service |
 
 Windows adds `.exe`. An explicit `--target` adds the target triple beneath
 `target/`; `CARGO_TARGET_DIR` changes the output root.
@@ -245,20 +201,29 @@ Check that the binaries start without opening a node or modifying a wallet:
 ```sh
 ./target/release/kryptos --help
 ./target/release/kryptoscan --help
+./target/release/kryptos-wallet-api --help
 ```
 
 If you only need the node/CLI executable, select it with `--bin kryptos`:
 
 ```sh
-CARGO_BUILD_JOBS=2 cargo build --release --locked --offline -p runtime --bin kryptos
+CARGO_BUILD_JOBS=2 cargo build --release --locked --offline -p kryptos-cli --bin kryptos
 ```
 
-For running nodes, choosing onion peers, creating wallets, and recovery, follow
+Build the desktop application separately with:
+
+```sh
+CARGO_BUILD_JOBS=2 cargo build --release --locked --offline -p kryptos-desktop
+```
+
+The default workspace members select the CLI package, so a plain `cargo build`
+does not build the desktop application. For running nodes, choosing onion peers,
+creating wallets, and recovery, follow
 the [operations guide](docs/guides/operations.md). Built-in seed lists are empty, so a
 successful build alone does not connect a node to an existing Kryptos network.
 
 Keep production builds on the default features used above. `--all-features`
-enables P2P `test-support`, which is intended for fixtures.
+also enables P2P `test-support` and desktop hot-reloading.
 
 ## 5. Development checks and tests
 
@@ -271,20 +236,19 @@ CARGO_BUILD_JOBS=2 cargo check --workspace --all-targets --locked --offline
 For normal development executables:
 
 ```sh
-CARGO_BUILD_JOBS=2 cargo build --locked --offline -p runtime --bins
+CARGO_BUILD_JOBS=2 cargo build --locked --offline -p kryptos-cli --bins
 ```
 
 These executables are written under `target/debug/` by default.
 
-### Keeping development builds small
+### Development build size and iteration
 
-The workspace's `dev` and `test` profiles disable debug information and
-incremental compilation. This avoids full Rust debug symbols in each test
-executable and the additional incremental compiler cache. Changed crates may
-take longer to recompile; Cargo still reuses unchanged compiled dependencies.
-Rust debug assertions and overflow checks remain enabled. Test optimization
-defaults to level 1; `halo2_proofs`, `pasta_curves`, and `halo2_gadgets` use level 3
-to speed up proof-heavy tests. See [Cargo profiles](https://doc.rust-lang.org/cargo/reference/profiles.html)
+The workspace's `dev` and `test` profiles disable debug information and enable
+incremental compilation. This avoids full Rust debug symbols while preserving
+incremental state for faster rebuilds of changed workspace crates; it uses more
+space under `target/`. Rust debug assertions and overflow checks remain enabled.
+Test optimization defaults to level 1; `halo2_proofs`, `pasta_curves`, and
+`halo2_gadgets` use level 3 to speed up proof-heavy tests. See [Cargo profiles](https://doc.rust-lang.org/cargo/reference/profiles.html)
 for these settings and their overrides.
 
 During iteration, check and test the affected package before running the full
@@ -298,8 +262,9 @@ cargo test -p wallet --lib --locked --offline -- --test-threads=2
 Reuse one target directory and consistent CPU flags for routine commands; the
 default directory is `target/`. Different profiles, features, CPU flags and
 target directories can retain additional artifacts. Avoid cleaning after every
-test, which forces dependencies to compile again. These settings reduce cache
-growth but do not impose a disk quota or remove existing artifacts.
+test, which forces dependencies to compile again. Incremental compilation can
+increase cache size, and Cargo does not impose a disk quota or remove existing
+artifacts automatically.
 
 For a debugging session, explicitly enable full debug information, for example
 on POSIX shells:
@@ -330,7 +295,10 @@ See the [script guide](scripts/README.md) for helper purposes, usage, and
 dependency setup tests.
 
 Proof generation and RandomX tests can be slow. Limiting test threads reduces
-simultaneous proving/mining work. Some runtime tests bind RPC loopback sockets or
+simultaneous proving/mining work. Fast Mode regressions and built-in mining tests
+allocate over 2 GiB per simultaneous miner; use `--test-threads=1` on hosts with
+limited RAM. See [RandomX mining memory and startup](docs/guides/randomx-mining.md).
+Some runtime tests bind RPC loopback sockets or
 exercise process signals; a sandbox denying these operations can cause failures.
 Clippy currently reports existing warnings; a successful command is not a claim
 of a warning-free codebase.
@@ -357,41 +325,15 @@ phase. See [Tor networking](docs/networking/tor-only-networking.md) for verified
 remaining coverage limits. Avoid using an unrestricted `--ignored` on the entire
 workspace: it also includes measurements and a table-generation utility.
 
-## 6. Optional Docker build
+## 6. Docker packaging status
 
-With Docker Engine, Buildx, and Compose available, build from the repository root:
-
-```sh
-python3 scripts/setup_dependencies.py --check
-sudo docker build --build-context dependency_sources=../dependency --tag kryptos:local .
-sudo docker run --rm kryptos:local --help
-```
-
-Omit `sudo` if your Docker setup already allows access as your normal user. The
-Dockerfile builds a portable release `kryptos` executable in a Rust 1.100.0 builder
-and copies it into a Debian Bookworm runtime image with its runtime libraries.
-The image packages only `kryptos`, which includes the wallet CLI; `kryptoscan` is not packaged.
-
-The named `dependency_sources` build context supplies the sibling dependency
-checkout. Compose supplies the same additional context from `../dependency/`.
-Prepare and check that checkout before either build. The Dockerfile copies only
-its `registry/` and `patches/` inputs, not its Git metadata.
-
-Docker needs network access for base images and `apt` packages unless these are
-provided locally. Only the Cargo dependency build inside the image is offline.
-The supplied Docker configuration has not yet been validated by an image build
-in this development session; source-build and Tor-test results do not establish
-container readiness.
-
-To build the Compose service and inspect its configuration without starting it:
-
-```sh
-sudo docker compose config
-sudo docker compose build
-```
-
-For running the container, see [operations](docs/guides/operations.md). The supplied
-Compose file uses a persistent datadir volume and publishes no host ports.
+The checked-in Dockerfile and Compose configuration have not been updated for
+the current workspace and dependency layout. The Dockerfile still selects the
+old `runtime` binary target and expects an external dependency build context,
+while Cargo now builds CLI targets from `kryptos-cli` and reads sources from the
+checked-in `vendor/` tree. Its build context also omits the `apps/` and `vendor/`
+files required by the root workspace. Docker image and Compose builds therefore
+are not currently supported by this guide; use the native Cargo commands above.
 
 ## 7. Cross-compilation
 
@@ -408,7 +350,7 @@ configuration as well. Once those are configured:
 ```sh
 unset CARGO_ENCODED_RUSTFLAGS
 RUSTFLAGS="" CARGO_BUILD_JOBS=2 cargo build --release --locked --offline \
-  --target aarch64-unknown-linux-gnu -p runtime --bins
+  --target aarch64-unknown-linux-gnu -p kryptos-cli --bins
 ```
 
 The outputs are under `target/aarch64-unknown-linux-gnu/release/`. The CI portability
@@ -421,10 +363,9 @@ been executed as part of writing this document.
 | Symptom | Action |
 | --- | --- |
 | Wrong Rust version or missing `rust-analyzer` | Run inside the repo and inspect `rustup show active-toolchain`. Install components for `1.100.0`, not only for global `stable`. |
-| `Unable to find libclang` | Install libclang development files and set `LIBCLANG_PATH` to the directory containing its shared library. On macOS, use the Homebrew LLVM path above. |
 | CMake, C++ compiler, or linker missing | Install the native prerequisites for the target platform; on Windows, use a Developer PowerShell with MSVC available. |
 | OpenSSL/pkg-config discovery fails on Linux | Check `libssl-dev` and `pkg-config`. For cross builds, check target libraries and sysroot rather than pointing at host libraries. |
-| Cargo cannot find a package offline | Run `python3 scripts/setup_dependencies.py --check` and verify that `../dependency/`, `DEPENDENCY_REV`, `Cargo.lock`, and `.cargo/config.toml` match this checkout. The separate fuzz dependency gap is documented above. |
+| Cargo cannot find a package offline | Verify that `vendor/registry/`, `Cargo.lock`, and `.cargo/config.toml` match this checkout. The separately pinned source snapshot is not required for normal builds; the separate fuzz dependency gap is documented above. |
 | `--locked` reports that the lockfile needs updating | Check for inconsistent manifest/lockfile edits. Dependency updates require a coordinated vendor update; dropping `--locked` is not a build repair. |
 | Compiler/linker is killed or runs out of memory | Retry with `CARGO_BUILD_JOBS=1` and close other heavy builds. For iteration, use `cargo check` or a debug build instead of release LTO. |
 | Binary fails with an illegal instruction on another CPU | Rebuild using the portable CPU configuration above and check native RandomX architecture requirements. |

@@ -18,6 +18,7 @@ Run shell examples from the repository root unless an example says otherwise.
 
 - [Running and checking Kryptos](guides/operations.md)
 - [Mining readiness](guides/mining-readiness.md)
+- [RandomX mining modes and memory](guides/randomx-mining.md)
 
 ## API and RPC
 

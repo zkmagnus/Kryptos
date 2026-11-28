@@ -45,7 +45,7 @@ The final full suite completed in approximately 17 seconds after compilation.
 The two loopback control fixtures require permission to bind local sockets;
 they passed outside the socket-restricted sandbox. GUI offline checks use the
 previously populated Cargo registry cache, in addition to the local RandomX
-and bindgen patches. They do not establish a fully vendored GUI build.
+patch. They do not establish a fully vendored GUI build.
 
 The debug executable was opened on an X11 desktop with isolated temporary
 configuration/data directories and external-node mode selected. The Overview
@@ -59,14 +59,10 @@ allowance while constructing the proof verifier. The final test profile matches
 the core optimization settings, and startup has a separate bounded 180-second
 allowance. Regular control requests remain bounded separately.
 
-The initial registry build of `bindgen 0.58.1` emitted a future-incompatibility
-notice about trailing semicolons in logging macros. The GUI now patches bindgen
-to the already-corrected source in the pinned core dependency snapshot at
-`../dependency/registry/bindgen/`. No dependency sources were edited for this fix.
-The follow-up `cargo check --offline --all-targets --future-incompat-report`
-passed and reported zero dependencies with future-incompatible warnings.
-Ordinary legacy warnings from this old bindgen source are now visible because
-it is a local path dependency; they do not fail this build check.
+This validation predates the core's manual RandomX FFI migration. It does not
+verify the replacement declarations. The desktop app is a member of the root
+workspace and uses its `Cargo.lock`; re-run the desktop checks against the
+migrated core before treating this report as current build validation.
 
 ## Limits
 

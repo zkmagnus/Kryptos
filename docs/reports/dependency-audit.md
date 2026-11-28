@@ -106,7 +106,7 @@ adds advisory exclusions, and does not claim a new successful security audit.
 
 The excluded fuzz project cannot resolve fully from the current vendor tree:
 `libfuzzer-sys` is not vendored. Preparing offline fuzzing requires a separate
-reviewed dependency/vendor update. Preserve the local RandomX and bindgen patches
+reviewed dependency/vendor update. Preserve the local RandomX FFI patch
 when maintaining vendor sources; do not replace the tree wholesale.
 
 ## Reproducing the dependency inspection

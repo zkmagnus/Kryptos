@@ -292,7 +292,8 @@ impl Validator<'_> {
     /// version, timestamp, target and proof of work, cheapest first.
     fn check_header(&self, header: &BlockHeader, recent: &[BlockHeader]) -> Result<Target> {
         let target = self.check_header_rules(header, recent)?;
-        self.pow.check(header)?;
+        let key = self.params.randomx_key_at(header.height);
+        self.pow.check_with_key(header, &key)?;
         Ok(target)
     }
 

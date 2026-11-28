@@ -25,7 +25,7 @@ repository whose files you changed.
 - Commit node source, documentation, configuration, and `Cargo.lock` changes in
   Kryptos. The node repository does not track dependency or GUI directories.
 - Commit dependency source or layout changes in the dependency repository.
-  Preserve local RandomX and bindgen fixes, package checksums, and license files.
+  Preserve the local RandomX FFI patch, package checksums, and license files.
 - Commit GUI changes in the GUI repository, using its own manifest, lockfile,
   and development checks.
 

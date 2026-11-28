@@ -132,6 +132,9 @@ pub fn prepare_payment_operation(
     created_at: u64,
     build: impl FnOnce(&[u64]) -> Result<Built>,
 ) -> Result<Operation> {
+    if !wallet.can_spend() {
+        return Err(Error::WatchOnly);
+    }
     let _guard = wallet
         .payment_lock
         .lock()
@@ -292,7 +295,7 @@ fn build_selected(
     rng: &mut (impl RngCore + CryptoRng),
 ) -> Result<Built> {
     let keys = wallet.keys();
-    let sk = keys.spending_key();
+    let sk = keys.spending_key().ok_or(crate::Error::WatchOnly)?;
     let amount = payment.amount;
     let positions: Vec<u64> = chosen.iter().map(|n| n.position).collect();
     let (paths, anchor) = wallet.witnesses(&positions)?;

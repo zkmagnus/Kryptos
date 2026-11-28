@@ -14,10 +14,11 @@ shielded pool or spend authorization post-quantum.
 
 ## Rules and encoding
 
-- The composite address is `d || pk_d || ek`. Derive an ML-KEM-768 receiver key
-  pair deterministically from the full viewing key material and the address
-  diversifier. The existing `ak`, `nk`, `rivk`, `ivk`, `pk_d`, and diversifier
-  derivations remain unchanged. The FVK derives both the Pallas incoming viewing
+- The wire-version-1 composite address is `version(1) || d || pk_d || ek`.
+  Derive an ML-KEM-768 receiver key pair deterministically from the full viewing
+  key material and the address diversifier. The existing `ak`, `nk`, `rivk`,
+  `ivk`, `pk_d`, and diversifier derivations remain unchanged. The FVK derives
+  both the Pallas incoming viewing
   key and the per-diversifier ML-KEM receiving keys without spending authority.
 - Each new payment address carries its own ML-KEM encapsulation key. Legacy
   addresses used one shared key for all diversifiers of a full viewing key;

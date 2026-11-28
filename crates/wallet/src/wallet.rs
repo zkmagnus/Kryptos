@@ -4,7 +4,7 @@
 //!
 //! | table | key | value |
 //! |---|---|---|
-//! | `meta` | name | spending key, fingerprint, genesis |
+//! | `meta` | name | spending key or full viewing key, fingerprint, genesis |
 //! | `coins` | tree position | owned capsule (persistent table name) |
 //! | `heights` | height | block hash, tree size before the block |
 //! | `shards`, `cap`, `checkpoints` | see [`crate::tree`] | the witness tree |
@@ -23,7 +23,7 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 use crypto::diversifier::DiversifierIndex;
-use crypto::keys::SpendingKey;
+use crypto::keys::{FullViewingKey, SpendingKey, FULL_VIEWING_KEY_LEN};
 use crypto::merkle::{MerklePath, Node};
 use incrementalmerkletree::frontier::Frontier;
 use incrementalmerkletree::{Marking, Position, Retention};
@@ -63,6 +63,7 @@ const ADDRESSES: TableDefinition<u64, &[u8]> = TableDefinition::new("addresses")
 const OPERATIONS: TableDefinition<u64, &[u8]> = TableDefinition::new("operations");
 
 const SPENDING_KEY: &str = "spending_key";
+const FULL_VIEWING_KEY: &str = "full_viewing_key";
 const FINGERPRINT: &str = "fingerprint";
 const GENESIS: &str = "genesis";
 /// The next diversifier index to allocate. Issued indices are never reused.
@@ -117,6 +118,7 @@ const TAG_SPENDING_KEY: u8 = 0;
 const TAG_CAPSULE: u8 = 1;
 const TAG_LABEL: u8 = 2;
 const TAG_OPERATION: u8 = 3;
+const TAG_FULL_VIEWING_KEY: u8 = 4;
 
 /// Open the exact file redb will use, restricting access before any wallet
 /// secrets are written or read. Unix wallets are owner-only from creation;
@@ -241,6 +243,9 @@ impl Wallet {
     /// # Errors
     /// Fails on a database or JSON value conversion error.
     pub fn backup_json(&self) -> Result<Vec<u8>> {
+        if !self.keys.can_spend() {
+            return Err(Error::WatchOnly);
+        }
         let tx = self.db.begin_read()?;
         let meta = tx.open_table(META)?;
         let meta_rows = meta
@@ -383,6 +388,46 @@ impl Wallet {
         Ok(wallet)
     }
 
+    /// Creates an encrypted wallet that can scan and derive addresses but
+    /// cannot authorize spends.
+    ///
+    /// The imported viewing key scans every allocated address from genesis so
+    /// no separate chain checkpoint is needed. `address_end` is exclusive.
+    ///
+    /// # Errors
+    /// Rejects an empty or oversized address range, an existing destination,
+    /// or invalid key/database state.
+    pub fn create_view_only(
+        path: impl AsRef<Path>,
+        fvk: FullViewingKey,
+        genesis: BlockHash,
+        password: &[u8],
+        address_end: u64,
+        current_receive_index: Option<u64>,
+        rng: &mut (impl RngCore + CryptoRng),
+    ) -> Result<Self> {
+        let range = AddressScanRange {
+            start: 0,
+            end: address_end,
+        }
+        .validate()?;
+        if range.end == 0 || current_receive_index.is_some_and(|index| index >= range.end) {
+            return Err(crypto::Error::InvalidDerivation("view-key address range").into());
+        }
+        let keys = WalletKeys::from_full_viewing_key(fvk)?;
+        let wallet = Self::create_with(
+            path,
+            keys,
+            genesis,
+            password,
+            range,
+            current_receive_index,
+            rng,
+        )?;
+        wallet.set_initial_birthday(0)?;
+        Ok(wallet)
+    }
+
     fn set_initial_birthday(&self, height: u32) -> Result<()> {
         let tx = self.db.begin_write()?;
         {
@@ -433,15 +478,17 @@ impl Wallet {
     }
 
     fn open_database(db: Database, genesis: BlockHash) -> Result<Self> {
-        let (stored_sk, stored_genesis) = {
+        let (stored_sk, stored_fvk, stored_fingerprint, stored_genesis) = {
             let tx = db.begin_read()?;
             let meta = tx.open_table(META)?;
             let stored_sk = meta.get(SPENDING_KEY)?.map(|v| v.value().to_vec());
+            let stored_fvk = meta.get(FULL_VIEWING_KEY)?.map(|v| v.value().to_vec());
+            let stored_fingerprint = meta.get(FINGERPRINT)?.map(|v| v.value().to_vec());
             let stored = meta
                 .get(GENESIS)?
                 .map(|v| v.value().to_vec())
                 .ok_or(Error::WrongWallet)?;
-            (stored_sk, stored)
+            (stored_sk, stored_fvk, stored_fingerprint, stored)
         };
         if stored_genesis != genesis.as_bytes() {
             return Err(Error::WrongWallet);
@@ -450,11 +497,26 @@ impl Wallet {
             let tx = db.begin_read()?;
             read_auto_rotate_receive(&tx.open_table(META)?)?;
         }
-        let stored = stored_sk.ok_or(Error::WrongWallet)?;
-        let sk_bytes: [u8; 32] = stored
-            .try_into()
-            .map_err(|_| Error::Corrupt("spending key"))?;
-        let keys = WalletKeys::from_spending_key(SpendingKey::from_bytes(sk_bytes))?;
+        let keys = match (stored_sk, stored_fvk) {
+            (Some(stored), None) => {
+                let sk_bytes: [u8; 32] = stored
+                    .try_into()
+                    .map_err(|_| Error::Corrupt("spending key"))?;
+                WalletKeys::from_spending_key(SpendingKey::from_bytes(sk_bytes))?
+            }
+            (None, Some(stored)) => {
+                let stored = FileKey.open(TAG_FULL_VIEWING_KEY, 0, &stored)?;
+                let fvk_bytes: [u8; FULL_VIEWING_KEY_LEN] = stored
+                    .try_into()
+                    .map_err(|_| Error::Corrupt("full viewing key"))?;
+                WalletKeys::from_full_viewing_key(FullViewingKey::from_bytes(&fvk_bytes)?)?
+            }
+            _ => return Err(Error::Corrupt("wallet key capability")),
+        };
+        let stored_fingerprint = stored_fingerprint.ok_or(Error::Corrupt("wallet fingerprint"))?;
+        if stored_fingerprint != keys.fingerprint() {
+            return Err(Error::Corrupt("wallet key fingerprint"));
+        }
         Self::validate_metadata(&db)?;
         let file_key = FileKey;
         Ok(Self {
@@ -474,7 +536,15 @@ impl Wallet {
         range: AddressScanRange,
         receive_index: Option<u64>,
     ) -> Result<Self> {
-        let sealed_key = file_key.seal(TAG_SPENDING_KEY, 0, &keys.spending_key().to_bytes())?;
+        let sealed_spending_key = keys
+            .spending_key()
+            .map(|key| file_key.seal(TAG_SPENDING_KEY, 0, &key.to_bytes()))
+            .transpose()?;
+        let sealed_viewing_key = if keys.can_spend() {
+            None
+        } else {
+            Some(file_key.seal(TAG_FULL_VIEWING_KEY, 0, &keys.full_viewing_key().to_bytes())?)
+        };
         let tx = db.begin_write()?;
         {
             let mut meta = tx.open_table(META)?;
@@ -489,7 +559,12 @@ impl Wallet {
             if meta.get(GENESIS)?.is_some() {
                 return Err(Error::WrongWallet);
             }
-            meta.insert(SPENDING_KEY, sealed_key.as_slice())?;
+            if let Some(sealed) = sealed_spending_key.as_ref() {
+                meta.insert(SPENDING_KEY, sealed.as_slice())?;
+            }
+            if let Some(sealed) = sealed_viewing_key.as_ref() {
+                meta.insert(FULL_VIEWING_KEY, sealed.as_slice())?;
+            }
             meta.insert(FINGERPRINT, keys.fingerprint().as_slice())?;
             meta.insert(GENESIS, genesis.as_bytes().as_slice())?;
             meta.insert(ADDRESS_KEY_SCHEME, [1u8].as_slice())?;
@@ -715,6 +790,11 @@ impl Wallet {
     /// The unlocked keys.
     pub fn keys(&self) -> &WalletKeys {
         &self.keys
+    }
+
+    /// Whether this wallet can authorize transactions that spend funds.
+    pub fn can_spend(&self) -> bool {
+        self.keys.can_spend()
     }
 
     /// Height of the next block to scan.
@@ -1617,6 +1697,58 @@ mod tests {
         (dir, wallet)
     }
 
+    #[test]
+    fn imported_view_key_opens_a_read_only_wallet() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut rng = ChaCha20Rng::seed_from_u64(7309);
+        let source_path = dir.path().join("source.redb");
+        let source = Wallet::create(
+            &source_path,
+            &sk(7309),
+            BlockHash::ZERO,
+            b"wallet test password",
+            &mut rng,
+        )
+        .unwrap();
+        let fvk = source.keys().full_viewing_key().clone();
+        let expected_address = source.keys().address(1.into()).unwrap();
+        let view_path = dir.path().join("watch.redb");
+        let watch = Wallet::create_view_only(
+            &view_path,
+            fvk.clone(),
+            BlockHash::ZERO,
+            b"wallet test password",
+            2,
+            Some(1),
+            &mut rng,
+        )
+        .unwrap();
+        assert!(!watch.can_spend());
+        assert_eq!(watch.keys().full_viewing_key().to_bytes(), fvk.to_bytes());
+        assert_eq!(
+            watch.current_receive_address().unwrap().unwrap().1,
+            expected_address
+        );
+        assert!(matches!(watch.backup_json(), Err(Error::WatchOnly)));
+        let payment = Payment {
+            recipient: expected_address,
+            amount: RawCoin::from_raw(1).unwrap(),
+        };
+        assert!(matches!(
+            crate::spend::prepare_payment_operation(&watch, payment, false, 0, |_| {
+                panic!("watch-only wallet must reject before building")
+            }),
+            Err(Error::WatchOnly)
+        ));
+        drop(watch);
+        let reopened = Wallet::open(&view_path, BlockHash::ZERO, b"wallet test password").unwrap();
+        assert!(!reopened.can_spend());
+        assert_eq!(
+            reopened.keys().full_viewing_key().to_bytes(),
+            fvk.to_bytes()
+        );
+    }
+
     /// The stored capsule record at `position`.
     fn raw_capsule(wallet: &Wallet, position: u64) -> Vec<u8> {
         let tx = wallet.db.begin_read().unwrap();
@@ -1808,7 +1940,10 @@ mod tests {
             std::fs::metadata(&path).unwrap().permissions().mode() & 0o777,
             0o600
         );
-        assert_eq!(wallet.keys().spending_key().to_bytes(), key.to_bytes());
+        assert_eq!(
+            wallet.keys().spending_key().unwrap().to_bytes(),
+            key.to_bytes()
+        );
         drop(wallet);
 
         // Also exercise creation without an already-existing empty file.
@@ -1849,7 +1984,10 @@ mod tests {
         );
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o666)).unwrap();
         let wallet = Wallet::open(&path, BlockHash::ZERO, b"wallet test password").unwrap();
-        assert_eq!(wallet.keys().spending_key().to_bytes(), key.to_bytes());
+        assert_eq!(
+            wallet.keys().spending_key().unwrap().to_bytes(),
+            key.to_bytes()
+        );
         assert_eq!(
             std::fs::metadata(&path).unwrap().permissions().mode() & 0o777,
             0o600
@@ -1872,7 +2010,10 @@ mod tests {
             0o600
         );
         let wallet = Wallet::open(&path, BlockHash::ZERO, b"wallet test password").unwrap();
-        assert_eq!(wallet.keys().spending_key().to_bytes(), key.to_bytes());
+        assert_eq!(
+            wallet.keys().spending_key().unwrap().to_bytes(),
+            key.to_bytes()
+        );
     }
 
     #[cfg(unix)]

@@ -3,8 +3,8 @@
 use std::path::PathBuf;
 
 use clap::Parser;
-use runtime::config::Network;
 use kryptos_cli::wallet_api::{self, WalletApiOptions};
+use runtime::config::Network;
 
 #[derive(Parser)]
 #[command(
