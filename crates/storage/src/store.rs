@@ -2577,8 +2577,8 @@ mod tests {
         Anchor::from_base(pallas::Base::from(v))
     }
 
-    fn cmx(v: u64) -> protocol::capsule::ExtractedCapsuleCommitment {
-        protocol::capsule::ExtractedCapsuleCommitment::from_bytes(&crypto::encoding::base_to_bytes(
+    fn cmx(v: u64) -> crypto::commitment::CapsuleCommitment {
+        crypto::commitment::CapsuleCommitment::from_bytes(&crypto::encoding::base_to_bytes(
             &pallas::Base::from(v),
         ))
         .unwrap()

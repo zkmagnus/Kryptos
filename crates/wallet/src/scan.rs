@@ -137,7 +137,7 @@ impl StandIn {
                 RawCoin::ZERO,
                 Rho::from_nullifier(&Nullifier::from_bytes(&[0; 32])?)?,
                 RandomSeed::from_bytes([0; 32]),
-            ),
+            )?,
         })
     }
 }
@@ -365,8 +365,9 @@ mod tests {
                 RawCoin::from_raw(value).unwrap(),
                 Rho::from_nullifier(&nf).unwrap(),
                 RandomSeed::random(&mut rng),
-            );
-            let cmx = capsule.cmx().unwrap();
+            )
+            .unwrap();
+            let cmx = capsule.commitment();
             let cv = ValueCommitment::commit(0, &ValueCommitTrapdoor::random(&mut rng));
             let encrypted = encrypt_capsule(&capsule, address.kem_key(), &mut rng).unwrap();
             let rk = RandomizedSigningKey::new(
@@ -432,7 +433,6 @@ mod tests {
                     .as_ref()
                     .unwrap()
                     .nullifier(keys.nullifier_key())
-                    .unwrap()
             );
         }
         assert_eq!(full.found[0].txid, Some(tree[0].txid()));
@@ -444,7 +444,7 @@ mod tests {
         let keys = WalletKeys::from_spending_key(SpendingKey::from_bytes([91; 32])).unwrap();
         let capsule = StandIn::new(&keys).unwrap().capsule;
         let mut row = OwnedCapsule {
-            nullifier: capsule.nullifier(keys.nullifier_key()).unwrap(),
+            nullifier: capsule.nullifier(keys.nullifier_key()),
             capsule,
             position: 10,
             height: 3,
@@ -486,7 +486,7 @@ mod tests {
         let trial = protocol::encryption::MaskedCapsule::new_fallback(stand_in.capsule.clone());
         assert_eq!(
             trial.nullifier(keys.nullifier_key()),
-            stand_in.capsule.nullifier(keys.nullifier_key()).unwrap()
+            stand_in.capsule.nullifier(keys.nullifier_key())
         );
         let (_, valid) = trial.into_parts();
         assert!(!bool::from(valid));

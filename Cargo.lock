@@ -4991,6 +4991,7 @@ dependencies = [
  "circuit",
  "crypto",
  "ff",
+ "halo2_proofs",
  "rand 0.8.8",
  "rand_chacha 0.3.1",
  "rand_core 0.6.4",

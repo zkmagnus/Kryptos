@@ -386,13 +386,14 @@ mod tests {
                 RawCoin::from_raw(1_000_000).unwrap(),
                 Rho::from_nullifier(&nullifier).unwrap(),
                 RandomSeed::random(&mut rng),
-            );
+            )
+            .unwrap();
             let encrypted = encrypt_capsule(&capsule, address.kem_key(), &mut rng).unwrap();
             let mut enc_lead = [0; COMPACT_CAPSULE_LEAD];
             enc_lead.copy_from_slice(&encrypted.enc_ciphertext()[..COMPACT_CAPSULE_LEAD]);
             CompactAction {
                 nullifier,
-                cmx: capsule.cmx().unwrap(),
+                cmx: capsule.commitment(),
                 kem_ciphertext: encrypted.kem_ciphertext().clone(),
                 enc_lead,
             }
@@ -654,7 +655,8 @@ mod tests {
             RawCoin::from_raw(value).unwrap(),
             Rho::random(rng),
             RandomSeed::random(rng),
-        );
+        )
+        .unwrap();
         let nullifier = Nullifier::from_base(&pallas::Base::from(u64::from(position)));
         OwnedCapsule {
             legacy_address: false,

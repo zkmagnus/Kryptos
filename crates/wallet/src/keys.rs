@@ -304,14 +304,21 @@ mod tests {
         let (receiver_key, _): (ReceiverKey, _) = keys
             .full_viewing_key()
             .receiver_key_for_diversifier(address.diversifier());
-        let rho = Rho::from_base(crypto::pallas::Base::from(37u64));
+        let rho = Rho::from_nullifier(&protocol::nullifier::Nullifier::from_base(
+            &crypto::pallas::Base::from(37u64),
+        ))
+        .unwrap();
         let fallback_capsule = Capsule::new(
             *address.diversifier(),
             *address.pk_d(),
             RawCoin::ZERO,
-            Rho::from_base(crypto::pallas::Base::from(0u64)),
+            Rho::from_nullifier(&protocol::nullifier::Nullifier::from_base(
+                &crypto::pallas::Base::from(0u64),
+            ))
+            .unwrap(),
             RandomSeed::from_bytes([0; 32]),
-        );
+        )
+        .unwrap();
         let fallback = MaskedCapsule::new_fallback(fallback_capsule);
         let fixtures = [11, 22, 33].map(|value| {
             let capsule = Capsule::new(
@@ -320,9 +327,10 @@ mod tests {
                 RawCoin::from_raw(value).unwrap(),
                 rho,
                 RandomSeed::random(&mut rng),
-            );
+            )
+            .unwrap();
             let encrypted = encrypt_capsule(&capsule, address.kem_key(), &mut rng).unwrap();
-            (encrypted, capsule.cmx().unwrap())
+            (encrypted, capsule.commitment())
         });
         let mut scan = ScanKeys::new(&keys, 0, 3).unwrap();
         scan.set_birthdays(&[5, 8, 100]);
@@ -340,7 +348,7 @@ mod tests {
             let (capsule, valid) = selected.into_parts();
             assert_eq!(bool::from(valid), expected_value != 0);
             assert_eq!(capsule.value().raw(), expected_value);
-            assert_eq!(nullifier, capsule.nullifier(keys.nullifier_key()).unwrap());
+            assert_eq!(nullifier, capsule.nullifier(keys.nullifier_key()));
         }
 
         let mut calls = 0;

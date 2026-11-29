@@ -56,7 +56,7 @@ impl SpendInfo {
             RawCoin::ZERO,
             Rho::random(rng),
             RandomSeed::random(rng),
-        );
+        )?;
         Ok(Self {
             sk,
             capsule,
@@ -332,7 +332,7 @@ fn prepare_action(
     rng: &mut (impl RngCore + CryptoRng),
 ) -> Result<PreparedAction> {
     let fvk = FullViewingKey::derive(&spend.sk)?;
-    let nullifier = spend.capsule.nullifier(fvk.nk())?;
+    let nullifier = spend.capsule.nullifier(fvk.nk());
 
     let rho = Rho::from_nullifier(&nullifier)?;
     let capsule = Capsule::new(
@@ -341,8 +341,8 @@ fn prepare_action(
         output.value,
         rho,
         RandomSeed::random(rng),
-    );
-    let cmx = capsule.cmx()?;
+    )?;
+    let cmx = capsule.commitment();
 
     let rcv = ValueCommitTrapdoor::random(rng);
     let net_value = spend
@@ -361,14 +361,14 @@ fn prepare_action(
 
     let witness = ActionWitness {
         spend: SpendWitness {
-            capsule: capsule_witness(&spend.capsule)?,
+            capsule: capsule_witness(&spend.capsule),
             path: spend.path.clone(),
             ak: fvk.ak().to_point()?,
             nk: fvk.nk().expose(),
             rivk: fvk.rivk().expose(),
             alpha: alpha.expose(),
         },
-        output: capsule_witness(&capsule)?,
+        output: capsule_witness(&capsule),
         rcv: rcv.expose(),
         transaction_net: 0,
         transaction_rcv: crypto::pallas::Scalar::zero(),
@@ -383,15 +383,15 @@ fn prepare_action(
 }
 
 /// The circuit's view of a capsule.
-fn capsule_witness(capsule: &Capsule) -> Result<CapsuleWitness> {
-    Ok(CapsuleWitness {
-        g_d: capsule.diversifier().base()?,
+fn capsule_witness(capsule: &Capsule) -> CapsuleWitness {
+    CapsuleWitness {
+        g_d: *capsule.g_d(),
         pk_d: *capsule.pk_d().as_point(),
         value: capsule.value().raw(),
         rho: *capsule.rho().inner(),
         psi: capsule.psi(),
         rcm: capsule.rseed().rcm(capsule.rho()).expose(),
-    })
+    }
 }
 
 /// Fisher-Yates shuffle with the caller's RNG.
@@ -458,8 +458,9 @@ mod tests {
                 amount(value),
                 Rho::random(rng),
                 RandomSeed::random(rng),
-            );
-            let position = self.tree.append(*capsule.cmx().unwrap().inner()).unwrap();
+            )
+            .unwrap();
+            let position = self.tree.append(*capsule.commitment().inner()).unwrap();
             SpendInfo::new(w.sk.clone(), capsule, self.tree.path(position).unwrap())
         }
 
@@ -694,7 +695,6 @@ mod tests {
         let nf = |s: &SpendInfo| {
             s.capsule()
                 .nullifier(FullViewingKey::derive(&s.sk).unwrap().nk())
-                .unwrap()
         };
         assert_ne!(nf(&a), nf(&b));
     }

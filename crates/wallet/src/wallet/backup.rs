@@ -349,7 +349,7 @@ impl Wallet {
                     height < capsule.height
                         || history_end.is_none_or(|end| u64::from(height) >= end)
                 })
-                || capsule.nullifier != capsule.capsule.nullifier(self.keys.nullifier_key())?
+                || capsule.nullifier != capsule.capsule.nullifier(self.keys.nullifier_key())
             {
                 return Err(Error::Corrupt("wallet backup capsule state"));
             }
@@ -378,7 +378,10 @@ impl Wallet {
             }
             if capsule.spent_at.is_none() {
                 let (path, _) = self.witness(capsule.position)?;
-                if Some(Anchor::from_base(path.root(capsule.capsule.cmx()?.inner()))) != anchor {
+                if Some(Anchor::from_base(
+                    path.root(capsule.capsule.commitment().inner()),
+                )) != anchor
+                {
                     return Err(Error::Corrupt("wallet backup capsule witness"));
                 }
             }
@@ -480,13 +483,14 @@ mod tests {
             RawCoin::from_raw(value).unwrap(),
             Rho::from_nullifier(&nullifier).unwrap(),
             RandomSeed::random(rng),
-        );
+        )
+        .unwrap();
         let encrypted = encrypt_capsule(&capsule, address.kem_key(), rng).unwrap();
         let mut enc_lead = [0; COMPACT_CAPSULE_LEAD];
         enc_lead.copy_from_slice(&encrypted.enc_ciphertext()[..COMPACT_CAPSULE_LEAD]);
         CompactAction {
             nullifier,
-            cmx: capsule.cmx().unwrap(),
+            cmx: capsule.commitment(),
             kem_ciphertext: encrypted.kem_ciphertext().clone(),
             enc_lead,
         }
@@ -593,7 +597,7 @@ mod tests {
         let unspent = restored.unspent().unwrap().remove(0);
         let (path, anchor) = restored.witness(unspent.position).unwrap();
         assert_eq!(
-            Anchor::from_base(path.root(unspent.capsule.cmx().unwrap().inner())),
+            Anchor::from_base(path.root(unspent.capsule.commitment().inner())),
             anchor
         );
         // Spending after restoration must use the rebuilt nullifier index.
@@ -741,7 +745,7 @@ mod tests {
         for capsule in restored.unspent().unwrap() {
             let (path, anchor) = restored.witness(capsule.position).unwrap();
             assert_eq!(
-                Anchor::from_base(path.root(capsule.capsule.cmx().unwrap().inner())),
+                Anchor::from_base(path.root(capsule.capsule.commitment().inner())),
                 anchor
             );
         }

@@ -2397,7 +2397,7 @@ mod tests {
             let (path, anchor) = wallet.witness(capsule.position).unwrap();
             assert_eq!(anchor, Anchor::from_base(naive.root()));
             assert_eq!(
-                path.root(capsule.capsule.cmx().unwrap().inner()),
+                path.root(capsule.capsule.commitment().inner()),
                 naive.root()
             );
 
@@ -2459,7 +2459,7 @@ mod tests {
             assert_ne!(replayed_anchor, anchor);
             assert_eq!(replayed_anchor, replacement.header().commitment_root);
             assert_eq!(
-                path.root(replayed.capsule.cmx().unwrap().inner()),
+                path.root(replayed.capsule.commitment().inner()),
                 replay_tree.root()
             );
         }
@@ -2493,7 +2493,7 @@ mod tests {
         assert_eq!(anchor, wallet.anchor().unwrap());
         for (capsule, path) in capsules.iter().zip(&paths) {
             assert_eq!(
-                path.root(capsule.capsule.cmx().unwrap().inner()),
+                path.root(capsule.capsule.commitment().inner()),
                 naive.root()
             );
             assert_eq!(*path, naive.path(capsule.position).unwrap());

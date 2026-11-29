@@ -53,6 +53,55 @@ fn mainnet_mined_coinbase_proof_is_accepted() {
 }
 
 #[test]
+fn coinbase_rho_cannot_be_reused_within_or_across_blocks() {
+    let mut h = Harness::new(7307);
+    let block = h.extend(Vec::new());
+    let coinbase = &block.transactions()[0];
+
+    // Coinbase outputs use the same rho = action nullifier relation as
+    // transfers. Their dummy-spend nullifiers are recorded even though the
+    // transaction creates value rather than consuming an existing capsule.
+    for nullifier in coinbase.nullifiers() {
+        assert!(h.chain.store().contains_nullifier(nullifier).unwrap());
+    }
+    assert_eq!(h.miner.capsules.len(), 1);
+    for (capsule, _) in &h.miner.capsules {
+        assert!(coinbase
+            .nullifiers()
+            .any(|nullifier| capsule.rho().to_bytes() == nullifier.to_bytes()));
+    }
+
+    let parent = h.tip_header();
+    // Copying an entire action preserves the output commitment, payload and
+    // rho. Structural validation must reject the repeated rho source before
+    // the now-invalid transaction authorization could be considered.
+    let repeated_action = coinbase.actions()[0].clone();
+    let duplicate = Transaction::new_coinbase(
+        *coinbase.anchor(),
+        vec![repeated_action.clone(), repeated_action],
+        coinbase.action_proof_envelope().unwrap(),
+        *coinbase.binding_signature(),
+    )
+    .unwrap();
+    let duplicate_block = block_over(&mut h, &parent, vec![duplicate]);
+    assert!(matches!(
+        h.import(&duplicate_block),
+        Err(Error::Protocol(protocol::Error::InvalidTransaction(
+            "duplicate nullifier"
+        )))
+    ));
+
+    // A still-valid coinbase proof and recent anchor do not permit repeating
+    // the same output rho in a later block either.
+    let replay = block_over(&mut h, &parent, vec![coinbase.clone()]);
+    assert!(matches!(
+        h.import(&replay),
+        Err(Error::InvalidBlock("nullifier already spent"))
+    ));
+    assert_eq!(h.chain.tip().unwrap().height, parent.height);
+}
+
+#[test]
 fn mining_extends_the_chain_and_pays_the_miner() {
     let mut h = Harness::new(1);
     assert_eq!(h.miner.tree.len(), 0, "genesis has no allocated capsules");

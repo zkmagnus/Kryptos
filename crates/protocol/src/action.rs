@@ -5,12 +5,11 @@
 //! signature message. The [`Action`] adds the spend authorization signature.
 
 use circuit::action::PublicInputs;
-use crypto::commitment::ValueCommitment;
+use crypto::commitment::{CapsuleCommitment, ValueCommitment};
 use crypto::encoding::ENCODED_LEN;
 use crypto::signature::{RandomizedVerificationKey, SpendAuthSignature, SIGNATURE_LEN};
 
 use crate::bytes::{Encodable, Reader, Writer};
-use crate::capsule::ExtractedCapsuleCommitment;
 use crate::encryption::{EncryptedCapsule, ENCRYPTED_CAPSULE_LEN};
 use crate::nullifier::Nullifier;
 use crate::transaction::Anchor;
@@ -26,7 +25,7 @@ pub const ACTION_LEN: usize = ACTION_BODY_LEN + SIGNATURE_LEN;
 pub struct ActionBody {
     nullifier: Nullifier,
     rk: RandomizedVerificationKey,
-    cmx: ExtractedCapsuleCommitment,
+    cmx: CapsuleCommitment,
     cv_net: ValueCommitment,
     encrypted_capsule: EncryptedCapsule,
 }
@@ -36,7 +35,7 @@ impl ActionBody {
     pub fn new(
         nullifier: Nullifier,
         rk: RandomizedVerificationKey,
-        cmx: ExtractedCapsuleCommitment,
+        cmx: CapsuleCommitment,
         cv_net: ValueCommitment,
         encrypted_capsule: EncryptedCapsule,
     ) -> Self {
@@ -60,7 +59,7 @@ impl ActionBody {
     }
 
     /// Commitment of the created capsule.
-    pub fn cmx(&self) -> &ExtractedCapsuleCommitment {
+    pub fn cmx(&self) -> &CapsuleCommitment {
         &self.cmx
     }
 
@@ -117,7 +116,7 @@ impl Encodable for ActionBody {
         Ok(Self {
             nullifier: Nullifier::read(r)?,
             rk: RandomizedVerificationKey::from_bytes(&r.take_array()?)?,
-            cmx: ExtractedCapsuleCommitment::read(r)?,
+            cmx: CapsuleCommitment::read(r)?,
             cv_net: ValueCommitment::from_bytes(&r.take_array()?)?,
             encrypted_capsule: EncryptedCapsule::read(r)?,
         })
@@ -181,8 +180,9 @@ pub(crate) mod tests {
             RawCoin::from_raw(5).unwrap(),
             Rho::random(rng),
             RandomSeed::random(rng),
-        );
-        let nullifier = capsule.nullifier(fvk.nk()).unwrap();
+        )
+        .unwrap();
+        let nullifier = capsule.nullifier(fvk.nk());
         let cv = ValueCommitment::commit(0, &ValueCommitTrapdoor::random(rng));
         let encrypted = encrypt_capsule(&capsule, address.kem_key(), rng).unwrap();
         let rsk = RandomizedSigningKey::new(
@@ -193,7 +193,7 @@ pub(crate) mod tests {
         let body = ActionBody::new(
             nullifier,
             rsk.verification_key(),
-            capsule.cmx().unwrap(),
+            capsule.commitment(),
             cv,
             encrypted,
         );

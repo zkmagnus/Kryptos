@@ -16,6 +16,7 @@ ff.workspace = true
 subtle.workspace = true
 
 [dev-dependencies]
+halo2_proofs.workspace = true
 rand.workspace = true
 rand_chacha.workspace = true
 

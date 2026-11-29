@@ -8,11 +8,11 @@
 //! append to its witness tree, and every nullifier lets it detect spends.
 //! The block hash and height let it track its scan position and reorgs.
 
+use crypto::commitment::CapsuleCommitment;
 use crypto::encryption::{KemCiphertext, KEM_CIPHERTEXT_LEN};
 
 use crate::block::{Block, BlockHash};
 use crate::bytes::{Encodable, Reader, Writer};
-use crate::capsule::ExtractedCapsuleCommitment;
 use crate::encryption::COMPACT_CAPSULE_LEAD;
 use crate::nullifier::Nullifier;
 use crate::tree_order::tree_transactions;
@@ -24,7 +24,7 @@ pub struct CompactAction {
     /// The nullifier the action reveals.
     pub nullifier: Nullifier,
     /// The new capsule's commitment.
-    pub cmx: ExtractedCapsuleCommitment,
+    pub cmx: CapsuleCommitment,
     /// ML-KEM ciphertext used to derive this capsule's encryption key.
     pub kem_ciphertext: KemCiphertext,
     /// The leading bytes of the capsule ciphertext.
@@ -41,7 +41,7 @@ impl Encodable for CompactAction {
 
     fn read(r: &mut Reader<'_>) -> Result<Self> {
         let nullifier = Nullifier::from_bytes(&r.take_array()?)?;
-        let cmx = ExtractedCapsuleCommitment::from_bytes(&r.take_array()?)?;
+        let cmx = CapsuleCommitment::from_bytes(&r.take_array()?)?;
         let kem_ciphertext = KemCiphertext::from_bytes(r.take(KEM_CIPHERTEXT_LEN)?)?;
         let enc_lead = r.take_array()?;
         Ok(Self {
@@ -138,7 +138,7 @@ mod tests {
     fn a_compact_block_round_trips_through_bytes() {
         let action = CompactAction {
             nullifier: Nullifier::from_base(&crypto::pallas::Base::from(7u64)),
-            cmx: ExtractedCapsuleCommitment::from_bytes(&[0; 32]).unwrap(),
+            cmx: CapsuleCommitment::from_bytes(&[0; 32]).unwrap(),
             kem_ciphertext: KemCiphertext::from_bytes(&[0u8; KEM_CIPHERTEXT_LEN]).unwrap(),
             enc_lead: [9u8; COMPACT_CAPSULE_LEAD],
         };

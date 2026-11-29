@@ -36,8 +36,9 @@ fn fixture(
             RawCoin::from_raw(index as u64 + 1)?,
             Rho::from_nullifier(&nullifier)?,
             RandomSeed::random(rng),
-        );
-        let cmx = capsule.cmx()?;
+        )
+        .unwrap();
+        let cmx = capsule.commitment();
         let encrypted = encrypt_capsule(&capsule, address.kem_key(), rng)?;
         let mut enc_lead = [0; COMPACT_CAPSULE_LEAD];
         enc_lead.copy_from_slice(&encrypted.enc_ciphertext()[..COMPACT_CAPSULE_LEAD]);

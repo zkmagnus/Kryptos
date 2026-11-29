@@ -8,7 +8,7 @@
 //! the recipient. It rebuilds the capsule and checks it against the public
 //! commitment.
 
-use crypto::commitment::{CapsuleCommitInputs, CapsuleCommitment};
+use crypto::commitment::CapsuleCommitment;
 use crypto::encryption::{
     KemCiphertext, KemSharedSecret, ReceiverKey, TransmissionKey, KEM_CIPHERTEXT_LEN, TAG_LEN,
 };
@@ -22,7 +22,7 @@ use zeroize::Zeroizing;
 
 use crate::amount::RawCoin;
 use crate::bytes::{Encodable, Reader, Writer};
-use crate::capsule::{Capsule, ExtractedCapsuleCommitment, RandomSeed, Rho, RANDOM_SEED_LEN};
+use crate::capsule::{Capsule, RandomSeed, Rho, RANDOM_SEED_LEN};
 use crate::nullifier::Nullifier;
 use crate::{Error, Result};
 
@@ -89,7 +89,7 @@ impl Encodable for EncryptedCapsule {
 /// Encrypts `capsule` for its recipient.
 ///
 /// # Errors
-/// Fails if the capsule's recipient has an invalid diversifier.
+/// Fails if ML-KEM encapsulation or fixed-size encryption fails.
 pub fn encrypt_capsule(
     capsule: &Capsule,
     ek: &TransmissionKey,
@@ -104,10 +104,10 @@ fn encrypt_capsule_with_kem(
     kem_ciphertext: KemCiphertext,
     shared_secret: &KemSharedSecret,
 ) -> Result<EncryptedCapsule> {
-    let cmx = capsule.cmx()?.to_bytes();
+    let cmx = capsule.commitment().to_bytes();
     let key = shared_secret.capsule_commitment_key(&kem_ciphertext, &cmx);
-    let plaintext = Zeroizing::new(CapsulePlaintext::from_capsule(capsule).encode());
-    let enc_ciphertext = fixed(key.encrypt(&plaintext))?;
+    let plaintext = CapsulePlaintext::from_capsule(capsule).encode();
+    let enc_ciphertext = fixed(key.encrypt(plaintext.as_ref()))?;
 
     Ok(EncryptedCapsule {
         kem_ciphertext,
@@ -131,15 +131,9 @@ impl MaskedCapsule {
     /// Initializes a selection slot with a validly formed, unowned fallback.
     ///
     /// The fallback is never reported as a match unless a later valid trial is
-    /// selected. Its diversifier and transmission key must be valid.
-    ///
-    /// # Panics
-    /// Panics if the supplied fallback has an invalid diversifier.
+    /// selected. Capsule construction has already validated its diversifier.
     pub fn new_fallback(candidate: Capsule) -> Self {
-        let commitment = *candidate
-            .commitment()
-            .expect("masked fallback has a validated diversifier")
-            .inner();
+        let commitment = *candidate.commitment().inner();
         Self {
             candidate,
             commitment,
@@ -161,6 +155,8 @@ impl MaskedCapsule {
                 select,
             )
         }));
+        let g_d =
+            pallas::Point::conditional_select(self.candidate.g_d(), other.candidate.g_d(), select);
         let pk_d = DiversifiedTransmissionKey::conditional_select(
             self.candidate.pk_d(),
             other.candidate.pk_d(),
@@ -185,8 +181,9 @@ impl MaskedCapsule {
                 select,
             )
         }));
-        self.candidate = Capsule::new(
+        self.candidate = Capsule::from_validated_parts(
             diversifier,
+            g_d,
             pk_d,
             value,
             rho,
@@ -255,7 +252,7 @@ impl PreparedIvk {
         receiver_key: &ReceiverKey,
         encrypted: &EncryptedCapsule,
         rho: Rho,
-        cmx: &ExtractedCapsuleCommitment,
+        cmx: &CapsuleCommitment,
     ) -> MaskedCapsule {
         // The concrete ML-KEM backend implements implicit rejection and its
         // decapsulation is infallible, including for wrong keys/ciphertexts.
@@ -263,8 +260,9 @@ impl PreparedIvk {
             .decapsulate(&encrypted.kem_ciphertext)
             .expect("ML-KEM-768 decapsulation is infallible");
         let key = shared_secret.capsule_commitment_key(&encrypted.kem_ciphertext, &cmx.to_bytes());
-        let ciphertext = std::array::from_fn(|i| encrypted.enc_ciphertext[i]);
-        let tag = std::array::from_fn(|i| encrypted.enc_ciphertext[CAPSULE_PLAINTEXT_LEN + i]);
+        let (ciphertext, tag) = encrypted.enc_ciphertext.split_at(CAPSULE_PLAINTEXT_LEN);
+        let ciphertext = std::array::from_fn(|i| ciphertext[i]);
+        let tag = std::array::from_fn(|i| tag[i]);
         let (plaintext, authenticated) =
             key.decrypt_trial::<CAPSULE_PLAINTEXT_LEN>(&ciphertext, &tag);
         self.finish_masked_trial(&plaintext, authenticated, rho, cmx)
@@ -284,7 +282,7 @@ impl PreparedIvk {
         kem_ciphertext: &KemCiphertext,
         enc_lead: &[u8; COMPACT_CAPSULE_LEAD],
         rho: Rho,
-        cmx: &ExtractedCapsuleCommitment,
+        cmx: &CapsuleCommitment,
     ) -> MaskedCapsule {
         let shared_secret = receiver_key
             .decapsulate(kem_ciphertext)
@@ -300,7 +298,7 @@ impl PreparedIvk {
         plaintext: &[u8; CAPSULE_PLAINTEXT_LEN],
         authenticated: Choice,
         rho: Rho,
-        cmx: &ExtractedCapsuleCommitment,
+        cmx: &CapsuleCommitment,
     ) -> MaskedCapsule {
         const VALUE_OFFSET: usize = 1 + DIVERSIFIER_LEN;
         const RSEED_OFFSET: usize = VALUE_OFFSET + 8;
@@ -309,27 +307,19 @@ impl PreparedIvk {
         let rseed = Zeroizing::new(std::array::from_fn(|i| plaintext[RSEED_OFFSET + i]));
         // All u64 values and all 32-byte seeds are representable. Use the
         // prepared recipient so invalid plaintext never triggers hash-to-curve.
-        let candidate = Capsule::new(
+        let candidate = Capsule::from_validated_parts(
             self.diversifier,
+            self.g_d,
             self.pk_d,
             RawCoin::from_raw(raw_value).unwrap_or(RawCoin::ZERO),
             rho,
             RandomSeed::from_bytes(*rseed),
         );
-        let psi = candidate.psi();
-        let inputs = CapsuleCommitInputs {
-            g_d: &self.g_d,
-            pk_d: self.pk_d.as_point(),
-            value: raw_value,
-            rho: rho.inner(),
-            psi: &psi,
-        };
-        let commitment = CapsuleCommitment::commit(&inputs, &candidate.rseed().rcm(&rho));
-        let reconstructed = ExtractedCapsuleCommitment::from_commitment(&commitment);
+        let commitment = candidate.commitment();
         let valid = authenticated
             & plaintext[0].ct_eq(&PLAINTEXT_VERSION)
             & diversifier.ct_eq(self.diversifier.as_bytes())
-            & reconstructed.to_bytes().ct_eq(&cmx.to_bytes());
+            & commitment.to_bytes().ct_eq(&cmx.to_bytes());
         MaskedCapsule {
             candidate,
             commitment: *commitment.inner(),
@@ -346,7 +336,7 @@ impl PreparedIvk {
         receiver_key: &ReceiverKey,
         encrypted: &EncryptedCapsule,
         rho: Rho,
-        cmx: &ExtractedCapsuleCommitment,
+        cmx: &CapsuleCommitment,
     ) -> Result<Capsule> {
         self.finish_trial(decrypt_plaintext(receiver_key, encrypted, cmx), rho, cmx)
     }
@@ -361,7 +351,7 @@ impl PreparedIvk {
         kem_ciphertext: &KemCiphertext,
         enc_lead: &[u8; COMPACT_CAPSULE_LEAD],
         rho: Rho,
-        cmx: &ExtractedCapsuleCommitment,
+        cmx: &CapsuleCommitment,
     ) -> Result<Capsule> {
         self.finish_trial(
             detect_plaintext(receiver_key, kem_ciphertext, enc_lead, cmx),
@@ -374,7 +364,7 @@ impl PreparedIvk {
         &self,
         plaintext: Result<CapsulePlaintext>,
         rho: Rho,
-        cmx: &ExtractedCapsuleCommitment,
+        cmx: &CapsuleCommitment,
     ) -> Result<Capsule> {
         let capsule = finish_trial_decryption(plaintext, |_| Ok(self.pk_d), rho, cmx)?;
         if capsule.diversifier() != &self.diversifier {
@@ -397,7 +387,7 @@ pub fn decrypt_capsule_with_ivk(
     receiver_key: &ReceiverKey,
     encrypted: &EncryptedCapsule,
     rho: Rho,
-    cmx: &ExtractedCapsuleCommitment,
+    cmx: &CapsuleCommitment,
 ) -> Result<Capsule> {
     finish_trial_decryption(
         decrypt_plaintext(receiver_key, encrypted, cmx),
@@ -410,7 +400,7 @@ pub fn decrypt_capsule_with_ivk(
 fn decrypt_plaintext(
     receiver_key: &ReceiverKey,
     encrypted: &EncryptedCapsule,
-    cmx: &ExtractedCapsuleCommitment,
+    cmx: &CapsuleCommitment,
 ) -> Result<CapsulePlaintext> {
     let shared_secret = receiver_key.decapsulate(&encrypted.kem_ciphertext)?;
     let key = shared_secret.capsule_commitment_key(&encrypted.kem_ciphertext, &cmx.to_bytes());
@@ -437,7 +427,7 @@ pub fn detect_capsule_with_ivk(
     kem_ciphertext: &KemCiphertext,
     enc_lead: &[u8; COMPACT_CAPSULE_LEAD],
     rho: Rho,
-    cmx: &ExtractedCapsuleCommitment,
+    cmx: &CapsuleCommitment,
 ) -> Result<Capsule> {
     finish_trial_decryption(
         detect_plaintext(receiver_key, kem_ciphertext, enc_lead, cmx),
@@ -451,7 +441,7 @@ fn detect_plaintext(
     receiver_key: &ReceiverKey,
     kem_ciphertext: &KemCiphertext,
     enc_lead: &[u8; COMPACT_CAPSULE_LEAD],
-    cmx: &ExtractedCapsuleCommitment,
+    cmx: &CapsuleCommitment,
 ) -> Result<CapsulePlaintext> {
     let shared_secret = receiver_key.decapsulate(kem_ciphertext)?;
     let key = shared_secret.capsule_commitment_key(kem_ciphertext, &cmx.to_bytes());
@@ -466,7 +456,7 @@ fn finish_trial_decryption(
     plaintext: Result<CapsulePlaintext>,
     transmission_key: impl FnOnce(&Diversifier) -> crypto::Result<DiversifiedTransmissionKey>,
     rho: Rho,
-    cmx: &ExtractedCapsuleCommitment,
+    cmx: &CapsuleCommitment,
 ) -> Result<Capsule> {
     let (candidate, error) = match plaintext {
         Ok(plaintext) => (plaintext, None),
@@ -495,7 +485,7 @@ fn finish_decryption(
     plaintext: CapsulePlaintext,
     pk_d: DiversifiedTransmissionKey,
     rho: Rho,
-    cmx: &ExtractedCapsuleCommitment,
+    cmx: &CapsuleCommitment,
 ) -> Result<Capsule> {
     let capsule = Capsule::new(
         plaintext.diversifier,
@@ -503,20 +493,25 @@ fn finish_decryption(
         plaintext.value,
         rho,
         plaintext.rseed,
-    );
+    )?;
 
-    if capsule.cmx()? != *cmx {
+    if capsule.commitment() != *cmx {
         return Err(Error::CapsuleDecryption("commitment mismatch"));
     }
     Ok(capsule)
 }
 
 /// The decrypted contents of a capsule ciphertext.
-#[derive(Debug)]
 struct CapsulePlaintext {
     diversifier: Diversifier,
     value: RawCoin,
     rseed: RandomSeed,
+}
+
+impl core::fmt::Debug for CapsulePlaintext {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str("CapsulePlaintext(<redacted>)")
+    }
 }
 
 impl CapsulePlaintext {
@@ -528,13 +523,18 @@ impl CapsulePlaintext {
         }
     }
 
-    fn encode(&self) -> Vec<u8> {
-        let mut w = Writer::with_capacity(CAPSULE_PLAINTEXT_LEN);
-        w.put_u8(PLAINTEXT_VERSION)
-            .put(self.diversifier.as_bytes())
-            .put_u64_le(self.value.raw())
-            .put(self.rseed.as_bytes());
-        w.into_bytes()
+    #[allow(clippy::indexing_slicing)] // Fixed offsets fit the plaintext array.
+    fn encode(&self) -> Zeroizing<[u8; CAPSULE_PLAINTEXT_LEN]> {
+        const VALUE_OFFSET: usize = 1 + DIVERSIFIER_LEN;
+        const RSEED_OFFSET: usize = VALUE_OFFSET + 8;
+        // Guard the complete plaintext before copying any secret into it. A
+        // generic Writer would leave erasure to its caller and use a heap Vec.
+        let mut encoded = Zeroizing::new([0; CAPSULE_PLAINTEXT_LEN]);
+        encoded[0] = PLAINTEXT_VERSION;
+        encoded[1..VALUE_OFFSET].copy_from_slice(self.diversifier.as_bytes());
+        encoded[VALUE_OFFSET..RSEED_OFFSET].copy_from_slice(&self.value.raw().to_le_bytes());
+        encoded[RSEED_OFFSET..].copy_from_slice(self.rseed.as_bytes());
+        encoded
     }
 
     fn decode(bytes: &[u8]) -> Result<Self> {
@@ -596,7 +596,7 @@ mod tests {
         shared_secret: KemSharedSecret,
         receiver: Party,
         capsule: Capsule,
-        cmx: ExtractedCapsuleCommitment,
+        cmx: CapsuleCommitment,
         encrypted: EncryptedCapsule,
     }
 
@@ -610,8 +610,9 @@ mod tests {
             RawCoin::from_raw(4_200).unwrap(),
             rho,
             RandomSeed::random(&mut rng),
-        );
-        let cmx = capsule.cmx().unwrap();
+        )
+        .unwrap();
+        let cmx = capsule.commitment();
         let encrypted = encrypt_capsule(&capsule, receiver.address.kem_key(), &mut rng).unwrap();
         let shared_secret = receiver
             .receiver_key
@@ -629,6 +630,8 @@ mod tests {
 
     fn assert_same_capsule(a: &Capsule, b: &Capsule) {
         assert_eq!(a.diversifier(), b.diversifier());
+        assert_eq!(a.g_d(), b.g_d());
+        assert_eq!(a.g_d(), &a.diversifier().base().unwrap());
         assert_eq!(a.pk_d(), b.pk_d());
         assert_eq!(a.value(), b.value());
         assert_eq!(a.rho(), b.rho());
@@ -639,7 +642,7 @@ mod tests {
         s: &Scenario,
         encrypted: &EncryptedCapsule,
         rho: Rho,
-        cmx: &ExtractedCapsuleCommitment,
+        cmx: &CapsuleCommitment,
     ) -> [MaskedCapsule; 2] {
         let prepared = PreparedIvk::new(&s.receiver.ivk, *s.capsule.diversifier()).unwrap();
         let lead = encrypted.enc_ciphertext()[..COMPACT_CAPSULE_LEAD]
@@ -666,7 +669,7 @@ mod tests {
     fn encrypt_test_plaintext(
         s: &Scenario,
         plaintext: &[u8],
-        cmx: &ExtractedCapsuleCommitment,
+        cmx: &CapsuleCommitment,
     ) -> EncryptedCapsule {
         let key = s
             .shared_secret
@@ -682,10 +685,7 @@ mod tests {
         let mut s = scenario(40);
         let fvk = FullViewingKey::derive(&SpendingKey::random(&mut s.rng)).unwrap();
         for trial in masked_trials(&s, &s.encrypted, *s.capsule.rho(), &s.cmx) {
-            assert_eq!(
-                trial.nullifier(fvk.nk()),
-                s.capsule.nullifier(fvk.nk()).unwrap()
-            );
+            assert_eq!(trial.nullifier(fvk.nk()), s.capsule.nullifier(fvk.nk()));
             let (candidate, valid) = trial.into_parts();
             assert!(bool::from(valid));
             assert_same_capsule(&candidate, &s.capsule);
@@ -701,7 +701,55 @@ mod tests {
             plaintext[index] ^= 0x80;
             // A valid AEAD tag and otherwise matching commitment do not bypass
             // the fixed version and diversifier checks.
-            let bad = encrypt_test_plaintext(&s, &plaintext, &s.cmx);
+            let bad = encrypt_test_plaintext(&s, plaintext.as_ref(), &s.cmx);
+            assert_invalid_trials(masked_trials(&s, &bad, *s.capsule.rho(), &s.cmx));
+        }
+    }
+
+    #[test]
+    fn authenticated_amount_and_seed_changes_cannot_credit_an_unspendable_capsule() {
+        let s = scenario(48);
+        let prepared = PreparedIvk::new(&s.receiver.ivk, *s.capsule.diversifier()).unwrap();
+        let original = CapsulePlaintext::from_capsule(&s.capsule).encode();
+        // A sender can authenticate arbitrary plaintext with the shared key.
+        // Both the amount and seed must still match the on-chain commitment.
+        for index in [1 + DIVERSIFIER_LEN, 1 + DIVERSIFIER_LEN + 8] {
+            let mut plaintext = original.clone();
+            plaintext[index] ^= 0x80;
+            let bad = encrypt_test_plaintext(&s, plaintext.as_ref(), &s.cmx);
+            let lead = bad.enc_ciphertext()[..COMPACT_CAPSULE_LEAD]
+                .try_into()
+                .unwrap();
+            for result in [
+                decrypt_capsule_with_ivk(
+                    &s.receiver.ivk,
+                    &s.receiver.receiver_key,
+                    &bad,
+                    *s.capsule.rho(),
+                    &s.cmx,
+                ),
+                detect_capsule_with_ivk(
+                    &s.receiver.ivk,
+                    &s.receiver.receiver_key,
+                    bad.kem_ciphertext(),
+                    &lead,
+                    *s.capsule.rho(),
+                    &s.cmx,
+                ),
+                prepared.decrypt_capsule(&s.receiver.receiver_key, &bad, *s.capsule.rho(), &s.cmx),
+                prepared.detect_capsule(
+                    &s.receiver.receiver_key,
+                    bad.kem_ciphertext(),
+                    &lead,
+                    *s.capsule.rho(),
+                    &s.cmx,
+                ),
+            ] {
+                assert_eq!(
+                    result.unwrap_err(),
+                    Error::CapsuleDecryption("commitment mismatch")
+                );
+            }
             assert_invalid_trials(masked_trials(&s, &bad, *s.capsule.rho(), &s.cmx));
         }
     }
@@ -760,9 +808,9 @@ mod tests {
     #[test]
     fn masked_trials_reject_commitment_and_rho_mismatches_after_valid_authentication() {
         let s = scenario(44);
-        let wrong_cmx = ExtractedCapsuleCommitment::from_bytes(&[1; 32]).unwrap();
+        let wrong_cmx = CapsuleCommitment::from_bytes(&[1; 32]).unwrap();
         let plaintext = CapsulePlaintext::from_capsule(&s.capsule).encode();
-        let encrypted = encrypt_test_plaintext(&s, &plaintext, &wrong_cmx);
+        let encrypted = encrypt_test_plaintext(&s, plaintext.as_ref(), &wrong_cmx);
         assert_invalid_trials(masked_trials(&s, &encrypted, *s.capsule.rho(), &wrong_cmx));
         assert_invalid_trials(masked_trials(
             &s,
@@ -783,13 +831,14 @@ mod tests {
                 RawCoin::from_raw(value).unwrap(),
                 *s.capsule.rho(),
                 s.capsule.rseed().clone(),
-            );
+            )
+            .unwrap();
             let encrypted =
                 encrypt_capsule(&capsule, s.receiver.address.kem_key(), &mut s.rng).unwrap();
             let lead = encrypted.enc_ciphertext()[..COMPACT_CAPSULE_LEAD]
                 .try_into()
                 .unwrap();
-            let cmx = capsule.cmx().unwrap();
+            let cmx = capsule.commitment();
             for trial in [
                 prepared.trial_decrypt_capsule(
                     &s.receiver.receiver_key,
@@ -836,7 +885,7 @@ mod tests {
         assert_same_capsule(&selected.clone().into_parts().0, &first.capsule);
         assert_eq!(
             selected.nullifier(fvk.nk()),
-            first.capsule.nullifier(fvk.nk()).unwrap()
+            first.capsule.nullifier(fvk.nk())
         );
 
         selected.conditional_assign(&valid_second, Choice::from(1));
@@ -844,7 +893,7 @@ mod tests {
         assert_same_capsule(&selected.clone().into_parts().0, &second.capsule);
         assert_eq!(
             selected.nullifier(fvk.nk()),
-            second.capsule.nullifier(fvk.nk()).unwrap()
+            second.capsule.nullifier(fvk.nk())
         );
 
         let invalid = MaskedCapsule::new_fallback(first.capsule.clone());
@@ -856,7 +905,7 @@ mod tests {
         assert_same_capsule(&selected.clone().into_parts().0, &first.capsule);
         assert_eq!(
             selected.nullifier(fvk.nk()),
-            first.capsule.nullifier(fvk.nk()).unwrap()
+            first.capsule.nullifier(fvk.nk())
         );
     }
 
@@ -870,7 +919,7 @@ mod tests {
         plaintext[0] = 0xff;
         let bad = EncryptedCapsule::from_parts(
             s.encrypted.kem_ciphertext().clone(),
-            fixed(key.encrypt(&plaintext)).unwrap(),
+            fixed(key.encrypt(plaintext.as_ref())).unwrap(),
         );
         assert_eq!(
             decrypt_capsule_with_ivk(
@@ -1014,7 +1063,7 @@ mod tests {
     #[test]
     fn mismatched_commitment_is_rejected() {
         let s = scenario(6);
-        let wrong_cmx = ExtractedCapsuleCommitment::from_bytes(&[1; 32]).unwrap();
+        let wrong_cmx = CapsuleCommitment::from_bytes(&[1; 32]).unwrap();
         let result = decrypt_capsule_with_ivk(
             &s.receiver.ivk,
             &s.receiver.receiver_key,
@@ -1048,19 +1097,34 @@ mod tests {
         let s = scenario(8);
         let encoded = CapsulePlaintext::from_capsule(&s.capsule).encode();
         assert_eq!(encoded.len(), CAPSULE_PLAINTEXT_LEN);
-        let decoded = CapsulePlaintext::decode(&encoded).unwrap();
+        let decoded = CapsulePlaintext::decode(encoded.as_ref()).unwrap();
         assert_eq!(decoded.value, s.capsule.value());
 
         let mut bad_version = encoded.clone();
         bad_version[0] = 0x02;
         assert_eq!(
-            CapsulePlaintext::decode(&bad_version).unwrap_err(),
+            CapsulePlaintext::decode(bad_version.as_ref()).unwrap_err(),
             Error::CapsuleDecryption("unknown plaintext version")
         );
         assert!(matches!(
             CapsulePlaintext::decode(&encoded[..10]),
             Err(Error::Malformed(_))
         ));
+        let mut trailing = Zeroizing::new(encoded.to_vec());
+        trailing.push(0);
+        assert_eq!(
+            CapsulePlaintext::decode(&trailing).unwrap_err(),
+            Error::Malformed("trailing bytes")
+        );
+    }
+
+    #[test]
+    fn plaintext_debug_redacts_private_fields() {
+        let s = scenario(49);
+        assert_eq!(
+            format!("{:?}", CapsulePlaintext::from_capsule(&s.capsule)),
+            "CapsulePlaintext(<redacted>)"
+        );
     }
 
     #[test]
@@ -1069,7 +1133,10 @@ mod tests {
         let mut encoded = CapsulePlaintext::from_capsule(&s.capsule).encode();
         encoded[12..20].copy_from_slice(&u64::MAX.to_le_bytes());
         assert_eq!(
-            CapsulePlaintext::decode(&encoded).unwrap().value.raw(),
+            CapsulePlaintext::decode(encoded.as_ref())
+                .unwrap()
+                .value
+                .raw(),
             u64::MAX
         );
     }

@@ -9,10 +9,11 @@
 //! ```
 //!
 //! `rho` of an output capsule is the nullifier of the capsule spent in the same
-//! action, which is what makes nullifiers unique across the chain.
+//! action, including the dummy spend in a coinbase action. Consensus rejects
+//! repeated action nullifiers, so miners cannot reuse an output's `rho`.
 
 use crypto::commitment::{CapsuleCommitInputs, CapsuleCommitTrapdoor, CapsuleCommitment};
-use crypto::encoding::{base_from_bytes, base_to_bytes, Encoded};
+use crypto::encoding::{base_from_bytes, base_to_bytes};
 use crypto::encryption::EphemeralSecretKey;
 use crypto::hash::{prf_expand, wide_to_base, wide_to_scalar};
 use crypto::keys::{DiversifiedTransmissionKey, Diversifier, NullifierKey};
@@ -64,11 +65,11 @@ impl RandomSeed {
         EphemeralSecretKey::from_scalar(wide_to_scalar(&self.expand(ESK_TAG, rho)))
     }
 
+    #[allow(clippy::indexing_slicing)] // Fixed positions in a 33-byte PRF input.
     fn expand(&self, tag: u8, rho: &Rho) -> [u8; crypto::hash::WIDE_OUTPUT_LEN] {
         let mut input = [0u8; 33];
-        let (t, r) = input.split_at_mut(1);
-        t.copy_from_slice(&[tag]);
-        r.copy_from_slice(&rho.to_bytes());
+        input[0] = tag;
+        input[1..].copy_from_slice(&rho.to_bytes());
         prf_expand(&self.0, &input)
     }
 
@@ -103,8 +104,9 @@ impl Rho {
         nf.to_base().map(Self)
     }
 
-    /// Wraps a field element directly, for coinbase capsules and tests.
-    pub fn from_base(value: pallas::Base) -> Self {
+    /// Wraps an already validated field element for decoding and masked trials.
+    /// Real outputs, including coinbase outputs, use the action nullifier.
+    pub(crate) fn from_base(value: pallas::Base) -> Self {
         Self(value)
     }
 
@@ -124,48 +126,23 @@ impl Rho {
     }
 }
 
-/// `cmx`: the x-coordinate of a capsule commitment, as stored in the tree.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct ExtractedCapsuleCommitment(pallas::Base);
-
-impl ExtractedCapsuleCommitment {
-    /// Extracts from a full commitment.
-    pub fn from_commitment(cm: &CapsuleCommitment) -> Self {
-        Self(*cm.inner())
-    }
-
-    /// The field element.
-    pub fn inner(&self) -> &pallas::Base {
-        &self.0
-    }
-
-    /// Canonical encoding.
-    pub fn to_bytes(&self) -> Encoded {
-        base_to_bytes(&self.0)
-    }
-
-    /// Parses a canonical encoding.
-    ///
-    /// # Errors
-    /// Fails if the bytes are not a canonical base field element.
-    pub fn from_bytes(bytes: &Encoded) -> Result<Self> {
-        Ok(Self(base_from_bytes(bytes)?))
-    }
-}
-
-impl Encodable for ExtractedCapsuleCommitment {
+impl Encodable for CapsuleCommitment {
     fn write(&self, w: &mut Writer) {
         w.put(&self.to_bytes());
     }
     fn read(r: &mut Reader<'_>) -> Result<Self> {
-        Self::from_bytes(&r.take_array()?)
+        Ok(Self::from_bytes(&r.take_array()?)?)
     }
 }
 
 /// A capsule in the shielded pool.
-#[derive(Clone, Debug)]
+///
+/// The full encoding is for wallet persistence. Incoming payments must pass
+/// the recipient and on-chain commitment checks in [`crate::encryption`].
+#[derive(Clone)]
 pub struct Capsule {
     diversifier: Diversifier,
+    g_d: pallas::Point,
     pk_d: DiversifiedTransmissionKey,
     value: RawCoin,
     rho: Rho,
@@ -174,8 +151,32 @@ pub struct Capsule {
 
 impl Capsule {
     /// Builds a capsule from its parts.
+    ///
+    /// # Errors
+    /// Fails if the diversifier maps to the identity.
     pub fn new(
         diversifier: Diversifier,
+        pk_d: DiversifiedTransmissionKey,
+        value: RawCoin,
+        rho: Rho,
+        rseed: RandomSeed,
+    ) -> Result<Self> {
+        let g_d = diversifier.base()?;
+        Ok(Self::from_validated_parts(
+            diversifier,
+            g_d,
+            pk_d,
+            value,
+            rho,
+            rseed,
+        ))
+    }
+
+    /// Uses the corresponding, already validated diversified base. Masked
+    /// scanning supplies and selects both fields together without hashing again.
+    pub(crate) fn from_validated_parts(
+        diversifier: Diversifier,
+        g_d: pallas::Point,
         pk_d: DiversifiedTransmissionKey,
         value: RawCoin,
         rho: Rho,
@@ -183,6 +184,7 @@ impl Capsule {
     ) -> Self {
         Self {
             diversifier,
+            g_d,
             pk_d,
             value,
             rho,
@@ -193,6 +195,11 @@ impl Capsule {
     /// The recipient address.
     pub fn diversifier(&self) -> &Diversifier {
         &self.diversifier
+    }
+
+    /// The validated diversified base, cached during construction.
+    pub fn g_d(&self) -> &pallas::Point {
+        &self.g_d
     }
 
     /// The diversified transmission key.
@@ -226,45 +233,32 @@ impl Capsule {
     }
 
     /// The capsule commitment `cm`.
-    ///
-    /// # Errors
-    /// Fails if the recipient's diversifier is invalid.
-    pub fn commitment(&self) -> Result<CapsuleCommitment> {
-        let g_d = self.diversifier.base()?;
+    pub fn commitment(&self) -> CapsuleCommitment {
         let inputs = CapsuleCommitInputs {
-            g_d: &g_d,
+            g_d: &self.g_d,
             pk_d: self.pk_d().as_point(),
             value: self.value.raw(),
             rho: &self.rho.0,
             psi: &self.psi(),
         };
-        Ok(CapsuleCommitment::commit(
-            &inputs,
-            &self.rseed.rcm(&self.rho),
-        ))
-    }
-
-    /// `cmx`, the extracted capsule commitment.
-    ///
-    /// # Errors
-    /// Propagates commitment errors.
-    pub fn cmx(&self) -> Result<ExtractedCapsuleCommitment> {
-        self.commitment()
-            .map(|cm| ExtractedCapsuleCommitment::from_commitment(&cm))
+        CapsuleCommitment::commit(&inputs, &self.rseed.rcm(&self.rho))
     }
 
     /// The nullifier that spending this capsule reveals.
-    ///
-    /// # Errors
-    /// Propagates commitment errors.
-    pub fn nullifier(&self, nk: &NullifierKey) -> Result<Nullifier> {
-        let cm = self.commitment()?;
-        Ok(Nullifier::from_base(&nullifier(
+    pub fn nullifier(&self, nk: &NullifierKey) -> Nullifier {
+        let cm = self.commitment();
+        Nullifier::from_base(&nullifier(
             &nk.expose(),
             &self.rho.0,
             &self.psi(),
             cm.inner(),
-        )))
+        ))
+    }
+}
+
+impl core::fmt::Debug for Capsule {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str("Capsule(<redacted>)")
     }
 }
 
@@ -278,12 +272,11 @@ impl Encodable for Capsule {
     }
     fn read(r: &mut Reader<'_>) -> Result<Self> {
         let diversifier = Diversifier::from_bytes(r.take_array()?);
-        diversifier.base()?; // validation diversifier
         let pk_d = DiversifiedTransmissionKey::from_bytes(&r.take_array()?)?;
         let value = RawCoin::from_raw(r.take_u64_le()?)?;
         let rho = Rho::from_base(base_from_bytes(&r.take_array()?)?);
         let rseed = RandomSeed::from_bytes(r.take_array()?);
-        Ok(Self::new(diversifier, pk_d, value, rho, rseed))
+        Self::new(diversifier, pk_d, value, rho, rseed)
     }
 }
 
@@ -313,23 +306,21 @@ mod tests {
             RawCoin::from_raw(1_000).unwrap(),
             rho,
             RandomSeed::random(&mut rng),
-        );
+        )
+        .unwrap();
         Fixture { fvk, capsule }
     }
 
     #[test]
     fn commitment_is_deterministic() {
         let f = fixture(1);
-        assert_eq!(
-            f.capsule.commitment().unwrap(),
-            f.capsule.commitment().unwrap()
-        );
+        assert_eq!(f.capsule.commitment(), f.capsule.commitment());
     }
 
     #[test]
     fn commitment_changes_with_every_field() {
         let f = fixture(2);
-        let base = f.capsule.commitment().unwrap();
+        let base = f.capsule.commitment();
         let mut rng = ChaCha20Rng::seed_from_u64(99);
 
         let other_value = Capsule::new(
@@ -338,8 +329,9 @@ mod tests {
             RawCoin::from_raw(1_001).unwrap(),
             f.capsule.rho,
             f.capsule.rseed.clone(),
-        );
-        assert_ne!(base, other_value.commitment().unwrap(), "value");
+        )
+        .unwrap();
+        assert_ne!(base, other_value.commitment(), "value");
 
         let other_rho = Capsule::new(
             f.capsule.diversifier,
@@ -347,8 +339,9 @@ mod tests {
             f.capsule.value,
             Rho::from_base(pallas::Base::from(7u64)),
             f.capsule.rseed.clone(),
-        );
-        assert_ne!(base, other_rho.commitment().unwrap(), "rho");
+        )
+        .unwrap();
+        assert_ne!(base, other_rho.commitment(), "rho");
 
         let other_seed = Capsule::new(
             f.capsule.diversifier,
@@ -356,8 +349,9 @@ mod tests {
             f.capsule.value,
             f.capsule.rho,
             RandomSeed::random(&mut rng),
-        );
-        assert_ne!(base, other_seed.commitment().unwrap(), "rseed");
+        )
+        .unwrap();
+        assert_ne!(base, other_seed.commitment(), "rseed");
 
         let other_recipient = Capsule::new(
             fixture(3).capsule.diversifier,
@@ -365,32 +359,33 @@ mod tests {
             f.capsule.value,
             f.capsule.rho,
             f.capsule.rseed.clone(),
-        );
-        assert_ne!(base, other_recipient.commitment().unwrap(), "recipient");
+        )
+        .unwrap();
+        assert_ne!(base, other_recipient.commitment(), "recipient");
     }
 
     #[test]
     fn nullifier_is_deterministic_and_key_dependent() {
         let f = fixture(4);
-        let nf = f.capsule.nullifier(f.fvk.nk()).unwrap();
-        assert_eq!(nf, f.capsule.nullifier(f.fvk.nk()).unwrap());
+        let nf = f.capsule.nullifier(f.fvk.nk());
+        assert_eq!(nf, f.capsule.nullifier(f.fvk.nk()));
         let other_key = fixture(5).fvk;
-        assert_ne!(nf, f.capsule.nullifier(other_key.nk()).unwrap());
+        assert_ne!(nf, f.capsule.nullifier(other_key.nk()));
     }
 
     #[test]
     fn distinct_capsules_have_distinct_nullifiers() {
         let (a, b) = (fixture(6), fixture(7));
         assert_ne!(
-            a.capsule.nullifier(a.fvk.nk()).unwrap(),
-            b.capsule.nullifier(a.fvk.nk()).unwrap()
+            a.capsule.nullifier(a.fvk.nk()),
+            b.capsule.nullifier(a.fvk.nk())
         );
     }
 
     #[test]
     fn rho_chains_from_nullifier() {
         let f = fixture(8);
-        let nf = f.capsule.nullifier(f.fvk.nk()).unwrap();
+        let nf = f.capsule.nullifier(f.fvk.nk());
         let rho = Rho::from_nullifier(&nf).unwrap();
         assert_eq!(rho.to_bytes(), nf.to_bytes());
     }
@@ -411,11 +406,9 @@ mod tests {
                 rho,
                 RandomSeed::from_bytes([9; 32]),
             )
+            .unwrap()
         };
-        assert_ne!(
-            capsule(r1).commitment().unwrap(),
-            capsule(r2).commitment().unwrap()
-        );
+        assert_ne!(capsule(r1).commitment(), capsule(r2).commitment());
     }
 
     #[test]
@@ -425,6 +418,7 @@ mod tests {
             Rho::from_base(pallas::Base::from(1u64)),
             Rho::from_base(pallas::Base::from(2u64)),
         );
+        assert_ne!(seed.expand(ESK_TAG, &r1), seed.expand(RCM_TAG, &r1));
         assert_ne!(seed.esk(&r1).to_bytes(), seed.esk(&r2).to_bytes());
         assert_eq!(seed.esk(&r1).to_bytes(), seed.esk(&r1).to_bytes());
         assert_eq!(
@@ -434,15 +428,11 @@ mod tests {
     }
 
     #[test]
-    fn cmx_matches_extracted_commitment_and_roundtrips() {
+    fn commitment_encoding_roundtrips_and_rejects_noncanonical_fields() {
         let f = fixture(11);
-        let cmx = f.capsule.cmx().unwrap();
-        assert_eq!(cmx.inner(), f.capsule.commitment().unwrap().inner());
-        assert_eq!(
-            ExtractedCapsuleCommitment::from_slice(&cmx.to_vec()),
-            Ok(cmx)
-        );
-        assert!(ExtractedCapsuleCommitment::from_bytes(&[0xFF; 32]).is_err());
+        let cm = f.capsule.commitment();
+        assert_eq!(CapsuleCommitment::from_slice(&cm.to_vec()), Ok(cm));
+        assert!(CapsuleCommitment::from_bytes(&[0xFF; 32]).is_err());
     }
 
     #[test]
@@ -459,7 +449,62 @@ mod tests {
         assert_eq!(decoded.pk_d(), f.capsule.pk_d());
         assert_eq!(decoded.value(), f.capsule.value());
         assert_eq!(decoded.rho(), f.capsule.rho());
-        assert_eq!(decoded.cmx().unwrap(), f.capsule.cmx().unwrap());
+        assert_eq!(decoded.g_d(), f.capsule.g_d());
+        assert_eq!(*decoded.g_d(), decoded.diversifier().base().unwrap());
+        assert_eq!(decoded.commitment(), f.capsule.commitment());
+    }
+
+    #[test]
+    fn capsule_encoding_rejects_every_truncation_and_trailing_bytes() {
+        let mut bytes = fixture(14).capsule.to_vec();
+        for len in 0..bytes.len() {
+            assert!(
+                Capsule::from_slice(bytes.get(..len).unwrap()).is_err(),
+                "length {len}"
+            );
+        }
+        bytes.push(0);
+        assert!(Capsule::from_slice(&bytes).is_err());
+    }
+
+    #[test]
+    fn capsule_encoding_rejects_noncanonical_rho_and_invalid_recipient_keys() {
+        let bytes = fixture(15).capsule.to_vec();
+        let mut bad_rho = bytes.clone();
+        bad_rho.get_mut(51..83).unwrap().fill(0xff);
+        assert!(matches!(
+            Capsule::from_slice(&bad_rho),
+            Err(crate::Error::Crypto(crypto::Error::InvalidBase))
+        ));
+
+        // Pallas encodes the identity as all-zero bytes.
+        let mut identity_key = bytes.clone();
+        identity_key.get_mut(11..43).unwrap().fill(0);
+        assert!(matches!(
+            Capsule::from_slice(&identity_key),
+            Err(crate::Error::Crypto(crypto::Error::DegenerateKey))
+        ));
+
+        let mut noncanonical_key = bytes;
+        noncanonical_key.get_mut(11..43).unwrap().fill(0xff);
+        assert!(Capsule::from_slice(&noncanonical_key).is_err());
+    }
+
+    #[test]
+    fn capsule_encoding_accepts_the_full_u64_amount_range() {
+        // RawCoin and the circuit deliberately support all u64 amounts.
+        // There is no larger amount representable in this eight-byte field.
+        let mut bytes = fixture(16).capsule.to_vec();
+        bytes
+            .get_mut(43..51)
+            .unwrap()
+            .copy_from_slice(&u64::MAX.to_le_bytes());
+        assert_eq!(Capsule::from_slice(&bytes).unwrap().value(), RawCoin::MAX);
+    }
+
+    #[test]
+    fn capsule_debug_redacts_all_fields() {
+        assert_eq!(format!("{:?}", fixture(17).capsule), "Capsule(<redacted>)");
     }
 
     #[test]

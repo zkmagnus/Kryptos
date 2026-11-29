@@ -2199,8 +2199,7 @@ mod tests {
                 commitment[0] = 1;
                 old_tree
                     .append(
-                        &protocol::capsule::ExtractedCapsuleCommitment::from_bytes(&commitment)
-                            .unwrap(),
+                        &crypto::commitment::CapsuleCommitment::from_bytes(&commitment).unwrap(),
                     )
                     .unwrap();
                 let old_base = protocol::block::empty_header(1, first.hash(), old_tree.root());
