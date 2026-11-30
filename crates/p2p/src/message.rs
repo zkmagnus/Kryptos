@@ -15,6 +15,8 @@ use crate::{Error, Result};
 pub const PROTOCOL_VERSION: u32 = 1;
 /// General upper bound on one encoded message. Blocks have a stricter size cap.
 pub const MAX_MESSAGE_LEN: usize = 50 * 1024 * 1024;
+/// Maximum encoded `BLOCK_TXN` message size, including its tag.
+pub const MAX_BLOCK_TXN_LEN: usize = 37 + MAX_BLOCK_SIZE - HEADER_LEN - 4;
 /// Most inventory items in one message.
 pub const MAX_INVENTORY: usize = 50_000;
 /// Most headers in one message.
@@ -346,7 +348,7 @@ pub(crate) fn precheck_frame_len(tag: u8, len: usize) -> Result<usize> {
             1 + HEADER_LEN + TRANSACTION_HEADER_LEN,
         ),
         tag::GET_BLOCK_TXN => (37, 37 + max_block_transactions() * 4, 37),
-        tag::BLOCK_TXN => (37, 37 + MAX_BLOCK_SIZE - HEADER_LEN - 4, 37),
+        tag::BLOCK_TXN => (37, MAX_BLOCK_TXN_LEN, 37),
         tag::GET_SNAPSHOT_MANIFEST => (5, 5, 1),
         tag::SNAPSHOT_MANIFEST => (
             SNAPSHOT_MANIFEST_HEADER_LEN + SNAPSHOT_MANIFEST_SUFFIX_LEN + 1,
@@ -555,6 +557,46 @@ impl Message {
             Self::GetSnapshotChunk { .. } => tag::GET_SNAPSHOT_CHUNK,
             Self::SnapshotChunk { .. } => tag::SNAPSHOT_CHUNK,
         }
+    }
+
+    /// Checks message constraints that must hold before encoding or writing.
+    ///
+    /// Network decoding applies the same checks after parsing the bounded
+    /// payload. This method also protects locally constructed messages from
+    /// producing invalid `GET_BLOCK_TXN` requests or oversized `BLOCK_TXN`
+    /// replies.
+    ///
+    /// # Errors
+    /// Returns an error for unordered/duplicate block transaction indices or
+    /// a block transaction reply that exceeds the canonical block byte budget.
+    pub fn validate_wire_limits(&self) -> Result<()> {
+        match self {
+            Self::GetBlockTxn { indices, .. } => {
+                if indices.len() > max_block_transactions() {
+                    return Err(Error::ListTooLong("indices"));
+                }
+                if indices.windows(2).any(|pair| pair[0] >= pair[1]) {
+                    return Err(protocol::Error::Malformed(
+                        "block transaction indices are not strictly increasing",
+                    )
+                    .into());
+                }
+            }
+            Self::BlockTxn { transactions, .. } => {
+                if transactions.len() > max_block_transactions() {
+                    return Err(Error::ListTooLong("transactions"));
+                }
+                let encoded_len = transactions.iter().try_fold(37usize, |len, transaction| {
+                    len.checked_add(transaction.encoded_len())
+                        .ok_or(Error::TooLarge(usize::MAX))
+                })?;
+                if encoded_len > MAX_BLOCK_TXN_LEN {
+                    return Err(Error::TooLarge(encoded_len));
+                }
+            }
+            _ => {}
+        }
+        Ok(())
     }
 
     /// Encodes to bytes.
@@ -842,6 +884,7 @@ impl Message {
             other => return Err(Error::UnknownTag(other)),
         };
         r.finish()?;
+        message.validate_wire_limits()?;
         Ok(message)
     }
 }
@@ -1143,6 +1186,38 @@ pub(crate) mod tests {
         oversized.resize(37 + MAX_BLOCK_SIZE - HEADER_LEN - 4 + 1, 0);
         assert!(matches!(
             Message::decode(&oversized),
+            Err(Error::TooLarge(_))
+        ));
+    }
+
+    #[test]
+    fn block_transaction_indices_must_be_strictly_increasing() {
+        for indices in [vec![1, 1], vec![2, 1]] {
+            let message = Message::GetBlockTxn {
+                hash: BlockHash::ZERO,
+                indices,
+            };
+            assert!(message.validate_wire_limits().is_err());
+            assert!(Message::decode(&message.encode()).is_err());
+        }
+
+        let valid = Message::GetBlockTxn {
+            hash: BlockHash::ZERO,
+            indices: vec![1, 3],
+        };
+        assert!(valid.validate_wire_limits().is_ok());
+        assert_eq!(Message::decode(&valid.encode()).unwrap(), valid);
+    }
+
+    #[test]
+    fn block_transaction_reply_limit_is_checked_without_encoding() {
+        let transaction = sample_transaction(protocol::consensus::MAX_ACTIONS);
+        let message = Message::BlockTxn {
+            hash: BlockHash::ZERO,
+            transactions: vec![transaction; max_block_transactions()],
+        };
+        assert!(matches!(
+            message.validate_wire_limits(),
             Err(Error::TooLarge(_))
         ));
     }

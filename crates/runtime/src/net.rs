@@ -24,12 +24,24 @@ const OUTBOX_CAPACITY: usize = 1_024;
 /// Conservative memory charges for all queued and currently written messages.
 const PEER_OUTBOX_BYTES: usize = 384 * 1024 * 1024;
 const GLOBAL_OUTBOX_BYTES: usize = 1024 * 1024 * 1024;
+/// Conservative decoded-message backlog across all peer connections.
+const GLOBAL_INBOUND_MESSAGE_BYTES: usize = 128 * 1024 * 1024;
+/// Per-peer inbound backlog; enough for one maximum-size block with headroom.
+const PEER_INBOUND_MESSAGE_BYTES: usize = 64 * 1024 * 1024;
 /// Leave room for control traffic while bulk serving is paused.
 const CONTROL_HEADROOM: usize = 512 * 1024;
 /// Conservative framing scratch allowance for each outbound message.
 const WRITE_SCRATCH: usize = 128 * 1024;
 // Queued permits are retained through the configured per-message write deadline.
 static OUTBOUND_BYTES: OnceLock<Arc<Semaphore>> = OnceLock::new();
+static INBOUND_MESSAGE_BYTES: OnceLock<Arc<Semaphore>> = OnceLock::new();
+
+/// Holds the inbound memory charge until the node finishes handling a message.
+#[derive(Debug)]
+pub struct InboundReservation {
+    _peer: OwnedSemaphorePermit,
+    _global: OwnedSemaphorePermit,
+}
 
 /// Metadata recorded only after a request frame reaches the transport.
 #[derive(Debug)]
@@ -212,10 +224,11 @@ impl Outbox {
 }
 
 // Charges include decoded allocations, spare Vec capacity, canonical encoding,
-// framing buffers. These are conservative admission budgets,
-// not an exact process-RSS measurement. No encoding or proof cloning is needed
-// to account for a message. Retaining permits through the write covers all
-// messages already removed from the channel as well as the queued backlog.
+// and framing buffers. These conservative estimates are not exact process-RSS
+// measurements. No encoding or proof cloning is needed to account for a
+// message. Outbound permits include writer scratch space and remain held
+// through the write; inbound permits omit writer scratch and remain held until
+// the node finishes handling the event.
 fn charge(encoded: usize, retained: usize) -> Option<usize> {
     if encoded > MAX_MESSAGE_LEN {
         return None;
@@ -250,6 +263,7 @@ fn transactions_usage(transactions: &[Transaction]) -> Option<(usize, usize)> {
 }
 
 fn message_charge(message: &Message) -> Option<usize> {
+    message.validate_wire_limits().ok()?;
     let (payload, heap) = match message {
         Message::Version(_) => (4 + 8 + 4 + 32 + 8 + 8 + 1 + 36, 0),
         Message::Verack | Message::GetAddr => (0, 0),
@@ -334,6 +348,41 @@ fn message_charge(message: &Message) -> Option<usize> {
         payload.checked_add(1)?,
         size_of::<Message>().checked_add(heap)?,
     )
+}
+
+/// Charges a decoded inbound message for its retained data and encoded form.
+/// Writer scratch space is not reserved for received messages.
+fn inbound_message_charge(message: &Message) -> Option<usize> {
+    message_charge(message)?.checked_sub(WRITE_SCRATCH)
+}
+
+fn try_reserve_inbound_message(
+    message: &Message,
+    peer_budget: &Arc<Semaphore>,
+    global_budget: &Arc<Semaphore>,
+) -> Option<InboundReservation> {
+    let permits = u32::try_from(inbound_message_charge(message)?).ok()?;
+    let peer = Arc::clone(peer_budget)
+        .try_acquire_many_owned(permits)
+        .ok()?;
+    let global = Arc::clone(global_budget)
+        .try_acquire_many_owned(permits)
+        .ok()?;
+    Some(InboundReservation {
+        _peer: peer,
+        _global: global,
+    })
+}
+
+fn reserve_inbound_message(
+    message: &Message,
+    peer_budget: &Arc<Semaphore>,
+) -> Option<InboundReservation> {
+    let global_budget = Arc::clone(
+        INBOUND_MESSAGE_BYTES
+            .get_or_init(|| Arc::new(Semaphore::new(GLOBAL_INBOUND_MESSAGE_BYTES))),
+    );
+    try_reserve_inbound_message(message, peer_budget, &global_budget)
 }
 
 fn block_charge(encoded_len: usize) -> Option<usize> {
@@ -506,6 +555,7 @@ async fn run_connection(accepted: Accepted, events: mpsc::Sender<Event>) {
     let (writer, reader) = split(stream);
     let global = OUTBOUND_BYTES.get_or_init(|| Arc::new(Semaphore::new(GLOBAL_OUTBOX_BYTES)));
     let (outbox, inbox, mut closed) = Outbox::channel(Arc::clone(global));
+    let inbound_peer_budget = Arc::new(Semaphore::new(PEER_INBOUND_MESSAGE_BYTES));
     if events
         .send(Event::Connected {
             id,
@@ -526,7 +576,7 @@ async fn run_connection(accepted: Accepted, events: mpsc::Sender<Event>) {
     tokio::select! {
         biased;
         _ = closed.changed() => {}
-        () = read_loop(reader, id, &events, &settings) => {}
+        () = read_loop(reader, id, &events, &settings, inbound_peer_budget) => {}
         () = write_loop_within(writer, inbox, id, &events, settings.message_timeout) => {}
     }
     let _ = events.send(Event::Disconnected { id }).await;
@@ -575,11 +625,18 @@ async fn read_loop(
     id: PeerId,
     events: &mpsc::Sender<Event>,
     settings: &TorSettings,
+    peer_budget: Arc<Semaphore>,
 ) {
-    while let Ok(message) = reader
-        .recv_with_timeouts(settings.idle_timeout, settings.message_timeout)
+    while let Ok((message, frame_permit)) = reader
+        .recv_with_timeouts_reserved(settings.idle_timeout, settings.message_timeout)
         .await
     {
+        let Some(inbound) = reserve_inbound_message(&message, &peer_budget) else {
+            // Do not park decoded messages while waiting for global capacity.
+            // Dropping this stream releases the per-peer and event resources.
+            break;
+        };
+        drop(frame_permit);
         if events
             .send(Event::Received {
                 id,
@@ -595,6 +652,7 @@ async fn read_loop(
             .send(Event::Message {
                 id,
                 message: Box::new(message),
+                _inbound: inbound,
             })
             .await
             .is_err()
@@ -629,6 +687,62 @@ mod tests {
         drop(inbox);
         assert_eq!(outbox.state.peer.available_permits(), 2 * bytes);
         assert_eq!(outbox.try_send(Message::Ping(4)), Err(SendError::Closed));
+    }
+
+    #[tokio::test]
+    async fn inbound_budget_is_held_until_the_node_event_is_dropped() {
+        let message = Message::SnapshotChunk {
+            snapshot_id: [1; 32],
+            index: 0,
+            chunk_count: 1,
+            chunk_hash: [2; 32],
+            bytes: vec![3; 128 * 1024],
+        };
+        let charge = inbound_message_charge(&message).unwrap();
+        let peer = Arc::new(Semaphore::new(charge));
+        let global = Arc::new(Semaphore::new(charge));
+        let reservation = try_reserve_inbound_message(&message, &peer, &global).unwrap();
+        let (events, mut receiver) = mpsc::channel(1);
+
+        events
+            .send(Event::Message {
+                id: 7,
+                message: Box::new(message),
+                _inbound: reservation,
+            })
+            .await
+            .unwrap();
+        assert_eq!(peer.available_permits(), 0);
+        assert_eq!(global.available_permits(), 0);
+
+        drop(receiver.recv().await.unwrap());
+        assert_eq!(peer.available_permits(), charge);
+        assert_eq!(global.available_permits(), charge);
+    }
+
+    #[test]
+    fn inbound_budget_is_bounded_per_peer_and_across_peers() {
+        let message = Message::SnapshotChunk {
+            snapshot_id: [1; 32],
+            index: 0,
+            chunk_count: 1,
+            chunk_hash: [2; 32],
+            bytes: vec![3; 128 * 1024],
+        };
+        let charge = inbound_message_charge(&message).unwrap();
+        let first_peer = Arc::new(Semaphore::new(charge));
+        let second_peer = Arc::new(Semaphore::new(charge));
+        let global = Arc::new(Semaphore::new(charge));
+        let first = try_reserve_inbound_message(&message, &first_peer, &global).unwrap();
+
+        assert!(try_reserve_inbound_message(&message, &first_peer, &global).is_none());
+        assert!(try_reserve_inbound_message(&message, &second_peer, &global).is_none());
+        drop(first);
+
+        let second = try_reserve_inbound_message(&message, &second_peer, &global).unwrap();
+        assert_eq!(second_peer.available_permits(), 0);
+        drop(second);
+        assert_eq!(global.available_permits(), charge);
     }
 
     #[test]

@@ -14,6 +14,7 @@ Run the commands below from the repository root.
 | [checks/check_production_proof.py](checks/check_production_proof.py) | Check Linux memory readiness and guard the exact production two-action proof test. |
 | [benchmarks/evaluate_block_interval.py](benchmarks/evaluate_block_interval.py) | Summarize recorded relay timings and compare candidate block intervals. |
 | [benchmarks/halo2-buffer-validation/](benchmarks/halo2-buffer-validation/README.md) | Compare real synthetic proofs and measure isolated baseline/borrowed Halo2 backends offline. |
+| [benchmarks/mlkem-poseidon/](benchmarks/mlkem-poseidon/README.md) | Compare isolated keygen variants and verify 39 linked real bounded candidate-keygen component proofs. |
 | [tests/test_setup_dependencies.py](tests/test_setup_dependencies.py) | Test dependency setup using temporary local Git repositories. |
 
 ## Dependency setup

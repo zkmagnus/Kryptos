@@ -867,6 +867,7 @@ impl ConnectionWriter {
     /// # Errors
     /// Fails on an oversized message or stream error.
     pub async fn send(&mut self, message: &Message) -> Result<()> {
+        message.validate_wire_limits()?;
         let wire = frame(message);
         if wire.len() > MAX_MESSAGE_LEN.saturating_add(4) {
             return Err(Error::TooLarge(wire.len()));
@@ -896,6 +897,21 @@ impl ConnectionReader {
         idle: Duration,
         message: Duration,
     ) -> Result<Message> {
+        self.recv_with_timeouts_reserved(idle, message)
+            .await
+            .map(|(message, _permit)| message)
+    }
+
+    /// Receives one frame and retains its byte admission permit with the
+    /// decoded message until the caller finishes its next admission step.
+    ///
+    /// # Errors
+    /// Fails on inactivity, a stalled frame, EOF, or malformed framing.
+    pub async fn recv_with_timeouts_reserved(
+        &mut self,
+        idle: Duration,
+        message: Duration,
+    ) -> Result<(Message, OwnedSemaphorePermit)> {
         let first = tokio::time::timeout(idle, self.stream.read_u8())
             .await
             .map_err(|_| Error::Tor("peer idle timeout".into()))??;
@@ -914,12 +930,20 @@ impl ConnectionReader {
     /// # Errors
     /// Fails on EOF, invalid framing, oversized data, or stream errors.
     pub async fn recv(&mut self) -> Result<Message> {
+        self.recv_reserved().await.map(|(message, _permit)| message)
+    }
+
+    /// Receives one frame and returns its byte admission permit with it.
+    ///
+    /// # Errors
+    /// Fails on EOF, invalid framing, oversized data, or stream errors.
+    pub async fn recv_reserved(&mut self) -> Result<(Message, OwnedSemaphorePermit)> {
         let mut prefix = [0u8; 4];
         self.stream.read_exact(&mut prefix).await?;
         self.recv_body(prefix).await
     }
 
-    async fn recv_body(&mut self, prefix: [u8; 4]) -> Result<Message> {
+    async fn recv_body(&mut self, prefix: [u8; 4]) -> Result<(Message, OwnedSemaphorePermit)> {
         let len =
             usize::try_from(u32::from_le_bytes(prefix)).map_err(|_| Error::TooLarge(usize::MAX))?;
         if len > MAX_MESSAGE_LEN {
@@ -937,12 +961,11 @@ impl ConnectionReader {
         let (bytes, permit) = self.read_frame_bytes(len, &header[..header_len]).await?;
         let decoded = Message::decode(&bytes);
         drop(bytes);
-        drop(permit);
         let message = decoded?;
         self.received_bytes = self
             .received_bytes
             .saturating_add(u64::try_from(len.saturating_add(4)).unwrap_or(u64::MAX));
-        Ok(message)
+        Ok((message, permit))
     }
 
     async fn read_frame_bytes(
@@ -1327,6 +1350,42 @@ mod tests {
         let (_, mut reader) = split(server.stream);
         writer.send(&Message::Ping(123)).await.unwrap();
         assert_eq!(reader.recv().await.unwrap(), Message::Ping(123));
+    }
+
+    #[tokio::test]
+    async fn decoded_message_keeps_frame_permit_until_the_caller_releases_it() {
+        let message = Message::Ping(123);
+        let message_len = message.encode().len();
+        let (mut sender, receiver) = tokio::io::duplex(64);
+        let (_, mut reader) = split(receiver);
+        let budget = Arc::new(Semaphore::new(64));
+        reader.inbound_budget = Arc::clone(&budget);
+
+        sender.write_all(&frame(&message)).await.unwrap();
+        let (received, permit) = reader
+            .recv_with_timeouts_reserved(Duration::from_secs(1), Duration::from_secs(1))
+            .await
+            .unwrap();
+        assert_eq!(received, message);
+        assert_eq!(budget.available_permits(), 64 - message_len);
+
+        drop(permit);
+        assert_eq!(budget.available_permits(), 64);
+    }
+
+    #[tokio::test]
+    async fn writer_rejects_oversized_block_txn_before_writing() {
+        let transaction =
+            crate::message::tests::sample_transaction(protocol::consensus::MAX_ACTIONS);
+        let message = Message::BlockTxn {
+            hash: protocol::block::BlockHash::ZERO,
+            transactions: vec![transaction; protocol::block::max_block_transactions()],
+        };
+        let (local, _remote) = tokio::io::duplex(1);
+        let (mut writer, _reader) = split(local);
+
+        let result = tokio::time::timeout(Duration::from_secs(1), writer.send(&message)).await;
+        assert!(matches!(result, Ok(Err(Error::TooLarge(_)))));
     }
 
     #[tokio::test]

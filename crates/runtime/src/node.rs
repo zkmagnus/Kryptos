@@ -20,8 +20,8 @@ use p2p::addrbook::AddressBook;
 use p2p::address::{canonical_dialer, NetAddr, PeerKey};
 use p2p::dandelion::{Dandelion, Route};
 use p2p::message::{
-    CompactBlock, Inventory, Message, PeerAddr, SnapshotManifestInfo, VersionInfo, MAX_HEADERS,
-    MAX_INVENTORY, MAX_SNAPSHOT_CHUNK_LEN, MAX_SNAPSHOT_TOTAL_LEN,
+    CompactBlock, Inventory, Message, PeerAddr, SnapshotManifestInfo, VersionInfo,
+    MAX_BLOCK_TXN_LEN, MAX_HEADERS, MAX_INVENTORY, MAX_SNAPSHOT_CHUNK_LEN, MAX_SNAPSHOT_TOTAL_LEN,
 };
 use p2p::peer::{version_info, Direction, Event as PeerEvent, Peer, SELF_CONNECTION};
 use p2p::snapshot::{
@@ -75,6 +75,16 @@ const MAX_MINED_RECORDS: usize = 100_000;
 const SYNC_STALL_SECONDS: u64 = 600;
 /// Bound retries of an incomplete initial check on an otherwise live peer.
 const INITIAL_SYNC_RETRY_SECONDS: u64 = 60;
+
+fn valid_block_txn_indices(indices: &[u32], transaction_count: Option<usize>) -> bool {
+    indices.len() <= max_block_transactions()
+        && indices.windows(2).all(|pair| pair[0] < pair[1])
+        && transaction_count.map_or(true, |count| {
+            indices
+                .iter()
+                .all(|index| usize::try_from(*index).is_ok_and(|index| index < count))
+        })
+}
 
 /// Why the node hands out no mining work.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -160,6 +170,8 @@ pub enum Event {
         id: PeerId,
         /// The message.
         message: Box<Message>,
+        /// Retains the decoded-message byte charge until this event is handled.
+        _inbound: crate::net::InboundReservation,
     },
     /// Stateless authorization of a downloaded body finished off-thread.
     BlockAuthorized {
@@ -1261,7 +1273,15 @@ impl Node {
                 outbox,
                 connect_time,
             } => self.on_connected(id, direction, addr, target, outbox, connect_time),
-            Event::Message { id, message } => self.on_message(id, *message),
+            Event::Message {
+                id,
+                message,
+                _inbound,
+            } => {
+                let result = self.on_message(id, *message);
+                drop(_inbound);
+                result
+            }
             Event::BlockAuthorized {
                 from,
                 hash,
@@ -3192,19 +3212,38 @@ impl Node {
     }
 
     fn on_get_block_txn(&mut self, id: PeerId, hash: BlockHash, indices: &[u32]) -> Result<()> {
+        if !valid_block_txn_indices(indices, None) {
+            self.misbehave(id, 20, "invalid block transaction indices");
+            return Ok(());
+        }
         let Some(block) = self.chain.store().block(&hash)? else {
             self.send(id, Message::NotFound(vec![Inventory::Block(hash)]));
             return Ok(());
         };
-        let transactions: Vec<Transaction> = indices
+        if !valid_block_txn_indices(indices, Some(block.transactions().len())) {
+            self.misbehave(id, 20, "block transaction index out of range");
+            return Ok(());
+        }
+        let Some(selected) = indices
             .iter()
-            .filter_map(|i| {
+            .map(|i| {
                 usize::try_from(*i)
                     .ok()
-                    .and_then(|i| block.transactions().get(i))
-                    .cloned()
+                    .and_then(|index| block.transactions().get(index))
             })
-            .collect();
+            .collect::<Option<Vec<_>>>()
+        else {
+            self.misbehave(id, 20, "block transaction index out of range");
+            return Ok(());
+        };
+        let encoded_len = selected.iter().try_fold(37usize, |len, transaction| {
+            len.checked_add(transaction.encoded_len())
+        });
+        if encoded_len.map_or(true, |len| len > MAX_BLOCK_TXN_LEN) {
+            self.misbehave(id, 20, "block transaction reply exceeds size limit");
+            return Ok(());
+        }
+        let transactions: Vec<Transaction> = selected.into_iter().cloned().collect();
         self.send(id, Message::BlockTxn { hash, transactions });
         Ok(())
     }
@@ -4400,6 +4439,15 @@ mod tests {
     use protocol::consensus::BranchId;
 
     use super::*;
+
+    #[test]
+    fn get_block_txn_indices_are_ordered_unique_and_in_range() {
+        assert!(valid_block_txn_indices(&[1, 3], Some(4)));
+        assert!(!valid_block_txn_indices(&[1, 1], Some(4)));
+        assert!(!valid_block_txn_indices(&[3, 1], Some(4)));
+        assert!(!valid_block_txn_indices(&[1, 4], Some(4)));
+        assert!(valid_block_txn_indices(&[1, 3], None));
+    }
 
     async fn api_call(
         node: &Handle,

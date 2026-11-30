@@ -142,6 +142,7 @@ limits in addition to its existing peer and queue bounds.
 | Sync body / no-progress deadline | 300 / 600 seconds |
 | Outbound queue admission per peer / shared | 384 MiB / 1 GiB |
 | Shared raw inbound frame buffers | 128 MiB, including contiguous decode buffers |
+| Decoded inbound message admission per peer / shared | 64 MiB / 128 MiB, retained until the node handles each message |
 
 Canonical block payloads follow the [5 MiB block rule](../protocol/block-size-limit.md);
 the P2P message tag and frame-length prefix are separate from that limit.
@@ -152,9 +153,15 @@ are rejected immediately. Large valid bodies are read in chunks of at most
 64 KiB, so a declared block size alone cannot allocate a full block buffer.
 Each chunk and the final contiguous decode buffer require shared memory permits;
 capacity exhaustion closes the connection rather than queuing memory waiters.
-Completion, malformed input, timeout and cancellation release these permits.
-This budget covers raw frame buffers during reading and decoding, not decoded
-messages already handed to the node or Arti's own transport buffers.
+The frame permit stays attached to a decoded message until its weighted queue
+reservation succeeds. Completion, malformed input, timeout and cancellation
+release these permits.
+After decoding, a second conservative weighted budget covers queued messages:
+64 MiB per peer and 128 MiB across the node. Its permits stay with each node
+event until handling finishes or the event is dropped. If either budget is full,
+the connection is closed instead of retaining another message in a waiter. These
+are admission estimates rather than exact RSS limits; Arti's own transport
+buffers remain outside them.
 
 `--max-outbound 0` disables both regular dials and address-verification probes.
 `--max-inbound 0` disables inbound peers and suppresses the handshake onion
