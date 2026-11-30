@@ -1,6 +1,9 @@
 //! The node: wires the chain, mempool, networking and miner together.
 //!
+//! - [`cli`]: the node daemon and wallet command-line interface.
+//! - [`wallet_api`]: the authenticated wallet service over local standard I/O.
 //! - [`config`]: what a node needs to start.
+//! - [`dandelion`]: transaction stem/fluff routing and embargo state.
 //! - [`node`]: the event loop that owns all state.
 //! - [`net`]: listener, dialer and per-connection tasks.
 //! - [`miner`]: the block template and mining task.
@@ -18,7 +21,9 @@
 )]
 
 pub mod api;
+pub mod cli;
 pub mod config;
+pub mod dandelion;
 mod discovery;
 mod error;
 mod headers;
@@ -33,6 +38,7 @@ pub mod rpc;
 pub mod shutdown;
 mod sync_bodies;
 pub mod tor;
+pub mod wallet_api;
 
 pub use error::Error;
 

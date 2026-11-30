@@ -9,7 +9,7 @@
 //! tx_root = BLAKE2b Merkle commitment over indexed transaction ids
 //! ```
 //!
-//! `commitment_root` is the capsule commitment tree root *after* applying
+//! `commitment_root` is the note commitment tree root *after* applying
 //! the block, so it doubles as the anchor later transactions may use.
 //! Proof-of-work semantics of `target`, `nonce` and `solution` live in the
 //! chain crate; the protocol only fixes their layout.
@@ -92,7 +92,7 @@ pub struct BlockHeader {
     pub height: u32,
     /// Seconds since the Unix epoch.
     pub timestamp: u64,
-    /// Capsule commitment tree root after this block.
+    /// Note commitment tree root after this block.
     pub commitment_root: Anchor,
     /// Spent-nullifier set root after this block.
     pub nullifier_root: Anchor,

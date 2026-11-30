@@ -33,11 +33,11 @@ impl Domain {
 /// `PRF^expand`: expands a 32-byte secret and a tag into 64 pseudorandom bytes.
 pub const PRF_EXPAND: Domain = Domain(b"ExpandSeed______");
 
-/// Key derivation for capsule encryption from the shared secret.
-pub const CAPSULE_COMMITMENT_KDF: Domain = Domain(b"CoinEncKDF______");
+/// Key derivation for note encryption from the shared secret.
+pub const NOTE_COMMITMENT_KDF: Domain = Domain(b"CoinEncKDF______");
 
-/// Key derivation for capsule AEAD from an ML-KEM shared secret and ciphertext.
-pub const CAPSULE_KDF: Domain = Domain(b"NoteEncKDF______");
+/// Key derivation for note AEAD from a Pallas shared secret and ciphertext.
+pub const NOTE_KDF: Domain = Domain(b"NoteEncKDF______");
 
 /// Derivation of the diversifier key from the full viewing key.
 pub const DK: Domain = Domain(b"DkDerive________");
@@ -45,14 +45,23 @@ pub const DK: Domain = Domain(b"DkDerive________");
 /// Chain-bound, version-2 derivation of the diversifier key.
 pub const DK_V2: Domain = Domain(b"DivKeyChainV2___");
 
-/// Derivation of the ML-KEM seed from full viewing key material.
-pub const KEM_SEED: Domain = Domain(b"KemSeed_________");
+/// Derivation of the receiving seed from full viewing key material.
+pub const ENCRYPTION_SEED: Domain = Domain(b"EncryptSeed_____");
 
-/// Derivation of a distinct ML-KEM seed for each address diversifier.
-pub const KEM_ADDRESS_SEED: Domain = Domain(b"KemAddrSeed_____");
+/// Derivation of a distinct receiving seed for each address diversifier.
+pub const ENCRYPTION_ADDRESS_SEED: Domain = Domain(b"EncryptAddrSeed_");
 
-/// Chain-bound, version-2 derivation of a distinct ML-KEM seed per address.
-pub const KEM_ADDRESS_SEED_V2: Domain = Domain(b"KemAddrSeedV2___");
+/// Chain-bound, version-2 derivation of a distinct receiving seed per address.
+pub const ENCRYPTION_ADDRESS_SEED_V2: Domain = Domain(b"EncryptAddrV2___");
+
+/// Independent Pallas receiving scalar derivation.
+pub const ENCRYPTION_RECEIVER_SCALAR: Domain = Domain(b"PallasRecvKey___");
+
+/// Pallas ephemeral scalar derivation from private encapsulation randomness.
+pub const ENCRYPTION_EPHEMERAL_SCALAR: Domain = Domain(b"PallasEphKey____");
+
+/// Pallas agreement KDF, binding the shared point and both public keys.
+pub const ENCRYPTION_AGREEMENT: Domain = Domain(b"PallasAgree_____");
 
 /// Master key derivation from a seed.
 pub const KRYPTOS_HD_MASTER: Domain = Domain(b"IP32Master______");
@@ -160,10 +169,13 @@ mod tests {
     fn domains_are_sixteen_bytes() {
         for domain in [
             PRF_EXPAND,
-            CAPSULE_COMMITMENT_KDF,
-            CAPSULE_KDF,
+            NOTE_COMMITMENT_KDF,
+            NOTE_KDF,
+            ENCRYPTION_RECEIVER_SCALAR,
+            ENCRYPTION_EPHEMERAL_SCALAR,
+            ENCRYPTION_AGREEMENT,
             DK_V2,
-            KEM_ADDRESS_SEED_V2,
+            ENCRYPTION_ADDRESS_SEED_V2,
         ] {
             assert_eq!(domain.as_bytes().len(), PERSONALIZATION_LEN);
         }

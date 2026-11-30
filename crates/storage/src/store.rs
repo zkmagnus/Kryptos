@@ -89,7 +89,7 @@ pub struct SnapshotCheckpoint {
     pub state_root: Anchor,
 }
 
-/// One header and retained capsule-tree frontier from a verified snapshot.
+/// One header and retained note-tree frontier from a verified snapshot.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SnapshotHeader {
     /// Canonically encoded block header.
@@ -2577,8 +2577,8 @@ mod tests {
         Anchor::from_base(pallas::Base::from(v))
     }
 
-    fn cmx(v: u64) -> crypto::commitment::CapsuleCommitment {
-        crypto::commitment::CapsuleCommitment::from_bytes(&crypto::encoding::base_to_bytes(
+    fn cmx(v: u64) -> crypto::commitment::NoteCommitment {
+        crypto::commitment::NoteCommitment::from_bytes(&crypto::encoding::base_to_bytes(
             &pallas::Base::from(v),
         ))
         .unwrap()
@@ -2619,8 +2619,8 @@ mod tests {
                 .put(&randomized_key)
                 .put(&[0; 32])
                 .put(&crypto::commitment::ValueCommitment::identity().to_bytes())
-                .put_u8(protocol::encryption::ENCRYPTED_CAPSULE_VERSION)
-                .put(&vec![0; protocol::encryption::ENCRYPTED_CAPSULE_LEN - 1]);
+                .put_u8(protocol::encryption::ENCRYPTED_NOTE_VERSION)
+                .put(&vec![0; protocol::encryption::ENCRYPTED_NOTE_LEN - 1]);
         }
         bytes
             .put(&vec![0; actions * crypto::signature::SIGNATURE_LEN])
@@ -2998,8 +2998,8 @@ mod tests {
                 .put(&rk)
                 .put(&[0; 32])
                 .put(&crypto::commitment::ValueCommitment::identity().to_bytes())
-                .put_u8(protocol::encryption::ENCRYPTED_CAPSULE_VERSION)
-                .put(&vec![0; protocol::encryption::ENCRYPTED_CAPSULE_LEN - 1]);
+                .put_u8(protocol::encryption::ENCRYPTED_NOTE_VERSION)
+                .put(&vec![0; protocol::encryption::ENCRYPTED_NOTE_LEN - 1]);
         }
         bytes
             .put(&vec![0; count * crypto::signature::SIGNATURE_LEN])

@@ -11,7 +11,7 @@ use protocol::transaction::{Transaction, TxId, TRANSACTION_HEADER_LEN};
 
 use crate::{Error, Result};
 
-/// The only protocol version.
+/// Protocol version for the Pallas note and address wire formats.
 pub const PROTOCOL_VERSION: u32 = 1;
 /// General upper bound on one encoded message. Blocks have a stricter size cap.
 pub const MAX_MESSAGE_LEN: usize = 50 * 1024 * 1024;
@@ -924,19 +924,27 @@ pub(crate) mod tests {
     /// Canonical encoding with dummy proof/signatures, not a valid payment.
     pub(crate) fn sample_transaction(actions: usize) -> Transaction {
         use crypto::encoding::ENCODED_LEN;
+        use crypto::keys::{SpendAuthKey, SpendingKey};
         use protocol::action::{ACTION_BODY_LEN, ACTION_LEN};
         use protocol::consensus::{TRANSFER_KIND, TX_VERSION};
-        use protocol::encryption::ENCRYPTED_CAPSULE_VERSION;
+        use protocol::encryption::ENCRYPTED_NOTE_VERSION;
         use protocol::transaction::{ACTION_PROOF_MAGIC, TRANSACTION_HEADER_LEN};
 
         let mut bytes = vec![0; Transaction::encoded_len_for_actions(actions).unwrap()];
         bytes[0] = TX_VERSION;
         bytes[1] = TRANSFER_KIND;
         bytes[TRANSACTION_HEADER_LEN - 1] = u8::try_from(actions).unwrap();
+        let validating_key = SpendAuthKey::derive(&SpendingKey::from_bytes([1; 32]))
+            .unwrap()
+            .validating_key()
+            .to_bytes();
         for index in 0..actions {
-            let encrypted_capsule =
-                TRANSACTION_HEADER_LEN + index * ACTION_BODY_LEN + 4 * ENCODED_LEN;
-            bytes[encrypted_capsule] = ENCRYPTED_CAPSULE_VERSION;
+            let randomized_key = TRANSACTION_HEADER_LEN + index * ACTION_BODY_LEN + ENCODED_LEN;
+            bytes[randomized_key..randomized_key + ENCODED_LEN].copy_from_slice(&validating_key);
+            let encrypted_note = TRANSACTION_HEADER_LEN + index * ACTION_BODY_LEN + 4 * ENCODED_LEN;
+            bytes[encrypted_note] = ENCRYPTED_NOTE_VERSION;
+            bytes[encrypted_note + 1..encrypted_note + 1 + ENCODED_LEN]
+                .copy_from_slice(&validating_key);
         }
         let proof = TRANSACTION_HEADER_LEN + actions * ACTION_LEN;
         bytes[proof..proof + ACTION_PROOF_MAGIC.len()].copy_from_slice(ACTION_PROOF_MAGIC);

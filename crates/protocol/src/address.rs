@@ -1,15 +1,16 @@
 //! Diversified payment addresses.
 //!
 //! An address contains a diversifier, a diversified Pallas transmission key,
-//! and an ML-KEM encapsulation key. Addresses derive a separate ML-KEM key
-//! per diversifier. Version-1 raw encoding is `version || d || pk_d || ek`.
+//! and an independent Pallas encryption key. Addresses derive a separate
+//! encryption key per diversifier. Version-1 raw encoding is
+//! `version || d || pk_d || ek`.
 //! Text encoding is a network prefix followed by lowercase hexadecimal of the
 //! raw address and a network-bound checksum.
 use crypto::diversifier::DiversifierIndex;
 use crypto::encoding::ENCODED_LEN;
-use crypto::encryption::{TransmissionKey, KEM_ENCAPSULATION_KEY_LEN};
+use crypto::encryption::{EncryptionPublicKey, ENCRYPTION_KEY_LEN};
 use crypto::hash::{blake2b_short, ADDRESS_CHECKSUM};
-use crypto::keys::{DiversifiedTransmissionKey, Diversifier, FullViewingKey, DIVERSIFIER_LEN};
+use crypto::keys::{DiversifiedEncryptionPublicKey, Diversifier, FullViewingKey, DIVERSIFIER_LEN};
 use crypto::pallas;
 
 use crate::bytes::{Encodable, Reader, Writer};
@@ -41,23 +42,22 @@ impl Network {
     }
 }
 
-/// Current raw address wire version. Version 2 is reserved for the Stage 2
-/// ownership-key encoding.
+/// Current raw address wire version, using independent Pallas encryption keys.
 pub const ADDRESS_WIRE_VERSION: u8 = 1;
 /// Length of the versioned raw address encoding.
-pub const ADDRESS_LEN: usize = 1 + DIVERSIFIER_LEN + ENCODED_LEN + KEM_ENCAPSULATION_KEY_LEN;
+pub const ADDRESS_LEN: usize = 1 + DIVERSIFIER_LEN + ENCODED_LEN + ENCRYPTION_KEY_LEN;
 const CHECKSUM_LEN: usize = 4;
 
 /// A shielded payment address.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct KryptosAddress {
     diversifier: Diversifier,
-    pk_d: DiversifiedTransmissionKey,
-    ek: TransmissionKey,
+    pk_d: DiversifiedEncryptionPublicKey,
+    ek: EncryptionPublicKey,
 }
 
 impl KryptosAddress {
-    /// Derives an address with a separate ML-KEM key for `diversifier`.
+    /// Derives an address with a separate encryption key for `diversifier`.
     ///
     /// # Errors
     /// Fails if the diversifier is invalid.
@@ -83,8 +83,8 @@ impl KryptosAddress {
     /// Builds an address from already validated parts.
     pub(crate) fn from_parts(
         diversifier: Diversifier,
-        pk_d: DiversifiedTransmissionKey,
-        ek: TransmissionKey,
+        pk_d: DiversifiedEncryptionPublicKey,
+        ek: EncryptionPublicKey,
     ) -> Self {
         Self {
             diversifier,
@@ -99,12 +99,12 @@ impl KryptosAddress {
     }
 
     /// The transmission key.
-    pub fn pk_d(&self) -> &DiversifiedTransmissionKey {
+    pub fn pk_d(&self) -> &DiversifiedEncryptionPublicKey {
         &self.pk_d
     }
 
-    /// The ML-KEM encapsulation key carried by this address.
-    pub fn kem_key(&self) -> &TransmissionKey {
+    /// The independent Pallas encryption key carried by this address.
+    pub fn encryption_key(&self) -> &EncryptionPublicKey {
         &self.ek
     }
 
@@ -149,8 +149,8 @@ impl KryptosAddress {
         let (pk, ek) = rest.split_at(ENCODED_LEN);
         let diversifier = Diversifier::from_bytes(array_from(d)?);
         diversifier.base()?;
-        let pk_d = DiversifiedTransmissionKey::from_bytes(&array_from::<ENCODED_LEN>(pk)?)?;
-        let ek = TransmissionKey::from_bytes(ek)?;
+        let pk_d = DiversifiedEncryptionPublicKey::from_bytes(&array_from::<ENCODED_LEN>(pk)?)?;
+        let ek = EncryptionPublicKey::from_bytes(ek)?;
         Ok(Self::from_parts(diversifier, pk_d, ek))
     }
 
@@ -269,15 +269,15 @@ mod tests {
         let addr = address(27);
         let raw = addr.to_bytes();
         // Lock the active wire size: version byte, 11-byte diversifier,
-        // 32-byte Pallas key, and 1,184-byte ML-KEM-768 encapsulation key.
-        assert_eq!(ADDRESS_LEN, 1228);
+        // 32-byte Pallas ownership key, and 32-byte Pallas encryption key.
+        assert_eq!(ADDRESS_LEN, 76);
         assert_eq!(raw[0], ADDRESS_WIRE_VERSION);
         let (diversifier, rest) = raw[1..].split_at(DIVERSIFIER_LEN);
-        let (pk_d, kem_key) = rest.split_at(ENCODED_LEN);
+        let (pk_d, encryption_key) = rest.split_at(ENCODED_LEN);
         assert_eq!(diversifier, addr.diversifier().as_bytes());
         assert_eq!(pk_d, addr.pk_d().to_bytes());
-        assert_eq!(kem_key, addr.kem_key().to_bytes());
-        assert!(KryptosAddress::from_bytes(&addr.kem_key().to_bytes()).is_err());
+        assert_eq!(encryption_key, addr.encryption_key().to_bytes());
+        assert!(KryptosAddress::from_bytes(&addr.encryption_key().to_bytes()).is_err());
     }
 
     #[test]
@@ -310,16 +310,25 @@ mod tests {
     }
 
     #[test]
-    fn raw_encoding_rejects_noncanonical_kem_key_with_valid_ownership_fields() {
+    fn raw_encoding_rejects_identity_and_invalid_encryption_keys() {
         let address = address(33);
         let mut raw = address.to_bytes();
-        let kem_start = 1 + DIVERSIFIER_LEN + ENCODED_LEN;
+        let encryption_key_start = 1 + DIVERSIFIER_LEN + ENCODED_LEN;
 
-        // Encode q=3329 in the first 12-bit polynomial coefficient.
-        raw[kem_start] = 3329u16 as u8;
-        raw[kem_start + 1] = (raw[kem_start + 1] & 0xf0) | ((3329u16 >> 8) as u8);
-
+        // All-zero encoding is the identity, which cannot establish a secret.
+        raw[encryption_key_start..].fill(0);
         assert!(KryptosAddress::from_bytes(&raw).is_err());
+        raw[encryption_key_start..].fill(0xff);
+        assert!(KryptosAddress::from_bytes(&raw).is_err());
+    }
+
+    #[test]
+    fn raw_encoding_rejects_previous_encryption_format() {
+        // The previous ML-encryption public-key layout is rejected by its wire size,
+        // even though it carried the historical version byte 1.
+        let mut previous = vec![0; 1 + DIVERSIFIER_LEN + ENCODED_LEN + 1184];
+        previous[0] = ADDRESS_WIRE_VERSION;
+        assert!(KryptosAddress::from_bytes(&previous).is_err());
     }
 
     #[test]
@@ -440,7 +449,7 @@ mod tests {
         );
         let a1 = KryptosAddress::from_index(&fvk, DiversifierIndex::from(1)).unwrap();
         assert_ne!(a0, a1);
-        assert_ne!(a0.kem_key(), a1.kem_key());
+        assert_ne!(a0.encryption_key(), a1.encryption_key());
         let restored = FullViewingKey::from_bytes(&fvk.to_bytes()).unwrap();
         assert_eq!(
             a1,

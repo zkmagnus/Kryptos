@@ -1,14 +1,14 @@
 //! Builds a balanced, padded, signed and proven transaction from spends
 //! and outputs.
 //!
-//! Callers choose which capsules to spend and what to create. The builder
+//! Callers choose which notes to spend and what to create. The builder
 //! pads to the next action class with dummy actions, shuffles so position
 //! reveals nothing, derives every per-action secret, signs once the
 //! sighash is known, and proves every action in one action proof wrapped
 //! with its version marker. Input selection and change computation stay
 //! in the wallet.
 
-use circuit::action::{ActionWitness, CapsuleWitness, SpendWitness};
+use circuit::action::{ActionWitness, NoteWitness, SpendWitness};
 use circuit::proof::{ActionProofEnvelope, ProvingKey};
 use crypto::commitment::{ValueCommitTrapdoor, ValueCommitment};
 use crypto::keys::{Diversifier, FullViewingKey, SpendAuthorizingKey, SpendingKey};
@@ -19,29 +19,29 @@ use rand_core::{CryptoRng, RngCore};
 use crate::action::{Action, ActionBody};
 use crate::address::KryptosAddress;
 use crate::amount::{RawCoin, ValueSum};
-use crate::capsule::{Capsule, RandomSeed, Rho};
 use crate::consensus::action_class_for;
 use crate::consensus::{BranchId, COINBASE_KIND, TRANSFER_KIND};
-use crate::encryption::encrypt_capsule;
+use crate::encryption::encrypt_note;
+use crate::note::{Note, RandomSeed, Rho};
 use crate::transaction::{sighash_of, Anchor, Transaction};
 use crate::{Error, Result};
 
-/// A capsule to spend, the key that can spend it, and its place in the tree.
+/// A note to spend, the key that can spend it, and its place in the tree.
 #[derive(Clone, Debug)]
 pub struct SpendInfo {
     sk: SpendingKey,
-    capsule: Capsule,
+    note: Note,
     path: MerklePath,
 }
 
 impl SpendInfo {
-    /// A real spend. `path` must lead from the capsule's commitment to the
+    /// A real spend. `path` must lead from the note's commitment to the
     /// anchor the transaction is built against.
-    pub fn new(sk: SpendingKey, capsule: Capsule, path: MerklePath) -> Self {
-        Self { sk, capsule, path }
+    pub fn new(sk: SpendingKey, note: Note, path: MerklePath) -> Self {
+        Self { sk, note, path }
     }
 
-    /// A zero-valued spend of a capsule that never existed. Its nullifier is
+    /// A zero-valued spend of a note that never existed. Its nullifier is
     /// well formed and unique, and the circuit accepts it because the
     /// value is zero, so the path is never checked.
     ///
@@ -50,7 +50,7 @@ impl SpendInfo {
     pub fn dummy(rng: &mut (impl RngCore + CryptoRng)) -> Result<Self> {
         let sk = SpendingKey::random(rng);
         let address = random_address(&sk, rng)?;
-        let capsule = Capsule::new(
+        let note = Note::new(
             *address.diversifier(),
             *address.pk_d(),
             RawCoin::ZERO,
@@ -59,18 +59,18 @@ impl SpendInfo {
         )?;
         Ok(Self {
             sk,
-            capsule,
+            note,
             path: MerklePath::new(0, [EMPTY_LEAF; MERKLE_DEPTH]),
         })
     }
 
-    /// The spent capsule.
-    pub fn capsule(&self) -> &Capsule {
-        &self.capsule
+    /// The spent note.
+    pub fn note(&self) -> &Note {
+        &self.note
     }
 }
 
-/// A capsule to create.
+/// A note to create.
 #[derive(Clone, Debug)]
 pub struct OutputInfo {
     recipient: KryptosAddress,
@@ -298,7 +298,7 @@ impl Builder {
 
     /// Spent minus created must equal the required difference.
     fn check_balance(&self, spent_minus_created: ValueSum) -> Result<()> {
-        let spent = ValueSum::sum(self.spends.iter().map(|s| s.capsule.value()));
+        let spent = ValueSum::sum(self.spends.iter().map(|s| s.note.value()));
         let created = ValueSum::sum(self.outputs.iter().map(|o| o.value));
         if spent.minus_sum(created) == spent_minus_created {
             Ok(())
@@ -332,21 +332,21 @@ fn prepare_action(
     rng: &mut (impl RngCore + CryptoRng),
 ) -> Result<PreparedAction> {
     let fvk = FullViewingKey::derive(&spend.sk)?;
-    let nullifier = spend.capsule.nullifier(fvk.nk());
+    let nullifier = spend.note.nullifier(fvk.nk());
 
     let rho = Rho::from_nullifier(&nullifier)?;
-    let capsule = Capsule::new(
+    let note = Note::new(
         *output.recipient.diversifier(),
         *output.recipient.pk_d(),
         output.value,
         rho,
         RandomSeed::random(rng),
     )?;
-    let cmx = capsule.commitment();
+    let cmx = note.commitment();
 
     let rcv = ValueCommitTrapdoor::random(rng);
     let net_value = spend
-        .capsule
+        .note
         .value()
         .to_i64()?
         .checked_sub(output.value.to_i64()?)
@@ -357,18 +357,18 @@ fn prepare_action(
     let rsk = RandomizedSigningKey::new(&SpendAuthorizingKey::derive(&spend.sk)?, &alpha)?;
     let rk = rsk.verification_key();
 
-    let encrypted = encrypt_capsule(&capsule, &output.recipient.kem_key(), rng)?;
+    let encrypted = encrypt_note(&note, &output.recipient.encryption_key(), rng)?;
 
     let witness = ActionWitness {
         spend: SpendWitness {
-            capsule: capsule_witness(&spend.capsule),
+            note: note_witness(&spend.note),
             path: spend.path.clone(),
             ak: fvk.ak().to_point()?,
             nk: fvk.nk().expose(),
             rivk: fvk.rivk().expose(),
             alpha: alpha.expose(),
         },
-        output: capsule_witness(&capsule),
+        output: note_witness(&note),
         rcv: rcv.expose(),
         transaction_net: 0,
         transaction_rcv: crypto::pallas::Scalar::zero(),
@@ -382,15 +382,15 @@ fn prepare_action(
     })
 }
 
-/// The circuit's view of a capsule.
-fn capsule_witness(capsule: &Capsule) -> CapsuleWitness {
-    CapsuleWitness {
-        g_d: *capsule.g_d(),
-        pk_d: *capsule.pk_d().as_point(),
-        value: capsule.value().raw(),
-        rho: *capsule.rho().inner(),
-        psi: capsule.psi(),
-        rcm: capsule.rseed().rcm(capsule.rho()).expose(),
+/// The circuit's view of a note.
+fn note_witness(note: &Note) -> NoteWitness {
+    NoteWitness {
+        g_d: *note.g_d(),
+        pk_d: *note.pk_d().as_point(),
+        value: note.value().raw(),
+        rho: *note.rho().inner(),
+        psi: note.psi(),
+        rcm: note.rseed().rcm(note.rho()).expose(),
     }
 }
 
@@ -419,14 +419,14 @@ mod tests {
     use rand_chacha::ChaCha20Rng;
 
     use super::*;
-    use crate::encryption::decrypt_capsule_with_ivk;
+    use crate::encryption::decrypt_note_with_ivk;
     use crate::test_keys;
     use crate::validate;
 
     struct Wallet {
         sk: SpendingKey,
         fvk: FullViewingKey,
-        receiver_key: crypto::encryption::ReceiverKey,
+        receiver_key: crypto::encryption::EncryptionSecretKey,
         address: Address,
     }
 
@@ -443,16 +443,16 @@ mod tests {
         }
     }
 
-    /// A tree of capsule commitments standing in for the chain.
+    /// A tree of note commitments standing in for the chain.
     #[derive(Default)]
     struct Ledger {
         tree: MerkleTree,
     }
 
     impl Ledger {
-        /// Creates a capsule for `w` worth `value` and records it in the tree.
+        /// Creates a note for `w` worth `value` and records it in the tree.
         fn fund(&mut self, rng: &mut ChaCha20Rng, w: &Wallet, value: u64) -> SpendInfo {
-            let capsule = Capsule::new(
+            let note = Note::new(
                 *w.address.diversifier(),
                 *w.address.pk_d(),
                 amount(value),
@@ -460,8 +460,8 @@ mod tests {
                 RandomSeed::random(rng),
             )
             .unwrap();
-            let position = self.tree.append(*capsule.commitment().inner()).unwrap();
-            SpendInfo::new(w.sk.clone(), capsule, self.tree.path(position).unwrap())
+            let position = self.tree.append(*note.commitment().inner()).unwrap();
+            SpendInfo::new(w.sk.clone(), note, self.tree.path(position).unwrap())
         }
 
         fn anchor(&self) -> Anchor {
@@ -482,7 +482,7 @@ mod tests {
         validate::verify_transfer(tx, branch, vk, rng)
     }
 
-    /// Alice pays Bob `3_000` from a `100_000` capsule, keeping the change.
+    /// Alice pays Bob `3_000` from a `100_000` note, keeping the change.
     fn payment(seed: u64) -> (ChaCha20Rng, Wallet, Wallet, Transaction) {
         let mut rng = ChaCha20Rng::seed_from_u64(seed);
         let (alice, bob) = (wallet(&mut rng), wallet(&mut rng));
@@ -522,7 +522,7 @@ mod tests {
         eprintln!("payment_semantic_checks=passed");
         assert_eq!(
             digest,
-            "fe2a07b983732a177725c38f58bae0439a689f0b8b64ed9aef5f50713a3a0918"
+            "ae320ce35da21db2d52d8249558d6bd62641befe502d078636ef5b1f3b97bd60"
         );
     }
 
@@ -534,14 +534,14 @@ mod tests {
         for action in tx.actions() {
             let body = action.body();
             let rho = Rho::from_nullifier(body.nullifier()).unwrap();
-            if let Ok(capsule) = decrypt_capsule_with_ivk(
+            if let Ok(note) = decrypt_note_with_ivk(
                 &bob_ivk,
                 &bob.receiver_key,
-                body.encrypted_capsule(),
+                body.encrypted_note(),
                 rho,
                 body.cmx(),
             ) {
-                assert_eq!(capsule.value(), amount(3_000));
+                assert_eq!(note.value(), amount(3_000));
                 bob_found += 1;
             }
         }
@@ -690,10 +690,10 @@ mod tests {
         let mut rng = ChaCha20Rng::seed_from_u64(7);
         let a = SpendInfo::dummy(&mut rng).unwrap();
         let b = SpendInfo::dummy(&mut rng).unwrap();
-        assert_eq!(a.capsule().value(), RawCoin::ZERO);
+        assert_eq!(a.note().value(), RawCoin::ZERO);
         assert_eq!(OutputInfo::dummy(&mut rng).unwrap().value(), RawCoin::ZERO);
         let nf = |s: &SpendInfo| {
-            s.capsule()
+            s.note()
                 .nullifier(FullViewingKey::derive(&s.sk).unwrap().nk())
         };
         assert_ne!(nf(&a), nf(&b));

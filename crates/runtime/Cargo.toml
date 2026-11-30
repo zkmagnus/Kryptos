@@ -1,12 +1,19 @@
 [package]
 name = "runtime"
-description = "Node services: event loop, miner, networking and local RPC"
+description = "Kryptos node, wallet command-line applications and runtime services"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
+default-run = "kryptos"
+
+[[bin]]
+name = "kryptos"
+path = "src/main.rs"
 
 [dependencies]
+clap.workspace = true
+rpassword.workspace = true
 circuit.workspace = true
 crypto.workspace = true
 protocol.workspace = true

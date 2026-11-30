@@ -500,7 +500,11 @@ mod tests {
         for index in 0..2 {
             let action = TRANSACTION_HEADER_LEN + index * ACTION_BODY_LEN;
             bytes[action] = u8::try_from(index + 1).unwrap();
-            bytes[action + 4 * ENCODED_LEN] = protocol::encryption::ENCRYPTED_CAPSULE_VERSION;
+            bytes[action + 4 * ENCODED_LEN] = protocol::encryption::ENCRYPTED_NOTE_VERSION;
+            let ephemeral =
+                crypto::encoding::point_to_bytes(&crypto::curve::Generator::SpendAuth.point());
+            bytes[action + 4 * ENCODED_LEN + 1..action + 4 * ENCODED_LEN + 1 + ephemeral.len()]
+                .copy_from_slice(&ephemeral);
         }
         let proof =
             TRANSACTION_HEADER_LEN + 2 * (ACTION_BODY_LEN + crypto::signature::SIGNATURE_LEN);

@@ -2,7 +2,7 @@
 
 Historical scope: the findings, compatibility statements and test counts below
 describe the earlier audit-fix patch. The later
-[ek-only address change](../wallet/ek-only-addresses.md) separately changes the
+withdrawn address experiment separately changes the
 circuit, transaction encodings and wallet format.
 
 These changes address three findings from the cryptography audit:
@@ -17,7 +17,7 @@ These changes address three findings from the cryptography audit:
 - Full and compact trial decryption always reconstruct the recipient and
   commitment and derive one nullifier, including when ciphertext authentication
   or parsing fails. `black_box` keeps the discarded computation from being
-  optimized away. A local benchmark with 128 capsules reduced the owned/foreign
+  optimized away. A local benchmark with 128 notes reduced the owned/foreign
   timing ratio from about 1.422 to about 1.001. This balances cryptographic
   work; it is not a constant-time guarantee. Allocations, wallet writes, and
   payment results can still differ.

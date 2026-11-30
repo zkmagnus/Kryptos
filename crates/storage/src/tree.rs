@@ -1,8 +1,8 @@
-//! The capsule commitment tree as a frontier: only the rightmost path is
+//! The note commitment tree as a frontier: only the rightmost path is
 //! kept, which is all a node needs to append and compute roots. Wallets
 //! that need witnesses keep their own structure.
 
-use crypto::commitment::CapsuleCommitment;
+use crypto::commitment::NoteCommitment;
 use crypto::merkle::{Node, MERKLE_DEPTH};
 use incrementalmerkletree::frontier::Frontier;
 use incrementalmerkletree::Position;
@@ -15,7 +15,7 @@ use crate::{Error, Result};
 const DEPTH: u8 = 48;
 const _: () = assert!(DEPTH as usize == MERKLE_DEPTH);
 
-/// The frontier of the capsule commitment tree.
+/// The frontier of the note commitment tree.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CommitmentTree {
     frontier: Frontier<Node, DEPTH>,
@@ -39,7 +39,7 @@ impl CommitmentTree {
     ///
     /// # Errors
     /// Returns [`Error::TreeFull`] once `2^MERKLE_DEPTH` leaves are stored.
-    pub fn append(&mut self, cmx: &CapsuleCommitment) -> Result<u64> {
+    pub fn append(&mut self, cmx: &NoteCommitment) -> Result<u64> {
         let position = self.size();
         if self.frontier.append(Node::new(*cmx.inner())) {
             Ok(position)
@@ -125,8 +125,8 @@ mod tests {
 
     use super::*;
 
-    fn cmx(v: u64) -> CapsuleCommitment {
-        CapsuleCommitment::from_bytes(&crypto::encoding::base_to_bytes(&pallas::Base::from(v)))
+    fn cmx(v: u64) -> NoteCommitment {
+        NoteCommitment::from_bytes(&crypto::encoding::base_to_bytes(&pallas::Base::from(v)))
             .unwrap()
     }
 
@@ -146,7 +146,7 @@ mod tests {
         let mut naive = MerkleTree::new();
         for i in 0..9u64 {
             let leaf = pallas::Base::random(&mut rng);
-            let c = CapsuleCommitment::from_bytes(&crypto::encoding::base_to_bytes(&leaf)).unwrap();
+            let c = NoteCommitment::from_bytes(&crypto::encoding::base_to_bytes(&leaf)).unwrap();
             assert_eq!(frontier.append(&c).unwrap(), i);
             naive.append(leaf).unwrap();
             assert_eq!(

@@ -283,8 +283,7 @@ mod tests {
         for index in 0..2 {
             bytes[TRANSACTION_HEADER_LEN
                 + index * ACTION_BODY_LEN
-                + 4 * crypto::encoding::ENCODED_LEN] =
-                protocol::encryption::ENCRYPTED_CAPSULE_VERSION;
+                + 4 * crypto::encoding::ENCODED_LEN] = protocol::encryption::ENCRYPTED_NOTE_VERSION;
         }
         let proof_offset = TRANSACTION_HEADER_LEN + 2 * ACTION_LEN;
         bytes[proof_offset..proof_offset + ACTION_PROOF_MAGIC.len()]

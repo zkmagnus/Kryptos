@@ -5,18 +5,18 @@
 //! signature message. The [`Action`] adds the spend authorization signature.
 
 use circuit::action::PublicInputs;
-use crypto::commitment::{CapsuleCommitment, ValueCommitment};
+use crypto::commitment::{NoteCommitment, ValueCommitment};
 use crypto::encoding::ENCODED_LEN;
 use crypto::signature::{RandomizedVerificationKey, SpendAuthSignature, SIGNATURE_LEN};
 
 use crate::bytes::{Encodable, Reader, Writer};
-use crate::encryption::{EncryptedCapsule, ENCRYPTED_CAPSULE_LEN};
+use crate::encryption::{EncryptedNote, ENCRYPTED_NOTE_LEN};
 use crate::nullifier::Nullifier;
 use crate::transaction::Anchor;
 use crate::Result;
 
 /// Byte length of an encoded [`ActionBody`].
-pub const ACTION_BODY_LEN: usize = 4 * ENCODED_LEN + ENCRYPTED_CAPSULE_LEN;
+pub const ACTION_BODY_LEN: usize = 4 * ENCODED_LEN + ENCRYPTED_NOTE_LEN;
 /// Byte length of an encoded [`Action`].
 pub const ACTION_LEN: usize = ACTION_BODY_LEN + SIGNATURE_LEN;
 
@@ -25,9 +25,9 @@ pub const ACTION_LEN: usize = ACTION_BODY_LEN + SIGNATURE_LEN;
 pub struct ActionBody {
     nullifier: Nullifier,
     rk: RandomizedVerificationKey,
-    cmx: CapsuleCommitment,
+    cmx: NoteCommitment,
     cv_net: ValueCommitment,
-    encrypted_capsule: EncryptedCapsule,
+    encrypted_note: EncryptedNote,
 }
 
 impl ActionBody {
@@ -35,20 +35,20 @@ impl ActionBody {
     pub fn new(
         nullifier: Nullifier,
         rk: RandomizedVerificationKey,
-        cmx: CapsuleCommitment,
+        cmx: NoteCommitment,
         cv_net: ValueCommitment,
-        encrypted_capsule: EncryptedCapsule,
+        encrypted_note: EncryptedNote,
     ) -> Self {
         Self {
             nullifier,
             rk,
             cmx,
             cv_net,
-            encrypted_capsule,
+            encrypted_note,
         }
     }
 
-    /// Nullifier of the spent capsule.
+    /// Nullifier of the spent note.
     pub fn nullifier(&self) -> &Nullifier {
         &self.nullifier
     }
@@ -58,8 +58,8 @@ impl ActionBody {
         &self.rk
     }
 
-    /// Commitment of the created capsule.
-    pub fn cmx(&self) -> &CapsuleCommitment {
+    /// Commitment of the created note.
+    pub fn cmx(&self) -> &NoteCommitment {
         &self.cmx
     }
 
@@ -68,9 +68,9 @@ impl ActionBody {
         &self.cv_net
     }
 
-    /// The created capsule, encrypted.
-    pub fn encrypted_capsule(&self) -> &EncryptedCapsule {
-        &self.encrypted_capsule
+    /// The created note, encrypted.
+    pub fn encrypted_note(&self) -> &EncryptedNote {
+        &self.encrypted_note
     }
 
     /// Attaches a spend authorization signature.
@@ -109,16 +109,16 @@ impl Encodable for ActionBody {
         w.put(&self.rk.to_bytes());
         self.cmx.write(w);
         w.put(&self.cv_net.to_bytes());
-        self.encrypted_capsule.write(w);
+        self.encrypted_note.write(w);
     }
 
     fn read(r: &mut Reader<'_>) -> Result<Self> {
         Ok(Self {
             nullifier: Nullifier::read(r)?,
             rk: RandomizedVerificationKey::from_bytes(&r.take_array()?)?,
-            cmx: CapsuleCommitment::read(r)?,
+            cmx: NoteCommitment::read(r)?,
             cv_net: ValueCommitment::from_bytes(&r.take_array()?)?,
-            encrypted_capsule: EncryptedCapsule::read(r)?,
+            encrypted_note: EncryptedNote::read(r)?,
         })
     }
 }
@@ -166,15 +166,15 @@ pub(crate) mod tests {
     use super::*;
     use crate::address::KryptosAddress as Address;
     use crate::amount::RawCoin;
-    use crate::capsule::{Capsule, RandomSeed, Rho};
-    use crate::encryption::encrypt_capsule;
+    use crate::encryption::encrypt_note;
+    use crate::note::{Note, RandomSeed, Rho};
 
     /// A syntactically valid action whose signature is over `message`.
     pub(crate) fn sample_action(rng: &mut ChaCha20Rng, message: &[u8]) -> Action {
         let sk = SpendingKey::random(rng);
         let fvk = FullViewingKey::derive(&sk).unwrap();
         let address = Address::derive(&fvk, crypto::keys::Diversifier::random(rng)).unwrap();
-        let capsule = Capsule::new(
+        let note = Note::new(
             *address.diversifier(),
             *address.pk_d(),
             RawCoin::from_raw(5).unwrap(),
@@ -182,9 +182,9 @@ pub(crate) mod tests {
             RandomSeed::random(rng),
         )
         .unwrap();
-        let nullifier = capsule.nullifier(fvk.nk());
+        let nullifier = note.nullifier(fvk.nk());
         let cv = ValueCommitment::commit(0, &ValueCommitTrapdoor::random(rng));
-        let encrypted = encrypt_capsule(&capsule, address.kem_key(), rng).unwrap();
+        let encrypted = encrypt_note(&note, address.encryption_key(), rng).unwrap();
         let rsk = RandomizedSigningKey::new(
             &SpendAuthorizingKey::derive(&sk).unwrap(),
             &SpendAuthRandomizer::random(rng),
@@ -193,7 +193,7 @@ pub(crate) mod tests {
         let body = ActionBody::new(
             nullifier,
             rsk.verification_key(),
-            capsule.commitment(),
+            note.commitment(),
             cv,
             encrypted,
         );
@@ -203,7 +203,7 @@ pub(crate) mod tests {
 
     #[test]
     fn lengths_are_fixed() {
-        assert_eq!(ACTION_BODY_LEN, 4 * ENCODED_LEN + ENCRYPTED_CAPSULE_LEN);
+        assert_eq!(ACTION_BODY_LEN, 4 * ENCODED_LEN + ENCRYPTED_NOTE_LEN);
         assert_eq!(ACTION_LEN, ACTION_BODY_LEN + SIGNATURE_LEN);
         let action = sample_action(&mut ChaCha20Rng::seed_from_u64(1), b"m");
         assert_eq!(action.body().to_vec().len(), ACTION_BODY_LEN);

@@ -33,10 +33,9 @@ configured peer count. Active streams are not rotated when a circuit becomes
 ineligible for new streams; long-lived duplex connections retain their circuit.
 
 P2P first requires an onion-key-authenticated TLS 1.3 session using
-X25519 + ML-KEM-768 and ALPN `kryptos-p2p/1`, with no plaintext or classical-only
-fallback. Eight simultaneous inbound TLS handshakes are allowed per network
+X25519 and ALPN `kryptos-p2p/1`, with no plaintext fallback. Eight simultaneous inbound TLS handshakes are allowed per network
 instance. RPC uses its existing separate protocol. See
-[ML-KEM sessions over Tor](ml-kem-over-tor.md).
+[TLS sessions over Tor](tls-over-tor.md).
 
 After TLS, protocol version 1 completes the application handshake on receipt of a valid
 Version. The listener queues its Version reply and first application messages

@@ -16,7 +16,7 @@ Arti's Rust 1.92 minimum. Dependency versions and sources are locked and vendore
 | Area | Behavior |
 | --- | --- |
 | `p2p::address` | `NetAddr::TorV3([u8; 32])`, with Arti `HsId` text parsing and formatting; no duplicate SHA3/base32 implementation. |
-| `p2p::transport`, `session` | Shared embedded Tor client, isolated streams, bounded admission, onion-key-authenticated hybrid ML-KEM TLS and application framing. |
+| `p2p::transport`, `session` | Shared embedded Tor client, isolated streams, bounded admission, onion-key-authenticated TLS 1.3 with X25519 and application framing. |
 | `p2p::message`, `peer` | Version/genesis/nonce/services handshake includes an optional onion endpoint claim. An inbound claim remains unverified until dial-back. |
 | `p2p::addrbook` | Onion identity bans/scores, own-address exclusion, persisted retry state and verified anchors. |
 | `runtime::node`, `net`, `tor` | Virtual-port dispatch replaces P2P sockets. Arti status gates dialing and advertisement; failures suspend traffic and trigger backoff. |
@@ -35,11 +35,11 @@ invalid onion checksum/version and port zero are rejected. Names use the standar
 v3 encoding supplied by `tor_hscrypto::pk::HsId`. Peer tables and gossip exclude
 the local onion identity across all ports.
 
-Before application traffic, P2P requires TLS 1.3 with X25519 + ML-KEM-768,
+Before application traffic, P2P requires TLS 1.3 with X25519,
 256-bit AEAD, ALPN `kryptos-p2p/1`, and a raw public key pinned to the destination
-onion identity. There is no plaintext or classical-only fallback. This is a P2P
+onion identity. There is no plaintext fallback. This is a P2P
 transport compatibility break; RPC retains its existing protocol. See
-[ML-KEM sessions over Tor](ml-kem-over-tor.md) for authentication and rollout limits.
+[TLS sessions over Tor](tls-over-tor.md) for authentication and rollout limits.
 
 The application protocol is version 1. Its subsequent one-round-trip handshake verifies
 version, genesis/network identity and anti-self nonce, and carries service flags

@@ -19,7 +19,7 @@ domains `IP32Master______` and `ExpandSeed______` also have that provenance.
 `git diff 39d1956 851546b -- crates/wallet/src/seed.rs crates/crypto/src/kryptos_hd.rs`
 is empty. The earlier clean-baseline test failure at `851546b` is recorded in
 [the public fee notes](../protocol/public-transaction-fees.md). Thus this failure is not
-introduced by ML-KEM address changes or the CI configuration.
+introduced by the later address-encryption changes or the CI configuration.
 
 An independent implementation using Python's standard-library `hashlib`
 PBKDF2-HMAC-SHA512 and BLAKE2b reproduces the current production result, including

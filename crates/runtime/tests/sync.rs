@@ -95,7 +95,7 @@ async fn follower_syncs_from_miner_and_relays_a_payment() {
     common::scan_chain(&miner, &wallet, scanned_to).await;
     assert!(
         wallet.balance().unwrap() > 0,
-        "the miner earned coinbase capsules"
+        "the miner earned coinbase notes"
     );
     let pk = ProvingKey::build().unwrap();
     let payment = Payment {

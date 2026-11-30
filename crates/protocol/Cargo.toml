@@ -1,6 +1,6 @@
 [package]
 name = "protocol"
-description = "Capsules, nullifiers, addresses, amounts and transaction rules"
+description = "Notes, nullifiers, addresses, amounts and transaction rules"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

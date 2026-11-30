@@ -1,12 +1,12 @@
 //! A wallet's key material, derived from its spending key.
 
 use crypto::diversifier::DiversifierIndex;
-use crypto::encryption::ReceiverKey;
+use crypto::encryption::EncryptionSecretKey;
 use crypto::hash::{blake2b_short, PIN};
 use crypto::keys::{FullViewingKey, IncomingViewingKey, NullifierKey, SpendingKey};
 use protocol::address::KryptosAddress;
-use protocol::capsule::Capsule;
-use protocol::encryption::{MaskedCapsule, PreparedIvk};
+use protocol::encryption::{MaskedNote, PreparedIvk};
+use protocol::note::Note;
 use subtle::ConstantTimeLess;
 
 use crate::{Error, Result};
@@ -17,7 +17,7 @@ pub const MAX_SCAN_ADDRESSES: u64 = 4096;
 
 struct ScanCandidate {
     birthday_height: u32,
-    receiver_key: ReceiverKey,
+    receiver_key: EncryptionSecretKey,
     ivk: PreparedIvk,
 }
 
@@ -97,9 +97,9 @@ impl ScanKeys {
     pub(crate) fn trial_decrypt(
         &self,
         height: u32,
-        fallback: &MaskedCapsule,
-        mut decrypt: impl FnMut(&PreparedIvk, &ReceiverKey) -> MaskedCapsule,
-    ) -> MaskedCapsule {
+        fallback: &MaskedNote,
+        mut decrypt: impl FnMut(&PreparedIvk, &EncryptionSecretKey) -> MaskedNote,
+    ) -> MaskedNote {
         let mut selected = fallback.clone();
         for candidate in &self.candidates {
             let trial = std::hint::black_box(decrypt(&candidate.ivk, &candidate.receiver_key));
@@ -189,17 +189,17 @@ impl WalletKeys {
         Ok(KryptosAddress::from_index(&self.fvk, index)?)
     }
 
-    /// Reconstructs the actual address that received a capsule, using the scheme
+    /// Reconstructs the actual address that received a note, using the scheme
     /// recorded by scanning rather than guessing from its diversifier.
     ///
     /// # Errors
-    /// Rejects a capsule whose recipient transmission key does not match ours.
-    pub fn address_for_capsule(&self, capsule: &Capsule, legacy: bool) -> Result<KryptosAddress> {
+    /// Rejects a note whose recipient transmission key does not match ours.
+    pub fn address_for_note(&self, note: &Note, legacy: bool) -> Result<KryptosAddress> {
         if legacy {
             return Err(Error::Corrupt("unsupported legacy address scheme"));
         }
-        let address = KryptosAddress::derive(&self.fvk, *capsule.diversifier())?;
-        if address.pk_d() != capsule.pk_d() {
+        let address = KryptosAddress::derive(&self.fvk, *note.diversifier())?;
+        if address.pk_d() != note.pk_d() {
             return Err(Error::WrongWallet);
         }
         Ok(address)
@@ -251,8 +251,10 @@ mod tests {
             keys.address(DiversifierIndex::from(1)).unwrap()
         );
         assert_ne!(
-            keys.default_address().unwrap().kem_key(),
-            keys.address(DiversifierIndex::from(1)).unwrap().kem_key()
+            keys.default_address().unwrap().encryption_key(),
+            keys.address(DiversifierIndex::from(1))
+                .unwrap()
+                .encryption_key()
         );
         assert_eq!(format!("{keys:?}"), "WalletKeys(<redacted>)");
     }
@@ -291,24 +293,24 @@ mod tests {
 
     #[test]
     fn every_candidate_runs_and_birthdays_only_mask_selection() {
-        use crypto::encryption::ReceiverKey;
+        use crypto::encryption::EncryptionSecretKey;
         use protocol::amount::RawCoin;
-        use protocol::capsule::{RandomSeed, Rho};
-        use protocol::encryption::encrypt_capsule;
+        use protocol::encryption::encrypt_note;
+        use protocol::note::{RandomSeed, Rho};
 
         let mut rng = ChaCha20Rng::seed_from_u64(193);
         let keys = WalletKeys::from_spending_key(SpendingKey::random(&mut rng)).unwrap();
         let address = keys.default_address().unwrap();
         let prepared =
             PreparedIvk::new(keys.incoming_viewing_key(), *address.diversifier()).unwrap();
-        let (receiver_key, _): (ReceiverKey, _) = keys
+        let (receiver_key, _): (EncryptionSecretKey, _) = keys
             .full_viewing_key()
             .receiver_key_for_diversifier(address.diversifier());
         let rho = Rho::from_nullifier(&protocol::nullifier::Nullifier::from_base(
             &crypto::pallas::Base::from(37u64),
         ))
         .unwrap();
-        let fallback_capsule = Capsule::new(
+        let fallback_note = Note::new(
             *address.diversifier(),
             *address.pk_d(),
             RawCoin::ZERO,
@@ -319,9 +321,9 @@ mod tests {
             RandomSeed::from_bytes([0; 32]),
         )
         .unwrap();
-        let fallback = MaskedCapsule::new_fallback(fallback_capsule);
+        let fallback = MaskedNote::new_fallback(fallback_note);
         let fixtures = [11, 22, 33].map(|value| {
-            let capsule = Capsule::new(
+            let note = Note::new(
                 *address.diversifier(),
                 *address.pk_d(),
                 RawCoin::from_raw(value).unwrap(),
@@ -329,8 +331,8 @@ mod tests {
                 RandomSeed::random(&mut rng),
             )
             .unwrap();
-            let encrypted = encrypt_capsule(&capsule, address.kem_key(), &mut rng).unwrap();
-            (encrypted, capsule.commitment())
+            let encrypted = encrypt_note(&note, address.encryption_key(), &mut rng).unwrap();
+            (encrypted, note.commitment())
         });
         let mut scan = ScanKeys::new(&keys, 0, 3).unwrap();
         scan.set_birthdays(&[5, 8, 100]);
@@ -341,14 +343,14 @@ mod tests {
                 // Synthetic valid results isolate aggregation from key matching.
                 let (encrypted, cmx) = &fixtures[calls];
                 calls += 1;
-                prepared.trial_decrypt_capsule(&receiver_key, encrypted, rho, cmx)
+                prepared.trial_decrypt_note(&receiver_key, encrypted, rho, cmx)
             });
             assert_eq!(calls, scan.candidate_count());
             let nullifier = selected.nullifier(keys.nullifier_key());
-            let (capsule, valid) = selected.into_parts();
+            let (note, valid) = selected.into_parts();
             assert_eq!(bool::from(valid), expected_value != 0);
-            assert_eq!(capsule.value().raw(), expected_value);
-            assert_eq!(nullifier, capsule.nullifier(keys.nullifier_key()));
+            assert_eq!(note.value().raw(), expected_value);
+            assert_eq!(nullifier, note.nullifier(keys.nullifier_key()));
         }
 
         let mut calls = 0;
@@ -363,8 +365,8 @@ mod tests {
         let selected = empty.trial_decrypt(100, &fallback, |_, _| {
             panic!("an empty context must not invoke the trial callback")
         });
-        let (capsule, valid) = selected.into_parts();
+        let (note, valid) = selected.into_parts();
         assert!(!bool::from(valid));
-        assert_eq!(capsule.value(), RawCoin::ZERO);
+        assert_eq!(note.value(), RawCoin::ZERO);
     }
 }

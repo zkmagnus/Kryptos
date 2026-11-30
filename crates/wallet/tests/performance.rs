@@ -7,9 +7,9 @@ use crypto::keys::SpendingKey;
 use crypto::pallas;
 use protocol::amount::RawCoin;
 use protocol::block::BlockHash;
-use protocol::capsule::{Capsule, RandomSeed, Rho};
 use protocol::compact::{CompactAction, CompactBlock};
-use protocol::encryption::{encrypt_capsule, COMPACT_CAPSULE_LEAD};
+use protocol::encryption::{encrypt_note, COMPACT_NOTE_LEAD};
+use protocol::note::{Note, RandomSeed, Rho};
 use protocol::nullifier::Nullifier;
 use rand::SeedableRng;
 use rand_chacha::ChaCha20Rng;
@@ -30,7 +30,7 @@ fn fixture(
         let recipient = if is_owned { owner } else { foreign };
         let address = recipient.address(last_index.into())?;
         let nullifier = Nullifier::from_base(&pallas::Base::from(index as u64 + 1));
-        let capsule = Capsule::new(
+        let note = Note::new(
             *address.diversifier(),
             *address.pk_d(),
             RawCoin::from_raw(index as u64 + 1)?,
@@ -38,14 +38,14 @@ fn fixture(
             RandomSeed::random(rng),
         )
         .unwrap();
-        let cmx = capsule.commitment();
-        let encrypted = encrypt_capsule(&capsule, address.kem_key(), rng)?;
-        let mut enc_lead = [0; COMPACT_CAPSULE_LEAD];
-        enc_lead.copy_from_slice(&encrypted.enc_ciphertext()[..COMPACT_CAPSULE_LEAD]);
+        let cmx = note.commitment();
+        let encrypted = encrypt_note(&note, address.encryption_key(), rng)?;
+        let mut enc_lead = [0; COMPACT_NOTE_LEAD];
+        enc_lead.copy_from_slice(&encrypted.enc_ciphertext()[..COMPACT_NOTE_LEAD]);
         actions.push(CompactAction {
             nullifier,
             cmx,
-            kem_ciphertext: encrypted.kem_ciphertext().clone(),
+            encryption_ciphertext: encrypted.encryption_ciphertext().clone(),
             enc_lead,
         });
     }

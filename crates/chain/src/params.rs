@@ -427,13 +427,11 @@ mod tests {
         assert_ne!(epoch_one, genesis_key);
         assert_ne!(params.randomx_key_at(10), epoch_one);
         assert!(params.randomx_key_rotation_is_well_formed());
-        assert!(
-            !ChainParams {
-                randomx_key_rotation_interval: 0,
-                ..params
-            }
-            .randomx_key_rotation_is_well_formed()
-        );
+        assert!(!ChainParams {
+            randomx_key_rotation_interval: 0,
+            ..params
+        }
+        .randomx_key_rotation_is_well_formed());
 
         let mainnet = ChainParams::mainnet();
         let testnet = ChainParams::test();

@@ -10,8 +10,8 @@ The decisions agreed with the user are:
 
 1. Objects can be consumed and replaced. Their identity does not have to persist
    across transactions.
-2. Objects have individual types, state, and operation rules. RHOM capsules are one
-   object type; the system must support non-capsule types.
+2. Objects have individual types, state, and operation rules. RHOM notes are one
+   object type; the system must support non-note types.
 3. Owners, state contents, object types, and operation kinds are hidden from
    network observers. Choosing a public verifier based on type does not satisfy
    this requirement.
@@ -24,7 +24,7 @@ operation choices remain private.
 
 ## Difference From the Current Implementation
 
-The current implementation is a shielded capsule/UTXO model. `protocol::Capsule`
+The current implementation is a shielded note/UTXO model. `protocol::Note`
 contains a recipient, value, rho, and randomness. The builder pairs spends with
 outputs, while the action circuit proves membership, ownership, nullifiers,
 output commitments, and value balance. There is no type-program authorization
@@ -32,18 +32,18 @@ or generic state-operation validation.
 
 | Area | Current implementation | Target |
 | --- | --- | --- |
-| Private unit | Capsule with fixed value fields | Typed object with schema-defined state |
+| Private unit | Note with fixed value fields | Typed object with schema-defined state |
 | Rules | Spend and create with balance | Operations authorized by the type program |
-| Capsule | The only state form | `Capsule<RHOM>` as a built-in type |
-| Non-capsule types | Unsupported | Independent state and rules |
+| Note | The only state form | `Note<RHOM>` as a built-in type |
+| Non-note types | Unsupported | Independent state and rules |
 | Proof | Fixed transfer-action relation | Execution of object rules and their effects |
 | Kernel | Verify transfers and apply outputs | Verify object transitions and apply effects atomically |
-| Wallet | Unspent capsules and amounts | Object inventory, schemas, authorization, and operations |
+| Wallet | Unspent notes and amounts | Object inventory, schemas, authorization, and operations |
 
 The commitment tree and nullifier set can still serve as public storage and
 prevent reuse. What changes is the semantics enforced by the proof and kernel.
 There is no claim that commitment/nullifier primitives alone turn a system into
-either a capsule or object model.
+either a note or object model.
 
 ## Object Shape
 
@@ -68,7 +68,7 @@ length. Changing the schema, ownership, or type must change the commitment.
 Each output object receives a new uniqueness nonce and fresh randomness. Its
 commitment binds the protocol domain, type/schema, ownership, state length and
 contents, and nonce/randomness. There is no universal `amount` field; amount is
-state specific to the capsule type.
+state specific to the note type.
 
 The first phase uses key-based ownership. Shared mutable objects,
 object-owned objects, and reads of mutable state without consumption require
@@ -88,9 +88,9 @@ rules for its inputs, outputs, arguments, and authorization. Examples:
 
 | Type/operation | Rule that must be proven |
 | --- | --- |
-| `Capsule<RHOM>.transfer` | Input owner authorizes; destination object type and value are preserved |
-| `Capsule<RHOM>.split` | One object becomes several RHOM objects; total value is unchanged |
-| `Capsule<RHOM>.merge` | All RHOM inputs are authorized; output contains their total value |
+| `Note<RHOM>.transfer` | Input owner authorizes; destination object type and value are preserved |
+| `Note<RHOM>.split` | One object becomes several RHOM objects; total value is unchanged |
+| `Note<RHOM>.merge` | All RHOM inputs are authorized; output contains their total value |
 | `Record.transfer` | Owner changes; type and payload are preserved |
 | `Record.update` | Owner authorizes; new payload satisfies the schema and update rules |
 | `Capability.use` | Rights, scope, usage limits, and effects satisfy capability rules |
@@ -103,14 +103,14 @@ the namespace and issuance authority.
 Example transaction; the entire plan is hidden:
 
 ```text
-inputs:  Record(owner=A, payload=X), Capsule<RHOM>(owner=A, amount=F+C)
+inputs:  Record(owner=A, payload=X), Note<RHOM>(owner=A, amount=F+C)
 calls:   Record.transfer(A -> B), native_fee(F)
-outputs: Record(owner=B, payload=X), Capsule<RHOM>(owner=A, amount=C)
+outputs: Record(owner=B, payload=X), Note<RHOM>(owner=A, amount=C)
 public:  fee=F, spent markers, fresh commitments, padded ciphertexts, proof
 ```
 
 Fees are separate from object-transfer semantics. A record transfer does not
-need an amount; a capsule transfer does not silently reduce state that should be
+need an amount; a note transfer does not silently reduce state that should be
 preserved. Fees are paid using RHOM inputs and, when needed, change outputs,
 with accounting bound to the same transaction.
 
@@ -215,13 +215,13 @@ memory, proof bytes, verification cost, and registry size must be consensus
 rules. Loops and allocations must be bounded. Fees based on resource class or
 envelope size may be public; publishing actual gas for each operation could
 reveal the trace. Prices and numeric limits should be set after benchmarking
-capsule and non-capsule programs using the same envelope.
+note and non-note programs using the same envelope.
 
 ## Required Implementation Changes
 
 | Code area | Required change |
 | --- | --- |
-| `protocol/capsule.rs` | Make capsule a typed object state specific to RHOM |
+| `protocol/note.rs` | Make note a typed object state specific to RHOM |
 | `protocol/action.rs`, `transaction.rs` | Generic transition envelope, intent commitment, effects, and padding |
 | `crypto/commitment.rs`, `poseidon.rs` | Typed-state commitments and new domains from the specification |
 | `circuit` | Universal relation, authorized program execution, and effect binding |
@@ -232,7 +232,7 @@ capsule and non-capsule programs using the same envelope.
 
 Wallets may display types and state they successfully decrypt. Public nodes and
 explorers must not reveal types or operations hidden by the proof. Using the name
-`capsule` for the RHOM balance remains accurate; non-capsule objects are not forced to
+`note` for the RHOM balance remains accurate; non-note objects are not forced to
 have monetary value.
 
 ## Activation and Acceptance
@@ -248,9 +248,9 @@ Testable implementation stages:
 
 1. Define the canonical ABI, commitment/nullifier formulas, registry authority,
    resource classes, and universal proof construction.
-2. Build proof relations for two distinct types: `Capsule<RHOM>` and `Record`. Both
+2. Build proof relations for two distinct types: `Note<RHOM>` and `Record`. Both
    use the same public envelope/verifier.
-3. Prove capsule and record operations, including a record transfer combined with
+3. Prove note and record operations, including a record transfer combined with
    an RHOM fee. Tests must verify proofs, not only builder output.
 4. Connect the kernel/effects/store and generic wallet, then test restart, reorg,
    double consumption, migration, and rejection of old encodings.

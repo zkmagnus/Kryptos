@@ -17,24 +17,30 @@ network compatibility need extra protocol review.
 
 ## Working with the separate repositories
 
-Keep the node (`Kryptos/`), vendored dependencies (`dependency/`), and optional
-standalone desktop client (`gui/`) as sibling Git repositories. A commit in one
-does not include changes in either of the others. Run Git commands from the
-repository whose files you changed.
+Kryptos tracks node source, `vendor/`, `Cargo.lock`, build configuration, and
+documentation together. Normal builds and routine CI use that checked-in vendor
+tree; they do not require another source repository.
 
-- Commit node source, documentation, configuration, and `Cargo.lock` changes in
-  Kryptos. The node repository does not track dependency or GUI directories.
-- Commit dependency source or layout changes in the dependency repository.
-  Preserve the local RandomX FFI patch, package checksums, and license files.
-- Commit GUI changes in the GUI repository, using its own manifest, lockfile,
+The upstream dependency snapshot (`dependency/`) and optional desktop client
+(`gui/`) can be separate sibling Git repositories. Their commits and working
+trees are independent from Kryptos:
+
+- Commit changes to node source, documentation, configuration, manifests,
+  `Cargo.lock`, and `vendor/` in Kryptos. Review vendored source, checksums,
+  licenses, and the RandomX FFI patch together with dependency updates.
+- Commit upstream snapshot changes in the dependency repository when preparing
+  a new published base revision or comparing Halo2 backends.
+- Commit GUI changes in its own repository using its manifest, lockfile,
   and development checks.
 
 When selecting a new dependency snapshot, commit and publish it in the dependency
 repository first, then update Kryptos `DEPENDENCY_REV` to that commit. Prepare it
 with `python3 scripts/setup_dependencies.py --update` on a clean dependency
 checkout and run the relevant locked offline checks before committing the root
-pin, manifest, or lockfile changes. An existing checkout can be checked without
-network access using `python3 scripts/setup_dependencies.py --check`.
+pin, manifest, lockfile, and reviewed `vendor/` changes. This setup command
+prepares the maintenance checkout; it does not refresh Kryptos's vendor tree.
+An existing maintenance checkout can be checked without network access using
+`python3 scripts/setup_dependencies.py --check`.
 
 The setup script can normalize the older pinned flat snapshot into the current
 `registry/` and `patches/` layout. That preserves package source bytes but creates

@@ -165,7 +165,7 @@ pub struct HeaderData {
     pub timestamp: String,
     /// Compact proof-of-work target.
     pub target: u32,
-    /// Capsule commitment root.
+    /// Note commitment root.
     pub commitment_root: String,
     /// Nullifier root.
     pub nullifier_root: String,

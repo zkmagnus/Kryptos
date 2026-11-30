@@ -1,15 +1,15 @@
 # Building Kryptos
 
-This guide covers building the node, wallet tools, desktop application, and tests
+This guide covers building the node, wallet tools, and tests
 from this repository.
 Run commands from the Kryptos repository root, the directory containing
 `Cargo.toml`, `Cargo.lock`, `rust-toolchain.toml`, `.cargo/`, and `crates/`.
 
 The project uses Rust **1.100.0** and vendored Cargo dependencies. Core crates use
-edition **2021**; the desktop app uses edition **2024**.
+edition **2021**.
 Tor is embedded through Arti. Building does not require a Tor daemon, Tor Browser,
-SOCKS proxy, or running Docker. The Docker packaging files are currently out of
-date with the Cargo workspace; see [Docker packaging status](#6-docker-packaging-status).
+SOCKS proxy, or running Docker. Optional container packaging uses the same
+vendored sources; see [Docker packaging](#6-docker-packaging).
 
 ## 1. Install native build tools
 
@@ -28,7 +28,7 @@ sudo apt install --yes \
 ```
 
 This is the native dependency set used by the Linux build configuration. OpenSSL
-supports Arti's relay TLS backend. P2P hybrid TLS also builds AWS-LC through
+supports Arti's relay TLS backend. P2P TLS builds AWS-LC through
 Rustls using the native build tools above. The SQLite and compression packages
 cover native dependency builds. Repository verification scripts require
 **Python 3.11 or newer** (`check_tor_network.py` uses `tomllib`). Check
@@ -123,8 +123,8 @@ the compiler, OS packages, or Docker base images.
 
 The repository also includes `scripts/setup_dependencies.py` for preparing and
 validating the separately pinned upstream dependency snapshot used by dependency
-maintenance and CI checks. It is not needed for normal Cargo builds from the
-checked-in vendor tree. See
+maintenance and the isolated CI Halo2 comparison. It is not needed for normal
+Cargo builds or routine CI checks from the checked-in vendor tree. See
 [dependency maintenance](docs/development/dependency-maintenance.md) for when to
 use that script and how the vendored sources are updated.
 
@@ -134,8 +134,9 @@ the commands here also prepare an offline fuzzing environment.
 
 ## 4. Build release binaries
 
-The CLI package is `kryptos-cli`; `runtime` is a library crate. Building all CLI
-binaries produces `kryptos`, `kryptoscan`, and `kryptos-wallet-api`.
+The `runtime` package produces one executable, `kryptos`, containing the node,
+wallet commands, local scanner (`scan`), and stdin/stdout wallet service
+(`wallet-api`).
 
 Choose one of the following CPU configurations. Two Cargo build jobs are a useful
 starting point for limiting simultaneous compiler processes; reduce this to one
@@ -148,7 +149,7 @@ clear environment overrides before building:
 
 ```sh
 unset CARGO_ENCODED_RUSTFLAGS RUSTFLAGS
-CARGO_BUILD_JOBS=2 cargo build --release --locked --offline -p kryptos-cli --bins
+CARGO_BUILD_JOBS=2 cargo build --release --locked --offline -p runtime --bins
 ```
 
 ### Build for other machines with the same target platform
@@ -157,7 +158,7 @@ Use the target's default CPU baseline instead of the build machine's CPU feature
 
 ```sh
 unset CARGO_ENCODED_RUSTFLAGS
-RUSTFLAGS="" CARGO_BUILD_JOBS=2 cargo build --release --locked --offline -p kryptos-cli --bins
+RUSTFLAGS="" CARGO_BUILD_JOBS=2 cargo build --release --locked --offline -p runtime --bins
 ```
 
 PowerShell, for Windows x86_64:
@@ -166,7 +167,7 @@ PowerShell, for Windows x86_64:
 Remove-Item Env:CARGO_ENCODED_RUSTFLAGS -ErrorAction SilentlyContinue
 $env:RUSTFLAGS = "-C target-cpu=x86-64"
 $env:CARGO_BUILD_JOBS = "2"
-cargo build --release --locked --offline -p kryptos-cli --bins
+cargo build --release --locked --offline -p runtime --bins
 ```
 
 An explicit x86-64 baseline also works in PowerShell versions where assigning an
@@ -189,41 +190,26 @@ job count.
 
 | Binary | Default release path | Purpose |
 | --- | --- | --- |
-| `kryptos` | `target/release/kryptos` | Node and wallet command-line interface |
-| `kryptoscan` | `target/release/kryptoscan` | Scan a local chain database into a wallet |
-| `kryptos-wallet-api` | `target/release/kryptos-wallet-api` | Wallet API service |
+| `kryptos` | `target/release/kryptos` | Node, wallet, local scanner, and wallet API commands |
 
 Windows adds `.exe`. An explicit `--target` adds the target triple beneath
 `target/`; `CARGO_TARGET_DIR` changes the output root.
 
-Check that the binaries start without opening a node or modifying a wallet:
+Check the command help without opening a node or modifying a wallet:
 
 ```sh
 ./target/release/kryptos --help
-./target/release/kryptoscan --help
-./target/release/kryptos-wallet-api --help
+./target/release/kryptos scan --help
+./target/release/kryptos wallet-api --help
 ```
 
-If you only need the node/CLI executable, select it with `--bin kryptos`:
-
-```sh
-CARGO_BUILD_JOBS=2 cargo build --release --locked --offline -p kryptos-cli --bin kryptos
-```
-
-Build the desktop application separately with:
-
-```sh
-CARGO_BUILD_JOBS=2 cargo build --release --locked --offline -p kryptos-desktop
-```
-
-The default workspace members select the CLI package, so a plain `cargo build`
-does not build the desktop application. For running nodes, choosing onion peers,
+For running nodes, choosing onion peers,
 creating wallets, and recovery, follow
 the [operations guide](docs/guides/operations.md). Built-in seed lists are empty, so a
 successful build alone does not connect a node to an existing Kryptos network.
 
 Keep production builds on the default features used above. `--all-features`
-also enables P2P `test-support` and desktop hot-reloading.
+also enables P2P `test-support`.
 
 ## 5. Development checks and tests
 
@@ -236,7 +222,7 @@ CARGO_BUILD_JOBS=2 cargo check --workspace --all-targets --locked --offline
 For normal development executables:
 
 ```sh
-CARGO_BUILD_JOBS=2 cargo build --locked --offline -p kryptos-cli --bins
+CARGO_BUILD_JOBS=2 cargo build --locked --offline -p runtime --bins
 ```
 
 These executables are written under `target/debug/` by default.
@@ -303,8 +289,8 @@ exercise process signals; a sandbox denying these operations can cause failures.
 Clippy currently reports existing warnings; a successful command is not a claim
 of a warning-free codebase.
 
-Production proofs use the K12 Pallas ownership relation, with ML-KEM reserved
-for capsule encryption outside the circuit. The guarded two-action validation
+Production proofs use the K12 Pallas ownership relation. Note encryption
+uses separate Pallas key agreement outside the circuit. The guarded two-action validation
 uses a 4 GiB process budget plus a 2 GiB host reserve; see the
 [production validation procedure](docs/development/production-proof-validation.md).
 The historical K18 memory estimates describe the abandoned ek-only experiment.
@@ -325,15 +311,23 @@ phase. See [Tor networking](docs/networking/tor-only-networking.md) for verified
 remaining coverage limits. Avoid using an unrestricted `--ignored` on the entire
 workspace: it also includes measurements and a table-generation utility.
 
-## 6. Docker packaging status
+## 6. Docker packaging
 
-The checked-in Dockerfile and Compose configuration have not been updated for
-the current workspace and dependency layout. The Dockerfile still selects the
-old `runtime` binary target and expects an external dependency build context,
-while Cargo now builds CLI targets from `kryptos-cli` and reads sources from the
-checked-in `vendor/` tree. Its build context also omits the `apps/` and `vendor/`
-files required by the root workspace. Docker image and Compose builds therefore
-are not currently supported by this guide; use the native Cargo commands above.
+Docker uses one build context: this checkout. The Dockerfile copies `vendor/`
+alongside the workspace, then builds `kryptos` with `--locked --offline`. Compose
+requires no sibling dependency checkout or additional dependency context.
+
+```sh
+docker compose config
+docker compose build
+docker compose up
+```
+
+The container persists node state in the `node-data` volume and runs as an
+unprivileged user. Supply onion peers before expecting it to join another node;
+see [container operation](docs/guides/operations.md#container). Base images and
+OS packages must be available to Docker separately from Cargo's offline sources.
+Validate image builds and live Tor operation on the deployment host.
 
 ## 7. Cross-compilation
 
@@ -350,7 +344,7 @@ configuration as well. Once those are configured:
 ```sh
 unset CARGO_ENCODED_RUSTFLAGS
 RUSTFLAGS="" CARGO_BUILD_JOBS=2 cargo build --release --locked --offline \
-  --target aarch64-unknown-linux-gnu -p kryptos-cli --bins
+  --target aarch64-unknown-linux-gnu -p runtime --bins
 ```
 
 The outputs are under `target/aarch64-unknown-linux-gnu/release/`. The CI portability

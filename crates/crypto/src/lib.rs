@@ -1,4 +1,4 @@
-//! Cryptographic building blocks for the capsule.
+//! Cryptographic building blocks for the note.
 //!
 //! This crate composes audited primitives (`pasta_curves`, `blake2b_simd`) into
 //! the key hierarchy, commitments and encodings the protocol layer needs. It
@@ -11,11 +11,11 @@
 //! - [`secret`]: zeroizing, constant-time wrappers around field elements.
 //! - [`curve`]: fixed generators, hash-to-curve and Pedersen helpers.
 //! - [`keys`]: the spending key hierarchy and diversified addresses.
-//! - [`commitment`]: value and capsule commitments.
+//! - [`commitment`]: value and note commitments.
 //! - [`signature`]: `RedPallas` spend authorization and binding signatures.
-//! - [`encryption`]: key agreement and authenticated encryption for capsules.
+//! - [`encryption`]: key agreement and authenticated encryption for notes.
 //! - [`poseidon`]: the circuit-friendly hash, one typed function per use.
-//! - [`merkle`]: the capsule commitment tree primitives.
+//! - [`merkle`]: the note commitment tree primitives.
 //! - [`diversifier`]: diversifier indices and their encryption into diversifiers.
 //! - [`kryptos_hd`]: Kryptos-specific hierarchical derivation of spending keys from a seed.
 #![cfg_attr(

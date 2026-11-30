@@ -1,5 +1,5 @@
 //! Networking: the Tor-only wire protocol, peer state, address
-//! book, headers-first sync and Dandelion++ relay.
+//! book and headers-first sync.
 //!
 //! Every protocol state machine here is pure: it takes messages, time and
 //! randomness as inputs and returns events, so it is tested without
@@ -11,7 +11,6 @@
 //! - [`peer`]: handshake, keepalive and misbehavior scoring for one peer.
 //! - [`addrbook`]: known addresses, bans and connection candidates.
 //! - [`sync`]: locators and headers-first block download.
-//! - [`dandelion`]: stem and fluff routing of transactions.
 //! - [`transport`]: a Tor stream running the framed application protocol,
 //!   split into reader and writer halves.
 #![cfg_attr(
@@ -27,7 +26,6 @@
 pub mod addrbook;
 pub mod address;
 pub mod codec;
-pub mod dandelion;
 mod error;
 pub mod message;
 pub mod peer;

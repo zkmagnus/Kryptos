@@ -22,7 +22,7 @@ pub const MIN_SEED_LEN: usize = 32;
 pub const MAX_SEED_LEN: usize = 252;
 /// Purpose index shared with ZIP 32 derivations.
 pub const PURPOSE: u32 = 32;
-/// Capsule type. Provisional: 1 is the SLIP-44 value reserved for testnets.
+/// Coin type for key derivation. Provisional: 1 is the SLIP-44 value reserved for testnets.
 pub const COIN_TYPE: u32 = 1;
 
 /// Child derivation tag.

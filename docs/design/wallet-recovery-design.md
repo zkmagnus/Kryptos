@@ -66,7 +66,7 @@ not protection against replaying an old but valid backup.
 
 ## The current discovery obstacle
 
-Kryptos currently derives a different ML-KEM key for each address. The scanner
+Kryptos derives a separate Pallas encryption key for each address. The scanner
 tries every configured address key against every output. A phrase determines
 keys but not how many address indices were previously reserved. The existing
 0..4095 bound makes a full-range recovery finite, but not fast: cost grows as
@@ -84,18 +84,14 @@ For efficient phrase-only recovery with unlimited address issuance, design an
 incoming scan mechanism whose cost is proportional to outputs, independent of
 the number of issued addresses. A diversified elliptic-curve discovery envelope
 could let one private viewing key find an encrypted diversifier/routing record,
-then derive the separate ML-KEM key needed for the payload. This is a candidate
-architecture, not a construction ready to implement. A classical-only routing
-layer could expose payment/address linkage to a quantum adversary even while
-ML-KEM still protects capsule contents. Binding, recipient correctness, malformed
+then derive the separate Pallas encryption key needed for the payload. This is a candidate
+architecture, not a construction ready to implement. A routing layer must preserve payment privacy and bind the discovered record to
+the intended address. Its malformed-input, timing and privacy behavior require
+explicit cryptographic analysis. Binding, recipient correctness, malformed
 outputs, timing leakage, quantum threat model, and privacy claims need explicit
-cryptographic analysis. Reusing one visible ML-KEM public key for all addresses
-would also restore easy scanability but would link shared addresses.
-
-A fully post-quantum, unlinkable, efficiently discoverable diversified address
-scheme is a separate cryptographic research/design requirement; standard
-ML-KEM alone does not provide it. Choose and review the privacy contract before
-changing address/ciphertext formats or proofs. Before launch, replace unsupported
+cryptographic analysis. Reusing one visible encryption public key for all addresses would restore easy
+scanability but would link shared addresses. Choose and review the privacy contract
+before changing address/ciphertext formats or proofs. Before launch, replace unsupported
 development formats directly. Any later change affecting an active network
 needs explicit version separation and an activation proposal under CONTRIBUTING.md.
 
@@ -116,4 +112,4 @@ or that phase 2 alone solves
 phrase-only payment discovery. Acceptance tests include damaged/truncated backup,
 wrong password/network/version, interrupted restore, no-clobber publication,
 address reservations beyond the last used address, incoming/outgoing payments,
-change, spent capsules, reorganization, stale backup, and local metadata recovery.
+change, spent notes, reorganization, stale backup, and local metadata recovery.

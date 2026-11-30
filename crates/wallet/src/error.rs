@@ -60,7 +60,7 @@ pub enum Error {
     /// A write was attempted through a read-only tree handle.
     #[error("witness tree opened read-only")]
     ReadOnly,
-    /// No witness exists for the position: it is not an owned capsule or
+    /// No witness exists for the position: it is not an owned note or
     /// lies past the tip.
     #[error("no witness for position {0}")]
     NoWitness(u64),

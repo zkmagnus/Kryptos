@@ -33,19 +33,17 @@ do not deploy incompatible rules under an existing revision.
 
 ## Current security boundaries
 
-- ML-KEM establishes keys for capsule-payload encryption. The proof system and
-  spending authorization are not fully post-quantum.
-- Capsule ownership is proved through the Pallas diversified transmission
-  key relation. ML-KEM key generation is outside the proof circuit and does not
-  establish spending authority. A full viewing key supports bounded scanning
-  without granting the spend-authorizing key.
-- New composite addresses derive separate ML-KEM keys. Historical shared-key
-  addresses retain their linkable key, and using the same address again still
-  reveals address reuse. The current wallet does not recover shared-key legacy
-  address schemes or the reverted ek-only format.
-  See [the address derivation and recovery design](docs/wallet/diversified-ml-kem-addresses.md).
-  Scanning cost grows with the number of address keys times the number of
-  outputs; the wallet applies a local bound and needs an explicit recovery range.
+- Note payloads use separate Pallas key agreement and ChaCha20-Poly1305.
+  The proof system and spending authorization use the diversified Pallas
+  ownership relation; none of these layers is claimed to be post-quantum.
+- Wire address version 1 separates the Pallas ownership and payload-encryption
+  keys. The full viewing key derives receiving keys for a bounded diversifier
+  range without granting the spend-authorizing key. Old address and note
+  encodings are rejected and are not automatically migrated.
+- Note ownership is proved through the Pallas diversified transmission-key
+  relation. Successful payload decryption does not establish spending authority.
+  Scanning cost grows with address keys times outputs; the wallet applies a local
+  bound and requires an explicit recovery range.
 - Wallet files and JSON backups currently contain plaintext secrets. Unix
   owner-only permissions reduce exposure but do not encrypt copies of files.
 - The node control token grants privileged access. Protect `rpc.token`; local

@@ -404,7 +404,7 @@ pub const MAX_PENDING_INBOUND: usize = 8;
 
 /// Admits an already secured P2P stream to the node actor.
 ///
-/// The onion-service dispatcher completes the ML-KEM session before calling
+/// The onion-service dispatcher completes the TLS session before calling
 /// this function; explicit actor unit tests can supply local framing fixtures.
 pub async fn accept(
     stream: Stream,

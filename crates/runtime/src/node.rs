@@ -18,7 +18,6 @@ use crypto::encoding::to_hex;
 use crypto::hash::{blake2b_short, SNAPSHOT_ID};
 use p2p::addrbook::AddressBook;
 use p2p::address::{canonical_dialer, NetAddr, PeerKey};
-use p2p::dandelion::{Dandelion, Route};
 use p2p::message::{
     CompactBlock, Inventory, Message, PeerAddr, SnapshotManifestInfo, VersionInfo,
     MAX_BLOCK_TXN_LEN, MAX_HEADERS, MAX_INVENTORY, MAX_SNAPSHOT_CHUNK_LEN, MAX_SNAPSHOT_TOTAL_LEN,
@@ -44,6 +43,7 @@ use tokio::sync::{mpsc, oneshot, watch};
 use tokio::task::{JoinHandle, JoinSet};
 
 use crate::config::{Config, MEMPOOL_CAPACITY};
+use crate::dandelion::{Dandelion, Route};
 use crate::discovery::{self, EXCHANGE_SECONDS, REPLY_SECONDS, SAMPLE_SIZE};
 use crate::logging;
 use crate::metrics::Metrics;
@@ -522,6 +522,8 @@ pub struct Node {
     /// Where the book is saved; see [`peers_file::path`].
     peers_path: Option<PathBuf>,
     dandelion: Dandelion<PeerId>,
+    /// Monotonic time keeps wall-clock adjustments from extending embargoes.
+    dandelion_clock: tokio::time::Instant,
     sync: BlockSync,
     sync_headers: crate::headers::SyncHeaders,
     sync_peer: Option<PeerId>,
@@ -860,7 +862,8 @@ async fn spawn_inner(
         rpc_submissions,
         book,
         peers_path,
-        dandelion: Dandelion::new(now()),
+        dandelion: Dandelion::new(0),
+        dandelion_clock: tokio::time::Instant::now(),
         sync: BlockSync::with_timeout(config.tor.settings.sync_response_timeout.as_secs()),
         sync_headers: crate::headers::SyncHeaders::default(),
         sync_peer: None,
@@ -1718,6 +1721,25 @@ impl Node {
         }
         if !self.peers.contains_key(&id) {
             return;
+        }
+        self.refresh_dandelion_epoch();
+        // Recover public transactions admitted during an outage. Stem-only
+        // entries must remain invisible to peers joining during the embargo.
+        let public: Vec<_> = self
+            .mempool
+            .iter()
+            .map(Transaction::txid)
+            .filter(|txid| !self.dandelion.is_embargoed(txid))
+            .take(MAX_INVENTORY)
+            .map(Inventory::Tx)
+            .collect();
+        if !public.is_empty() {
+            if let Some(handle) = self.peers.get_mut(&id) {
+                for item in &public {
+                    handle.peer.mark_known(*item);
+                }
+            }
+            self.send(id, Message::Inv(public));
         }
         self.exchange_addresses(id);
         let ours = self.chain.tip().map_or(0, |t| t.height);
@@ -2605,7 +2627,11 @@ impl Node {
             }
             let have = match item {
                 Inventory::Block(hash) => self.chain.store().contains_block(hash)?,
-                Inventory::Tx(txid) => self.mempool.contains(txid),
+                // A private stem must look absent to inventory probes too:
+                // suppressing GetData would reveal our pool membership.
+                Inventory::Tx(txid) => {
+                    self.mempool.contains(txid) && !self.dandelion.is_embargoed(txid)
+                }
             };
             if !have && requested.insert(*item) {
                 if let Inventory::Block(hash) = item {
@@ -2664,6 +2690,7 @@ impl Node {
                 // This fixed-size calculation avoids cloning the proof just
                 // to discover the reservation size. Valid transactions have
                 // one of the consensus action classes.
+                Inventory::Tx(txid) if self.dandelion.is_embargoed(txid) => None,
                 Inventory::Tx(txid) => self
                     .mempool
                     .get(txid)
@@ -3002,12 +3029,14 @@ impl Node {
                     &self.params,
                 ) {
                     Ok(txids) => {
+                        self.refresh_dandelion_epoch();
                         let mut relayed = 0usize;
                         for txid in txids {
                             let Some(transaction) = self.mempool.get(&txid).cloned() else {
                                 continue;
                             };
-                            let route = self.dandelion.route_own(txid, now(), &mut self.rng);
+                            let relay_now = self.dandelion_clock.elapsed().as_secs();
+                            let route = self.dandelion.route_own(txid, relay_now, &mut self.rng);
                             self.relay(txid, transaction, route, None);
                             logging::debug(&format!(
                                 "reorg transaction {txid} returned to the mempool (pending)"
@@ -3174,7 +3203,9 @@ impl Node {
         let mut transactions = vec![Some(compact.coinbase.clone())];
         let mut missing = Vec::new();
         for (i, txid) in compact.txids.iter().enumerate() {
-            let tx = pool_usable
+            // Request private entries exactly like absent transactions. The
+            // requested index set must not become a stem-membership oracle.
+            let tx = (pool_usable && !self.dandelion.is_embargoed(txid))
                 .then(|| self.mempool.get(txid).cloned())
                 .flatten();
             if tx.is_none() {
@@ -3601,7 +3632,9 @@ impl Node {
                 self.chain.verifying_key(),
             )
             .map_err(crate::api::admission_error)?;
-        let route = self.dandelion.route_own(txid, now(), &mut self.rng);
+        self.refresh_dandelion_epoch();
+        let relay_now = self.dandelion_clock.elapsed().as_secs();
+        let route = self.dandelion.route_own(txid, relay_now, &mut self.rng);
         self.relay(txid, transaction, route, None);
         Ok((txid, "pooled"))
     }
@@ -3619,14 +3652,44 @@ impl Node {
         stem: bool,
     ) -> chain::Result<()> {
         let txid = tx.txid();
-        if let Some(id) = from {
+        // A stem source knows the private transaction, but still needs its
+        // public announcement when we fluff it (including embargo failover).
+        if let Some(id) = from.filter(|_| !stem) {
             if let Some(handle) = self.peers.get_mut(&id) {
                 handle.peer.mark_known(Inventory::Tx(txid));
             }
         }
-        if self.mempool.contains(&txid) {
+        if let Some(known) = self.mempool.get(&txid) {
+            if !self.dandelion.is_embargoed(&txid) {
+                return Ok(());
+            }
+            // Txids exclude proof/signatures. Only the already authorized
+            // payload can promote a private transaction without revalidation.
+            // Invalid variants must receive the same penalty as unknown
+            // invalid transactions, including duplicate stems, or connection
+            // survival would become another private-membership oracle.
+            if known != &tx {
+                let branch = self
+                    .params
+                    .branch_at(next_height(self.chain.tip()?.height)?);
+                if let Err(error) = protocol::validate::verify_transfer(
+                    &tx,
+                    branch,
+                    self.chain.verifying_key(),
+                    &mut self.rng,
+                ) {
+                    logging::warn(&format!("tx {txid} invalid: {error}"));
+                    if let Some(id) = from {
+                        self.misbehave(id, 20, "invalid transaction");
+                    }
+                    return Err(error.into());
+                }
+            }
+            // A validated public payload promotes the canonical pool entry.
+            // Duplicate stems must not cancel or extend the fail-safe.
             if !stem {
-                self.dandelion.seen_fluffed(&txid);
+                let canonical = known.clone();
+                self.relay(txid, canonical, Route::Fluff, from);
             }
             return Ok(());
         }
@@ -3652,9 +3715,13 @@ impl Node {
                 return Err(error);
             }
         }
+        self.refresh_dandelion_epoch();
+        let relay_now = self.dandelion_clock.elapsed().as_secs();
         let route = match (from, stem) {
-            (Some(id), true) => self.dandelion.route_stem(id, txid, now(), &mut self.rng),
-            (None, _) => self.dandelion.route_own(txid, now(), &mut self.rng),
+            (Some(id), true) => self
+                .dandelion
+                .route_stem(id, txid, relay_now, &mut self.rng),
+            (None, _) => self.dandelion.route_own(txid, relay_now, &mut self.rng),
             (Some(_), false) => Route::Fluff,
         };
         self.relay(txid, tx, route, from);
@@ -3665,16 +3732,21 @@ impl Node {
         match route {
             Route::Stem(peer) if self.peers.get(&peer).is_some_and(|h| h.peer.is_ready()) => {
                 self.send(peer, Message::StemTx(Box::new(tx)));
+                // send removes a peer whose queue rejected the message.
+                // Fluff immediately in that case rather than silently losing
+                // this forwarding attempt until the embargo expires.
+                if self.peers.contains_key(&peer) {
+                    return;
+                }
             }
-            Route::Stem(_) | Route::Fluff => {
-                self.dandelion.seen_fluffed(&txid);
-                self.broadcast(
-                    &Message::Inv(vec![Inventory::Tx(txid)]),
-                    from,
-                    Some(Inventory::Tx(txid)),
-                );
-            }
+            Route::Stem(_) | Route::Fluff => {}
         }
+        self.dandelion.seen_fluffed(&txid);
+        self.broadcast(
+            &Message::Inv(vec![Inventory::Tx(txid)]),
+            from,
+            Some(Inventory::Tx(txid)),
+        );
     }
 
     /// Sends to every ready peer except `except` and those already
@@ -3779,17 +3851,13 @@ impl Node {
         }
         self.pending_blocks
             .retain(|_, p| now.saturating_sub(p.received_at) < PENDING_BLOCK_SECONDS);
-        for txid in self.dandelion.expired_embargoes(now) {
+        let relay_now = self.dandelion_clock.elapsed().as_secs();
+        for txid in self.dandelion.expired_embargoes(relay_now) {
             if let Some(tx) = self.mempool.get(&txid).cloned() {
                 self.relay(txid, tx, Route::Fluff, None);
             }
         }
-        if self.dandelion.epoch_expired(now) {
-            let inbound: Vec<PeerId> = self.peer_ids(Direction::Inbound);
-            let outbound: Vec<PeerId> = self.peer_ids(Direction::Outbound);
-            self.dandelion
-                .new_epoch(now, &inbound, &outbound, &mut self.rng);
-        }
+        self.refresh_dandelion_epoch();
         if let Some(id) = self.sync_peer {
             if self.validation_hash.is_none()
                 && self.downloaded_bodies.is_empty()
@@ -3866,6 +3934,18 @@ impl Node {
                 }
             }
             self.exchange_addresses(id);
+        }
+    }
+
+    fn refresh_dandelion_epoch(&mut self) {
+        let relay_now = self.dandelion_clock.elapsed().as_secs();
+        if self.dandelion.epoch_expired(relay_now)
+            || (!self.dandelion.has_outbound_peers() && self.ready_peers(Direction::Outbound) > 0)
+        {
+            let inbound = self.peer_ids(Direction::Inbound);
+            let outbound = self.peer_ids(Direction::Outbound);
+            self.dandelion
+                .new_epoch(relay_now, &inbound, &outbound, &mut self.rng);
         }
     }
 
@@ -4474,10 +4554,18 @@ mod tests {
                 .to_le_bytes(),
         );
         bytes[TRANSACTION_HEADER_LEN - 1] = 2;
+        let rk =
+            crypto::keys::SpendAuthKey::derive(&crypto::keys::SpendingKey::from_bytes([42; 32]))
+                .unwrap()
+                .validating_key()
+                .to_bytes();
         for index in 0..2 {
             let action = TRANSACTION_HEADER_LEN + index * ACTION_BODY_LEN;
             bytes[action] = u8::try_from(index + 1).unwrap();
-            bytes[action + 4 * ENCODED_LEN] = protocol::encryption::ENCRYPTED_CAPSULE_VERSION;
+            bytes[action + ENCODED_LEN..action + 2 * ENCODED_LEN].copy_from_slice(&rk);
+            let encrypted = action + 4 * ENCODED_LEN;
+            bytes[encrypted] = protocol::encryption::ENCRYPTED_NOTE_VERSION;
+            bytes[encrypted + 1..encrypted + 1 + ENCODED_LEN].copy_from_slice(&rk);
         }
         let proof = TRANSACTION_HEADER_LEN + 2 * ACTION_LEN;
         bytes[proof..proof + ACTION_PROOF_MAGIC.len()].copy_from_slice(ACTION_PROOF_MAGIC);

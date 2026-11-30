@@ -1,7 +1,7 @@
 # Halo2 borrowed-evaluator validation
 
 Validation date: 2026-11-27. This continues the
-[packed ek-only ownership validation](ek-only-ownership-validation.md) by testing
+the withdrawn packed ownership experiment by testing
 a backend storage optimization. It does not refresh the production action
 circuit's verifying-key, proof, or payment transaction pins.
 
@@ -130,7 +130,7 @@ on GitHub as part of this local validation.
 
 ## Historical production validation limits
 
-This synthetic compatibility check was not a real K18 action/ML-KEM proof and
+This synthetic compatibility check was not a real K18 action proof and
 did not establish production proof success for that experimental relation. The
 VK/proof/payment pin refreshes described in the earlier ownership report were
 not completed for K18. No production constraint layout, consensus encoding or

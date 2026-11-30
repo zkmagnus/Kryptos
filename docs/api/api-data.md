@@ -210,7 +210,7 @@ A checkpoint request can return `err not found` if the frontier is no longer
 retained, even when the block exists. Verify the height, header hash, and
 frontier root against the canonical chain when using a checkpoint.
 
-A compact action carries `nullifier`, `cmx`, `kem_ciphertext`, and `enc_lead`.
+A compact action carries `nullifier`, `cmx`, `encryption_ciphertext`, and `enc_lead`.
 A full transaction carries a public fee, actions, signatures, and a proof. Monetary
 amounts use 9 decimal places: 1,000,000,000 raw units = 1 coin. Output values and
 recipient addresses are protected within encrypted payloads. The wallet computes

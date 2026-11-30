@@ -9,7 +9,9 @@
 !.cargo/config.toml
 !crates
 !crates/**
-# Exclude application build output. Dependency sources use a separate context.
+!vendor
+!vendor/**
+# Exclude application build output.
 target
 crates/**/target
 # Exclude runtime state even when nested beneath a source directory.

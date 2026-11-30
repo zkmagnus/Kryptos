@@ -4,20 +4,20 @@
 //! SpendingKey (32 random bytes)
 //!   ├─ SpendAuthKey        ask   scalar   PRF_expand(sk, [ASK_TAG])
 //!   ├─ NullifierKey         nk    base     PRF_expand(sk, [NK_TAG])
-//!   ├─ ReceivingKey        kem_seed      PRF_expand(sk, [KEM_TAG])
-//!   │    └─ ML-KEM-768 (ek, dk)
+//!   ├─ ReceivingKey        encryption_seed      PRF_expand(sk, [ENCRYPTION_TAG])
+//!   │    └─ Pallas encryption (ek, dk)
 //!   └─ CommitIvkRandomness  rivk  base     PRF_expand(sk, [RIVK_TAG])
 //!
 //! SpendValidatingKey ak = [ask] G_spend        (`RedPallas` basepoint)
 //! FullViewingKey    = (ak, nk, rivk)
 //! IncomingViewingKey ivk = H_ivk(ak, nk, rivk)
-//! DiversifiedTransmissionKey pk_d = [ivk] g_d,   g_d = HashToCurve(d)
+//! DiversifiedEncryptionPublicKey pk_d = [ivk] g_d,   g_d = HashToCurve(d)
 //! ```
 //!
 //! The independent receiving branch contains no spend or nullifier key.
 //! Protocol addresses bind Pallas diversified ownership keys. Their separate
-//! ML-KEM keys derive from full viewing key material, a diversifier, and
-//! optionally a chain ID; ML-KEM protects capsule encryption only. The root
+//! Pallas encryption keys derive from full viewing key material, a diversifier, and
+//! optionally a chain ID; Pallas encryption protects note encryption only. The root
 //! receiving branch is an independent encryption capability, not a protocol
 //! address or spending authority.
 //!
@@ -36,10 +36,10 @@ use crate::diversifier::DiversifierKey;
 use crate::encoding::{
     base_from_bytes, base_to_bytes, point_from_bytes, point_to_bytes, Encoded, ENCODED_LEN,
 };
-use crate::encryption::{ReceiverKey, TransmissionKey, KEM_SEED_LEN};
+use crate::encryption::{EncryptionPublicKey, EncryptionSecretKey, ENCRYPTION_SEED_LEN};
 use crate::hash::{
-    blake2b_short, prf_expand, wide_to_base, wide_to_scalar, DK, DK_V2, KEM_ADDRESS_SEED,
-    KEM_ADDRESS_SEED_V2,
+    blake2b_short, prf_expand, wide_to_base, wide_to_scalar, DK, DK_V2, ENCRYPTION_ADDRESS_SEED,
+    ENCRYPTION_ADDRESS_SEED_V2,
 };
 use crate::poseidon::ivk as poseidon_ivk;
 use crate::secret::{SecretBase, SecretScalar};
@@ -56,10 +56,10 @@ const ASK_TAG: u8 = 0x06;
 const NK_TAG: u8 = 0x07;
 /// `PRF^expand` tag for the ivk commitment randomness.
 const RIVK_TAG: u8 = 0x08;
-/// `PRF^expand` tag for the ML-KEM seed.
-const KEM_TAG: u8 = 0x0A;
+/// `PRF^expand` tag for the Pallas encryption seed.
+const ENCRYPTION_TAG: u8 = 0x0A;
 
-const _: () = assert!(KEM_SEED_LEN == crate::hash::WIDE_OUTPUT_LEN);
+const _: () = assert!(ENCRYPTION_SEED_LEN == crate::hash::WIDE_OUTPUT_LEN);
 /// The root secret. Everything else is derived from it.
 #[derive(Clone, Zeroize, ZeroizeOnDrop)]
 pub struct SpendingKey([u8; SPENDING_KEY_LEN]);
@@ -151,7 +151,7 @@ pub(crate) fn signing_key_from_scalar(scalar: &pallas::Scalar) -> Result<Signing
     SigningKey::try_from(*encoded).map_err(|_| Error::DegenerateKey)
 }
 
-/// An independent receiving capability: a secret ML-KEM seed and its key pair.
+/// An independent receiving capability: a secret Pallas encryption seed and its key pair.
 ///
 /// The seed is derived under its own PRF tag and never contains the spending
 /// root, spend authorizing key, or nullifier key. Only the public encapsulation
@@ -166,8 +166,8 @@ pub(crate) fn signing_key_from_scalar(scalar: &pallas::Scalar) -> Result<Signing
 /// let ask = SpendAuthKey::derive(&spending)?;
 /// let nk = NullifierKey::derive(&spending);
 /// let receiving = ReceivingKey::derive(&spending);
-/// let public_key = receiving.ek();
-/// let decapsulation_key = receiving.dk();
+/// let public_key = receiving.public_key();
+/// let decapsulation_key = receiving.secret_key();
 /// # let _ = (ask, nk, public_key, decapsulation_key);
 /// # Ok::<(), crypto::Error>(())
 /// ```
@@ -179,7 +179,7 @@ pub(crate) fn signing_key_from_scalar(scalar: &pallas::Scalar) -> Result<Signing
 ///
 /// let spending = SpendingKey::from_bytes([42; 32]);
 /// let receiving = ReceivingKey::derive(&spending);
-/// let ask = SpendAuthKey::derive(receiving.dk());
+/// let ask = SpendAuthKey::derive(receiving.secret_key());
 /// ```
 ///
 /// It cannot be used to derive the nullifier key either:
@@ -189,31 +189,35 @@ pub(crate) fn signing_key_from_scalar(scalar: &pallas::Scalar) -> Result<Signing
 ///
 /// let spending = SpendingKey::from_bytes([42; 32]);
 /// let receiving = ReceivingKey::derive(&spending);
-/// let nk = NullifierKey::derive(receiving.dk());
+/// let nk = NullifierKey::derive(receiving.secret_key());
 /// ```
 #[derive(ZeroizeOnDrop)]
 pub struct ReceivingKey {
-    kem_seed: Zeroizing<[u8; KEM_SEED_LEN]>,
+    encryption_seed: Zeroizing<[u8; ENCRYPTION_SEED_LEN]>,
     #[zeroize(skip)]
-    ek: TransmissionKey,
-    dk: ReceiverKey,
+    ek: EncryptionPublicKey,
+    dk: EncryptionSecretKey,
 }
 
 impl ReceivingKey {
-    /// Derives the independent ML-KEM-768 receiving key pair.
+    /// Derives the independent Pallas encryption receiving key pair.
     pub fn derive(sk: &SpendingKey) -> Self {
-        let kem_seed = sk.expand(KEM_TAG);
-        let (dk, ek) = ReceiverKey::from_seed(&kem_seed);
-        Self { kem_seed, ek, dk }
+        let encryption_seed = sk.expand(ENCRYPTION_TAG);
+        let (dk, ek) = EncryptionSecretKey::from_seed(&encryption_seed);
+        Self {
+            encryption_seed,
+            ek,
+            dk,
+        }
     }
 
     /// The public encapsulation key, suitable for sharing with senders.
-    pub fn ek(&self) -> &TransmissionKey {
+    pub fn public_key(&self) -> &EncryptionPublicKey {
         &self.ek
     }
 
     /// The secret decapsulation capability, which grants no spend authority.
-    pub fn dk(&self) -> &ReceiverKey {
+    pub fn secret_key(&self) -> &EncryptionSecretKey {
         &self.dk
     }
 }
@@ -289,7 +293,7 @@ impl SpendValidatingKey {
     }
 }
 
-/// `nk`: the key that makes nullifiers unlinkable to capsule commitments.
+/// `nk`: the key that makes nullifiers unlinkable to note commitments.
 #[derive(Clone, Debug, Zeroize, ZeroizeOnDrop)]
 pub struct NullifierKey(SecretBase);
 
@@ -350,7 +354,7 @@ impl CommitIvkRandomness {
 /// Byte length of a serialized full viewing key: `ak || nk || rivk`.
 pub const FULL_VIEWING_KEY_LEN: usize = 3 * ENCODED_LEN;
 
-/// The full viewing key: detects incoming capsules and tracks spends, cannot spend.
+/// The full viewing key: detects incoming notes and tracks spends, cannot spend.
 #[derive(Clone, Debug, Zeroize, ZeroizeOnDrop)]
 pub struct FullViewingKey {
     #[zeroize(skip)]
@@ -422,7 +426,7 @@ impl FullViewingKey {
         &self.rivk
     }
 
-    /// The ML-KEM key pair for one address diversifier.
+    /// The Pallas encryption key pair for one address diversifier.
     ///
     /// Different diversifiers use separate encapsulation keys, so the public
     /// key does not link different addresses. The full viewing key can derive
@@ -430,34 +434,37 @@ impl FullViewingKey {
     pub fn receiver_key_for_diversifier(
         &self,
         diversifier: &Diversifier,
-    ) -> (ReceiverKey, TransmissionKey) {
+    ) -> (EncryptionSecretKey, EncryptionPublicKey) {
         let mut material = self.viewing_key_material();
         let [rivk, ak, nk] = &material;
-        let mut key = blake2b_short(KEM_ADDRESS_SEED, &[rivk, ak, nk, diversifier.as_bytes()]);
-        let mut seed = prf_expand(&key, &[KEM_TAG]);
-        let pair = ReceiverKey::from_seed(&seed);
+        let mut key = blake2b_short(
+            ENCRYPTION_ADDRESS_SEED,
+            &[rivk, ak, nk, diversifier.as_bytes()],
+        );
+        let mut seed = prf_expand(&key, &[ENCRYPTION_TAG]);
+        let pair = EncryptionSecretKey::from_seed(&seed);
         material.zeroize();
         key.zeroize();
         seed.zeroize();
         pair
     }
 
-    /// The ML-KEM key pair for an address isolated to one chain and key scheme.
+    /// The Pallas encryption key pair for an address isolated to one chain and key scheme.
     ///
     /// The chain identifier is normally the chain's genesis hash. This
     /// versioned derivation keeps the same diversifier and Pallas transmission
-    /// key while separating the ML-KEM keys across chains.
+    /// key while separating the Pallas encryption keys across chains.
     pub fn receiver_key_for_diversifier_on_chain(
         &self,
         diversifier: &Diversifier,
         chain_id: &[u8; 32],
-    ) -> (ReceiverKey, TransmissionKey) {
+    ) -> (EncryptionSecretKey, EncryptionPublicKey) {
         const SCHEME_VERSION: [u8; 1] = [1];
 
         let mut material = self.viewing_key_material();
         let [rivk, ak, nk] = &material;
         let mut key = blake2b_short(
-            KEM_ADDRESS_SEED_V2,
+            ENCRYPTION_ADDRESS_SEED_V2,
             &[
                 &SCHEME_VERSION,
                 chain_id,
@@ -467,8 +474,8 @@ impl FullViewingKey {
                 diversifier.as_bytes(),
             ],
         );
-        let mut seed = prf_expand(&key, &[KEM_TAG]);
-        let pair = ReceiverKey::from_seed(&seed);
+        let mut seed = prf_expand(&key, &[ENCRYPTION_TAG]);
+        let pair = EncryptionSecretKey::from_seed(&seed);
         material.zeroize();
         key.zeroize();
         seed.zeroize();
@@ -519,7 +526,7 @@ impl FullViewingKey {
     }
 }
 
-/// `ivk`: detects and decrypts incoming capsules. Never zero.
+/// `ivk`: detects and decrypts incoming notes. Never zero.
 #[derive(Clone, Debug, Zeroize, ZeroizeOnDrop)]
 pub struct IncomingViewingKey(SecretScalar);
 
@@ -529,9 +536,9 @@ impl IncomingViewingKey {
     /// # Errors
     /// Returns [`Error::InvalidDiversifier`] if `g_d` is the identity.
     #[allow(clippy::arithmetic_side_effects)] // group arithmetic is modular
-    pub fn transmission_key(&self, d: &Diversifier) -> Result<DiversifiedTransmissionKey> {
+    pub fn transmission_key(&self, d: &Diversifier) -> Result<DiversifiedEncryptionPublicKey> {
         let g_d = d.base()?;
-        Ok(DiversifiedTransmissionKey(g_d * self.0.expose()))
+        Ok(DiversifiedEncryptionPublicKey(g_d * self.0.expose()))
     }
 
     /// Constant-time equality, for wallets comparing keys.
@@ -582,15 +589,15 @@ impl Diversifier {
 
 /// `pk_d`: the public key part of a payment address.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct DiversifiedTransmissionKey(pallas::Point);
+pub struct DiversifiedEncryptionPublicKey(pallas::Point);
 
-impl ConditionallySelectable for DiversifiedTransmissionKey {
+impl ConditionallySelectable for DiversifiedEncryptionPublicKey {
     fn conditional_select(a: &Self, b: &Self, choice: Choice) -> Self {
         Self(pallas::Point::conditional_select(&a.0, &b.0, choice))
     }
 }
 
-impl DiversifiedTransmissionKey {
+impl DiversifiedEncryptionPublicKey {
     /// Compressed encoding.
     pub fn to_bytes(&self) -> Encoded {
         point_to_bytes(&self.0)
@@ -691,15 +698,15 @@ mod tests {
             "e5bb4b087739536cab49d2ce00508c8c41c032fff5cbb167ec72d5398d1cff03"
         );
         assert_eq!(
-            crate::encoding::to_hex(receiving.kem_seed.as_ref()),
+            crate::encoding::to_hex(receiving.encryption_seed.as_ref()),
             concat!(
                 "0a01fa48e0b81d6e4fa6d744c12348e6f567c35812fd5e3449af78543c70d3c2",
                 "55164279edff4078bc6c16bf23c20942d0f2dd08e2362d6492dcdc0423d78a37"
             )
         );
         assert_ne!(*key.expand(ASK_TAG), *key.expand(NK_TAG));
-        assert_ne!(*key.expand(ASK_TAG), *receiving.kem_seed);
-        assert_ne!(*key.expand(NK_TAG), *receiving.kem_seed);
+        assert_ne!(*key.expand(ASK_TAG), *receiving.encryption_seed);
+        assert_ne!(*key.expand(NK_TAG), *receiving.encryption_seed);
     }
 
     #[test]
@@ -714,25 +721,30 @@ mod tests {
         let other_receiving = ReceivingKey::derive(&other);
         assert_eq!(ask.expose(), SpendAuthKey::derive(&same).unwrap().expose());
         assert_eq!(nk.to_bytes(), NullifierKey::derive(&same).to_bytes());
-        assert_eq!(*receiving.kem_seed, *same_receiving.kem_seed);
-        assert_eq!(receiving.ek(), same_receiving.ek());
+        assert_eq!(*receiving.encryption_seed, *same_receiving.encryption_seed);
+        assert_eq!(receiving.public_key(), same_receiving.public_key());
         assert_ne!(ask.expose(), SpendAuthKey::derive(&other).unwrap().expose());
         assert_ne!(nk.to_bytes(), NullifierKey::derive(&other).to_bytes());
-        assert_ne!(*receiving.kem_seed, *other_receiving.kem_seed);
-        assert_ne!(receiving.ek(), other_receiving.ek());
+        assert_ne!(*receiving.encryption_seed, *other_receiving.encryption_seed);
+        assert_ne!(receiving.public_key(), other_receiving.public_key());
     }
 
     #[test]
     fn receiving_key_matches_seed_only_keygen_and_decapsulates() {
         let receiving = ReceivingKey::derive(&SpendingKey::from_bytes([42; SPENDING_KEY_LEN]));
-        let (seed_receiver, seed_public) = ReceiverKey::from_seed(&receiving.kem_seed);
-        assert_eq!(receiving.ek(), &seed_public);
+        let (seed_receiver, seed_public) =
+            EncryptionSecretKey::from_seed(&receiving.encryption_seed);
+        assert_eq!(receiving.public_key(), &seed_public);
         let (ciphertext, shared) = receiving
-            .ek()
+            .public_key()
             .encapsulate(&mut ChaCha20Rng::seed_from_u64(27))
             .unwrap();
         assert_eq!(
-            receiving.dk().decapsulate(&ciphertext).unwrap().as_bytes(),
+            receiving
+                .secret_key()
+                .decapsulate(&ciphertext)
+                .unwrap()
+                .as_bytes(),
             shared.as_bytes()
         );
         assert_eq!(
@@ -741,7 +753,11 @@ mod tests {
         );
         let other = ReceivingKey::derive(&SpendingKey::from_bytes([43; SPENDING_KEY_LEN]));
         assert_ne!(
-            other.dk().decapsulate(&ciphertext).unwrap().as_bytes(),
+            other
+                .secret_key()
+                .decapsulate(&ciphertext)
+                .unwrap()
+                .as_bytes(),
             shared.as_bytes()
         );
     }
@@ -753,7 +769,7 @@ mod tests {
         requires_zeroize_on_drop::<SpendAuthKey>();
         requires_zeroize_on_drop::<NullifierKey>();
         requires_zeroize_on_drop::<ReceivingKey>();
-        requires_zeroize_on_drop::<ReceiverKey>();
+        requires_zeroize_on_drop::<EncryptionSecretKey>();
 
         let mut root = SpendingKey::from_bytes([42; SPENDING_KEY_LEN]);
         let mut ask = SpendAuthKey::derive(&root).unwrap();
@@ -766,11 +782,11 @@ mod tests {
         root.zeroize();
         ask.zeroize();
         nk.zeroize();
-        receiving.kem_seed.zeroize();
+        receiving.encryption_seed.zeroize();
         assert_eq!(root.to_bytes(), [0; SPENDING_KEY_LEN]);
         assert_eq!(ask.expose(), pallas::Scalar::ZERO);
         assert_eq!(nk.expose(), pallas::Base::ZERO);
-        assert_eq!(*receiving.kem_seed, [0; KEM_SEED_LEN]);
+        assert_eq!(*receiving.encryption_seed, [0; ENCRYPTION_SEED_LEN]);
     }
 
     #[test]
@@ -814,7 +830,7 @@ mod tests {
             .transmission_key(&Diversifier::from_bytes([0; DIVERSIFIER_LEN]))
             .unwrap();
         assert_eq!(
-            DiversifiedTransmissionKey::from_bytes(&pk_d.to_bytes()),
+            DiversifiedEncryptionPublicKey::from_bytes(&pk_d.to_bytes()),
             Ok(pk_d)
         );
     }
@@ -823,11 +839,11 @@ mod tests {
     fn transmission_key_rejects_identity_and_garbage() {
         let identity = point_to_bytes(&pallas::Point::identity());
         assert_eq!(
-            DiversifiedTransmissionKey::from_bytes(&identity),
+            DiversifiedEncryptionPublicKey::from_bytes(&identity),
             Err(Error::DegenerateKey)
         );
         assert_eq!(
-            DiversifiedTransmissionKey::from_bytes(&[0xFF; 32]),
+            DiversifiedEncryptionPublicKey::from_bytes(&[0xFF; 32]),
             Err(Error::InvalidPoint)
         );
     }
@@ -908,9 +924,11 @@ mod tests {
             .1;
         assert_eq!(first, again);
         assert_ne!(first, other_chain);
+        // Pinned Pallas receiving-key digest, independently reproduced from
+        // the chain-bound seed derivation and Pallas scalar multiplication.
         assert_eq!(
             crate::encoding::to_hex(&blake2b_short(crate::hash::PIN, &[&first.to_bytes()])),
-            "5f647fb9aa3d234b6c0597881cb06cc8771afe0758cec4f8b6bea82fbae36be0"
+            "850ea7e1fbc2f368ab1677945492428b7fda2312bce0a91840d7cae7b9515a90"
         );
     }
 

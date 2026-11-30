@@ -1,16 +1,18 @@
 # Production Pallas proof validation
 
-The active relation uses `K = 12`, diversified Pallas ownership and ML-KEM for
-capsule encryption outside the circuit. The previous
+The active relation uses `K = 12`, diversified Pallas ownership and separate Pallas key agreement for
+note encryption outside the circuit. The previous
 [K18 runner audit](../reports/k18-runner-readiness.md) records the abandoned
 ek-only relation and its historical memory requirements. Its 35.52 GiB buffer
 count does not describe the restored circuit.
 
 ## Check a Linux runner
 
-Prepare the pinned dependency checkout as described in [BUILD.md](../../BUILD.md),
-including its checksum-verified borrowed-evaluator overlay. Use the same reviewed
-working-tree sources, not merely a clone of the last commit, then run:
+This backend validation additionally checks the pinned maintenance dependency
+checkout, including its checksum-verified borrowed-evaluator overlay. Prepare it
+as described in [dependency maintenance](dependency-maintenance.md); normal
+workspace builds use `vendor/` directly. Use the same reviewed working-tree
+sources, not merely a clone of the last commit, then run:
 
 ```sh
 python3 -B scripts/setup_dependencies.py --check

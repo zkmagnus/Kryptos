@@ -22,7 +22,7 @@ dependencies.
 
 ## Why versions are pinned
 
-Kryptos uses `--locked --offline`. Keeping these exact source snapshots makes builds reproducible and allows Cargo to resolve dependencies without contacting crates.io. Update dependency versions through the Kryptos lockfile and review the vendored source diff before advancing this repository or Kryptos `DEPENDENCY_REV`.
+Kryptos uses `--locked --offline`. Keeping these exact source snapshots makes builds reproducible and allows Cargo to resolve dependencies without contacting crates.io. Update dependency versions through the Kryptos lockfile and review the vendored source diff together with the application changes.
 
 ## Updating
 
@@ -30,29 +30,18 @@ Kryptos uses `--locked --offline`. Keeping these exact source snapshots makes bu
 2. Refresh registry sources in `registry/` from the reviewed lockfile; preserve package license and notice files and the RandomX FFI path patch in `patches/`.
 3. Update `INVENTORY.md` to match the package manifests and lockfile.
 4. Compare the resulting tree and run the Kryptos build, tests, and lint checks with `--locked --offline`.
-5. Commit and publish the dependency snapshot here, then update Kryptos `DEPENDENCY_REV` to that commit together with any manifest, lockfile, or Cargo path changes.
+5. Commit the reviewed vendor changes together with Kryptos manifests,
+   `Cargo.lock`, and inventory updates in the Kryptos repository. When selecting
+   a new published upstream base snapshot, update `DEPENDENCY_REV` and review
+   any supplementary package manifests and source overlays as well.
 
-The repositories have independent Git histories: committing in Kryptos does
-not commit files here. Run Git commands in this directory when saving dependency
-changes. Do not update this tree independently of a reviewed Kryptos lockfile
-during a routine refresh.
-
-From the Kryptos checkout, `python3 scripts/setup_dependencies.py --check`
-validates the prepared snapshot offline. The default setup command clones the
-pinned revision when needed; `--update` explicitly switches a clean checkout to a
-new pin. For older published flat snapshots, setup moves complete crate
-directories into `registry/` and `patches/` without editing their contents. Those
-layout moves remain local Git changes until committed in this repository.
-
-## Local security modifications
-
-`registry/ml-kem` contains local sampling and modular-reduction hardening on top
-of upstream version 0.2.3. Its Cargo file checksums are updated; the package
-archive checksum retains upstream provenance. Preserve this tracked source diff
-when refreshing dependencies, rebuild affected cached artifacts, and rerun the
-compatibility checks described in the [hardening report](../docs/reports/side-channel-hardening.md).
-This local patch does not replace an independent audit of the package.
+This directory is part of Kryptos's Git history. Normal builds use it directly.
+The separate `../dependency/` checkout is a maintenance input and Halo2 comparison
+fixture; `python3 scripts/setup_dependencies.py` prepares that checkout, and
+`--check` verifies it offline. Those commands do not refresh or validate the
+checked-in `vendor/` tree. Review any source imported from the maintenance
+checkout before committing it here.
 
 ## Licensing
 
-This repository contains third-party packages with different licenses. Each package's original `LICENSE`, `COPYING`, `NOTICE`, and related attribution files are retained in that package directory. The applicable license is the one shipped by each dependency; this repository does not replace or relicense those terms.
+This directory contains third-party packages with different licenses. Each package's original `LICENSE`, `COPYING`, `NOTICE`, and related attribution files are retained in that package directory. The applicable license is the one shipped by each dependency; this repository does not replace or relicense those terms.

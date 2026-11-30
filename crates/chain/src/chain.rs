@@ -658,7 +658,7 @@ fn rules_digest_with_fee_rate(
         w.put(b"kryptos-canonical-block-byte-limit");
         w.put(&u64::try_from(limit).unwrap_or(u64::MAX).to_le_bytes());
     }
-    w.put(&[protocol::encryption::ENCRYPTED_CAPSULE_VERSION]);
+    w.put(&[protocol::encryption::ENCRYPTED_NOTE_VERSION]);
     w.put(protocol::transaction::ACTION_PROOF_MAGIC);
     w.put(b"kryptos-fee-per-byte");
     w.put(&fee_per_byte.to_le_bytes());

@@ -39,7 +39,7 @@ not a conversion utility for old database files.
 
 ## Storage format
 
-The complete redb byte stream is encrypted, including spending keys, capsules,
+The complete redb byte stream is encrypted, including spending keys, notes,
 labels, operation history, witness data and metadata. No plaintext database is
 staged on disk. The backend uses Argon2id version 0x13 to derive a 32-byte key
 from the password and a fresh 16-byte salt. KDF profile 1 fixes the production

@@ -1,6 +1,6 @@
-Kryptos implements shielded capsule transfers with Halo2 proofs and ML-KEM capsule
-payload encryption. ML-KEM does not make the proof system or spending
-authorization fully post-quantum. Network parameters are provisional and no
+Kryptos implements shielded note transfers with Halo2 proofs and Pallas
+ephemeral key agreement for ChaCha20-Poly1305 note encryption. The proof
+system, encryption and spending authorization use classical cryptography. Network parameters are provisional and no
 public bootstrap peers are built in.
 
 Networking is Tor-only, with Arti 0.48.0 embedded in the binary. Peer and remote
@@ -23,32 +23,19 @@ and the limits of the 120-second mainnet target.
 See [BUILD.md](BUILD.md) for step-by-step prerequisites, offline builds,
 portable binaries, tests, Docker packaging, and troubleshooting.
 
-Cargo sources come from the independent
-[kryptos-dependency](https://github.com/zkmagnus/kryptos-dependency) repository,
-checked out as `../dependency/` next to Kryptos. `DEPENDENCY_REV` records the
-reviewed source commit. For a fresh checkout:
+`Cargo.lock` is committed, and Rust dependency sources are checked in under `vendor/`.
+Cargo uses these local sources offline; a normal build needs only this checkout,
+the pinned Rust toolchain, and the native prerequisites below.
 
 ```sh
 git clone https://github.com/zkmagnus/Kryptos.git
 cd Kryptos
-python3 scripts/setup_dependencies.py
 ```
 
-The setup script clones the pinned snapshot when needed and prepares registry
-packages under `../dependency/registry/` and the local RandomX path patch under
-`../dependency/patches/randomx-bindings-sys/`. It also normalizes older flat
-snapshots into this layout without changing package source contents. For an
-existing prepared checkout, verify the revision and layout without network
-access:
-
-```sh
-python3 scripts/setup_dependencies.py --check
-```
-
-Use `python3 scripts/setup_dependencies.py --update` to explicitly update a
-clean dependency checkout after changing `DEPENDENCY_REV`. Node, dependency,
-and optional GUI repositories have separate Git histories and commits; see
-[contribution workflow](CONTRIBUTING.md#working-with-the-separate-repositories).
+`DEPENDENCY_REV` records the reviewed upstream snapshot used for dependency
+maintenance and the Halo2 backend comparison. Preparing a sibling dependency
+checkout is a maintenance task; see
+[dependency maintenance](docs/development/dependency-maintenance.md).
 
 Install Rust through rustup; `rust-toolchain.toml` pins Rust 1.100.0, the
 workspace's minimum version. Native build prerequisites are:
@@ -60,8 +47,13 @@ workspace's minimum version. Native build prerequisites are:
 | Windows x86_64 MSVC | MSVC Build Tools with Desktop C++, CMake, native SQLite libraries |
 
 ```sh
-cargo build --release --locked
+cargo build --release --locked --offline
 ```
+
+The `runtime` package in `crates/runtime/` produces one binary, `kryptos`.
+Local wallet scanning uses `kryptos scan`; the authenticated stdin/stdout wallet
+service uses `kryptos wallet-api`. The package is the default workspace member,
+so root-level Cargo commands build the executable.
 
 Local builds target the current CPU by default. For a generic or cross-target
 artifact, override the local flags explicitly, for example
@@ -70,16 +62,15 @@ artifact, override the local flags explicitly, for example
 `CARGO_ENCODED_RUSTFLAGS` takes precedence over these settings; clear it first.
 See [Build From Source](docs/guides/operations.md#build-from-source) for installation
 details, cross-builds, and the release profile trade-offs. The lockfile is
-committed and Cargo uses the prepared `../dependency/` sources offline.
+committed and Cargo uses the checked-in `vendor/` sources offline.
 
 Follow the [operations guide](docs/guides/operations.md) for a two-node test network
 over Tor, wallet recovery, and public-network readiness requirements.
 
-Each receiving address uses wire format `version(1) || d || pk_d || ek`: a
-diversifier, its Pallas transmission key, and a separate ML-KEM-768
-encapsulation key. Pallas keys establish capsule ownership; ML-KEM protects the
-encrypted payload. See the
-[diversified address design](docs/wallet/diversified-ml-kem-addresses.md). Scanning
+Each receiving address uses wire format `version(1) || d || pk_d || ek_d`: a
+diversifier, its Pallas ownership key, and a separate Pallas encryption
+key. The ownership and payload-encryption keys serve separate purposes. See the
+[diversified address design](docs/wallet/diversified-addresses.md). Scanning
 a payment to the active address atomically selects the next address by default;
 automatic receipt rotation can be disabled per wallet, and previously issued
 diversified addresses remain scannable. A full wallet export can be recovered
@@ -106,7 +97,7 @@ See the [API data reference](docs/api/api-data.md) and its
 payload decoding, and connection limits.
 
 Address activity is shielded: public block data does not reveal which address
-received a capsule or its value. Use the corresponding full viewing key and
+received a note or its value. Use the corresponding full viewing key and
 its explicitly configured address range to derive receiving keys and scan
 activity. Full viewing keys do not grant spending authority.
 

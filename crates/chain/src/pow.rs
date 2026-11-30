@@ -419,7 +419,7 @@ impl RandomXPow {
 mod tests {
     use super::*;
     use crypto::pallas;
-    use protocol::block::{BlockHash, empty_header};
+    use protocol::block::{empty_header, BlockHash};
     use protocol::transaction::Anchor;
     use rand::SeedableRng;
 
@@ -567,13 +567,11 @@ mod tests {
         assert_eq!(attempts, [detected | RandomxFlags::LARGEPAGES, detected]);
 
         attempts.clear();
-        assert!(
-            prefer_large_pages(detected, |flags| {
-                attempts.push(flags);
-                Err::<(), _>(())
-            })
-            .is_err()
-        );
+        assert!(prefer_large_pages(detected, |flags| {
+            attempts.push(flags);
+            Err::<(), _>(())
+        })
+        .is_err());
         assert_eq!(attempts.len(), 2, "ordinary-page errors must surface");
 
         attempts.clear();
@@ -647,10 +645,9 @@ mod tests {
                     let mut header = easy_header();
                     let mut rng = rand_chacha::ChaCha20Rng::seed_from_u64(0xFA57);
                     let before = header.clone();
-                    assert!(
-                        !pow.mine_while(&mut header, 128, &mut rng, || false)
-                            .unwrap()
-                    );
+                    assert!(!pow
+                        .mine_while(&mut header, 128, &mut rng, || false)
+                        .unwrap());
                     assert_eq!(header, before, "cancellation must not mutate the header");
                     assert!(pow.mine(&mut header, 128, &mut rng).unwrap());
                     // Hold both live VMs at once to check their identities.

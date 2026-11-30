@@ -10,15 +10,15 @@ and continue to be scanned.
 
 This policy changes local wallet allocation and transaction construction. It does
 not change address encoding, key derivation, transaction validity, proof rules,
-consensus, or network transport. The separate ML-KEM keys used by new diversified
-addresses are described in [the derivation design](diversified-ml-kem-addresses.md).
+consensus, or network transport. The separate Pallas encryption keys used by new diversified
+addresses are described in [the derivation design](diversified-addresses.md).
 
 ## Receive behavior
 
 The wallet stores the index of its current receive address. Asking for that
 address repeatedly returns the same value while it is unused. When a full or
 compact scan detects a payment to it, and automatic rotation is enabled, the
-scanner records the capsules and allocates the next ML-KEM address in the same
+scanner records the notes and allocates the next receiving address in the same
 database transaction. The next `address` command returns the new selection.
 
 Set `auto_receive_rotation` to `false` to keep reusing the current address after
@@ -66,7 +66,7 @@ A separately rebuilt transaction may reserve another change address. Rebroadcast
 of already saved transaction bytes does not build a new transaction and does not
 allocate another address.
 
-A chain reorganization may roll back capsules and transaction status, but it does
+A chain reorganization may roll back notes and transaction status, but it does
 not rewind address allocation or reactivate an already invalidated receive
 selection. Replaying the chain must not recycle addresses that may have been
 published before the reorganization.
@@ -121,11 +121,11 @@ for future allocation when the current account reaches its bound.
 
 Legacy shared-key address recovery and scanning are no longer supported. Wallets
 with unsupported address metadata, including the reverted ek-only scheme 3,
-are rejected. The active address wire format is 1 (`version(1) || d || pk_d || ek`),
-with wallet scheme marker 1 and plaintext backup version 1. These version fields
+are rejected. The active address wire format is 1 (`version(1) || d || pk_d || ek_d`),
+with wallet scheme marker 2 and plaintext backup version 1. These version fields
 are separate. A full viewing key derives the
 per-diversifier receiving keys without exposing the spending root. Scanning tries each allocated
-per-diversifier ML-KEM key. Automatic
+per-diversifier Pallas encryption key. Automatic
 rotation therefore increases scan cost as the allocated range grows. It does not
 provide unbounded address issuance or hide reuse of already shared addresses.
 See [operations](../guides/operations.md) for recovery bounds and backup commands.

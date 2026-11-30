@@ -40,8 +40,7 @@ Run shell examples from the repository root unless an example says otherwise.
 ## Wallet
 
 - [Receive and change address rotation](wallet/address-rotation.md)
-- [Historical ek-only address experiment](wallet/ek-only-addresses.md)
-- [Diversified Pallas addresses with ML-KEM encryption](wallet/diversified-ml-kem-addresses.md)
+- [Diversified Pallas addresses and separate encryption keys](wallet/diversified-addresses.md)
 - [Seed derivation compatibility](wallet/seed-derivation-compatibility.md)
 - [Wallet backup and restoration](wallet/wallet-backup.md)
 - [Password-encrypted wallet storage](wallet/wallet-encryption.md)
@@ -50,7 +49,8 @@ Run shell examples from the repository root unless an example says otherwise.
 
 - [Embedded Tor networking](networking/tor-only-networking.md)
 - [Tor transport settings](networking/tor-settings.md)
-- [ML-KEM P2P sessions over Tor](networking/ml-kem-over-tor.md)
+- [TLS P2P sessions over Tor](networking/tls-over-tor.md)
+- [Dandelion++ relay and stem privacy](networking/dandelion-relay.md)
 
 ## Development and maintenance
 
@@ -63,7 +63,7 @@ Run shell examples from the repository root unless an example says otherwise.
 ## Designs and proposals
 
 - [OpenVM cross-chain bridge prototype](design/openvm-bridge-prototype.md)
-- [ML-KEM capsule encryption](design/ml-kem-capsule-encryption.md)
+- [Pallas note encryption](design/note-encryption.md)
 - [Generic private object model](design/private-object-model.md)
 - [Wallet recovery design](design/wallet-recovery-design.md)
 
@@ -84,9 +84,7 @@ Run shell examples from the repository root unless an example says otherwise.
 - [Dependency audit](reports/dependency-audit.md)
 - [Embedded Arti migration preflight](reports/embedded-arti-preflight.md)
 - [Pallas ownership restoration](reports/pallas-ownership-restoration.md)
-- [Historical packed ek-only ownership validation](reports/ek-only-ownership-validation.md)
 - [Halo2 borrowed-evaluator validation](reports/halo2-borrowed-evaluator-validation.md)
-- [ML-KEM / Poseidon expansion and keygen-arithmetic experiment](reports/mlkem-poseidon-research.md)
 - [Historical production K18 runner readiness](reports/k18-runner-readiness.md)
 - [PoW, synchronization, and storage review](reports/pow-sync-storage-review.md)
 - [Vendor usage audit](reports/vendor-usage-audit.md)

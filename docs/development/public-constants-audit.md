@@ -5,9 +5,9 @@ declaration in the eight workspace crates, including associated constants, wire
 tags and fixed circuit tables. `const fn`, private constants, and constants
 generated inside dependency macros are outside this inventory.
 
-The current tree contains **225 declarations: 217 with production consumers,
+The current tree contains **226 declarations: 218 with production consumers,
 6 used only by tests, and 2 with no source consumer**. Seven declarations use
-`pub(crate)`; the other 218 use `pub`. Public visibility alone does not establish
+`pub(crate)`; the other 219 use `pub`. Public visibility alone does not establish
 an external consumer or make the compiler report unused exports.
 
 The audit starts from source references, excludes declarations, imports,
@@ -39,7 +39,7 @@ would break the implementation.
 
 | Constant | Declaration | Finding |
 | --- | --- | --- |
-| `crypto::hash::KEM_SEED` | [hash.rs:49](../../crates/crypto/src/hash.rs#L49) | Unreferenced hash-domain declaration. The implemented per-address derivations use `KEM_ADDRESS_SEED` and `KEM_ADDRESS_SEED_V2`. |
+| `crypto::hash::ENCRYPTION_SEED` | [hash.rs:49](../../crates/crypto/src/hash.rs#L49) | Unreferenced hash-domain declaration. The implemented per-address derivations use `ENCRYPTION_ADDRESS_SEED` and `ENCRYPTION_ADDRESS_SEED_V2`. |
 | `protocol::header_tree::HEADER_FRONTIER_MAX_LEN` | [header_tree.rs:21](../../crates/protocol/src/header_tree.rs#L21) | Unused encoded-length formula. Frontier parsing is bounded through validated count/capacity and fixed-depth peak storage instead. |
 
 These two remain cleanup candidates. The two unused adapter `API_VERSION`
@@ -85,7 +85,7 @@ tag from its hash domain, and aliases for the Poseidon parameters.
 | [protocol::block::HEADER_LEN](../../crates/protocol/src/block.rs#L119) | Production | [message.rs:314](../../crates/p2p/src/message.rs#L314) |
 | [protocol::body_tree::BODY_CHUNK_SIZE](../../crates/protocol/src/body_tree.rs#L16) | Production | [block.rs:315](../../crates/protocol/src/block.rs#L315) |
 | [protocol::body_tree::BODY_TREE_VERSION](../../crates/protocol/src/body_tree.rs#L18) | Production | [chain.rs:615](../../crates/chain/src/chain.rs#L615) |
-| [protocol::capsule::RANDOM_SEED_LEN](../../crates/protocol/src/capsule.rs#L38) | Production | [encryption.rs:28](../../crates/protocol/src/encryption.rs#L28) |
+| [protocol::note::RANDOM_SEED_LEN](../../crates/protocol/src/note.rs#L38) | Production | [encryption.rs:28](../../crates/protocol/src/encryption.rs#L28) |
 | [protocol::consensus::TX_VERSION](../../crates/protocol/src/consensus.rs#L9) | Production | [transaction.rs:123](../../crates/protocol/src/transaction.rs#L123) |
 | [protocol::consensus::TRANSFER_KIND](../../crates/protocol/src/consensus.rs#L11) | Production | [validate.rs:38](../../crates/protocol/src/validate.rs#L38) |
 | [protocol::consensus::COINBASE_KIND](../../crates/protocol/src/consensus.rs#L13) | Production | [validate.rs:465](../../crates/chain/src/validate.rs#L465) |
@@ -98,11 +98,11 @@ tag from its hash domain, and aliases for the Poseidon parameters.
 | [protocol::consensus::TARGET_MINED](../../crates/protocol/src/consensus.rs#L52) | Production | [chain.rs:647](../../crates/chain/src/chain.rs#L647) |
 | [protocol::consensus::ACTION_CLASSES](../../crates/protocol/src/consensus.rs#L80) | Production | [message.rs:487](../../crates/p2p/src/message.rs#L487) |
 | [protocol::consensus::MAX_ACTIONS](../../crates/protocol/src/consensus.rs#L83) | Production | [message.rs:329](../../crates/p2p/src/message.rs#L329) |
-| [protocol::encryption::ENCRYPTED_CAPSULE_VERSION](../../crates/protocol/src/encryption.rs#L25) | Production | [encryption.rs:69](../../crates/protocol/src/encryption.rs#L69) |
-| [protocol::encryption::CAPSULE_PLAINTEXT_LEN](../../crates/protocol/src/encryption.rs#L28) | Production | [encryption.rs:30](../../crates/protocol/src/encryption.rs#L30) |
-| [protocol::encryption::CAPSULE_CIPHERTEXT_LEN](../../crates/protocol/src/encryption.rs#L30) | Production | [encryption.rs:32](../../crates/protocol/src/encryption.rs#L32) |
-| [protocol::encryption::ENCRYPTED_CAPSULE_LEN](../../crates/protocol/src/encryption.rs#L32) | Production | [action.rs:20](../../crates/protocol/src/action.rs#L20) |
-| [protocol::encryption::COMPACT_CAPSULE_LEAD](../../crates/protocol/src/encryption.rs#L35) | Production | [compact.rs:31](../../crates/protocol/src/compact.rs#L31) |
+| [protocol::encryption::ENCRYPTED_NOTE_VERSION](../../crates/protocol/src/encryption.rs#L25) | Production | [encryption.rs:69](../../crates/protocol/src/encryption.rs#L69) |
+| [protocol::encryption::NOTE_PLAINTEXT_LEN](../../crates/protocol/src/encryption.rs#L28) | Production | [encryption.rs:30](../../crates/protocol/src/encryption.rs#L30) |
+| [protocol::encryption::NOTE_CIPHERTEXT_LEN](../../crates/protocol/src/encryption.rs#L30) | Production | [encryption.rs:32](../../crates/protocol/src/encryption.rs#L32) |
+| [protocol::encryption::ENCRYPTED_NOTE_LEN](../../crates/protocol/src/encryption.rs#L32) | Production | [action.rs:20](../../crates/protocol/src/action.rs#L20) |
+| [protocol::encryption::COMPACT_NOTE_LEAD](../../crates/protocol/src/encryption.rs#L35) | Production | [compact.rs:31](../../crates/protocol/src/compact.rs#L31) |
 | [protocol::fee::FEE_PER_BYTE](../../crates/protocol/src/fee.rs#L8) | Production | [fee.rs:13](../../crates/protocol/src/fee.rs#L13) |
 | [protocol::header_tree::HEADER_TREE_DEPTH](../../crates/protocol/src/header_tree.rs#L15) | Production | [header_tree.rs:19](../../crates/protocol/src/header_tree.rs#L19) |
 | [protocol::header_tree::HEADER_TREE_COMMITMENT_VERSION](../../crates/protocol/src/header_tree.rs#L17) | Production | [chain.rs:616](../../crates/chain/src/chain.rs#L616) |
@@ -120,23 +120,23 @@ tag from its hash domain, and aliases for the Poseidon parameters.
 | [crypto::diversifier::DIVERSIFIER_KEY_LEN](../../crates/crypto/src/diversifier.rs#L18) | Production | [diversifier.rs:69](../../crates/crypto/src/diversifier.rs#L69) |
 | [crypto::diversifier::DiversifierIndex::ZERO](../../crates/crypto/src/diversifier.rs#L29) | Production | [keys.rs:195](../../crates/wallet/src/keys.rs#L195) |
 | [crypto::encoding::ENCODED_LEN](../../crates/crypto/src/encoding.rs#L14) | Production | [compact.rs:118](../../crates/protocol/src/compact.rs#L118) |
-| [crypto::encryption::KEM_ENCAPSULATION_KEY_LEN](../../crates/crypto/src/encryption.rs#L36) | Production | [address.rs:45](../../crates/protocol/src/address.rs#L45) |
-| [crypto::encryption::KEM_SEED_LEN](../../crates/crypto/src/encryption.rs#L38) | Production | [keys.rs:62](../../crates/crypto/src/keys.rs#L62) |
-| [crypto::encryption::KEM_CIPHERTEXT_LEN](../../crates/crypto/src/encryption.rs#L40) | Production | [compact.rs:45](../../crates/protocol/src/compact.rs#L45) |
-| [crypto::encryption::KEM_SHARED_SECRET_LEN](../../crates/crypto/src/encryption.rs#L42) | Production | [encryption.rs:59](../../crates/crypto/src/encryption.rs#L59) |
+| [crypto::encryption::ENCRYPTION_KEY_LEN](../../crates/crypto/src/encryption.rs#L36) | Production | [address.rs:45](../../crates/protocol/src/address.rs#L45) |
+| [crypto::encryption::ENCRYPTION_SEED_LEN](../../crates/crypto/src/encryption.rs#L38) | Production | [keys.rs:62](../../crates/crypto/src/keys.rs#L62) |
+| [crypto::encryption::ENCRYPTION_CIPHERTEXT_LEN](../../crates/crypto/src/encryption.rs#L40) | Production | [compact.rs:45](../../crates/protocol/src/compact.rs#L45) |
+| [crypto::encryption::ENCRYPTION_SHARED_SECRET_LEN](../../crates/crypto/src/encryption.rs#L42) | Production | [encryption.rs:59](../../crates/crypto/src/encryption.rs#L59) |
 | [crypto::encryption::TAG_LEN](../../crates/crypto/src/encryption.rs#L389) | Production | [encryption.rs:223](../../crates/crypto/src/encryption.rs#L223) |
 | [crypto::encryption::SYMMETRIC_KEY_LEN](../../crates/crypto/src/encryption.rs#L391) | Production | [encryption.rs:485](../../crates/crypto/src/encryption.rs#L485) |
 | [crypto::hash::PERSONALIZATION_LEN](../../crates/crypto/src/hash.rs#L11) | Production | [hash.rs:24](../../crates/crypto/src/hash.rs#L24) |
-| [crypto::hash::WIDE_OUTPUT_LEN](../../crates/crypto/src/hash.rs#L14) | Production | [capsule.rs:67](../../crates/protocol/src/capsule.rs#L67) |
+| [crypto::hash::WIDE_OUTPUT_LEN](../../crates/crypto/src/hash.rs#L14) | Production | [note.rs:67](../../crates/protocol/src/note.rs#L67) |
 | [crypto::hash::SHORT_OUTPUT_LEN](../../crates/crypto/src/hash.rs#L17) | Production | [block.rs:28](../../crates/protocol/src/block.rs#L28) |
 | [crypto::hash::PRF_EXPAND](../../crates/crypto/src/hash.rs#L34) | Production | [hash.rs:126](../../crates/crypto/src/hash.rs#L126) |
-| [crypto::hash::CAPSULE_COMMITMENT_KDF](../../crates/crypto/src/hash.rs#L37) | Production | [encryption.rs:193](../../crates/crypto/src/encryption.rs#L193) |
-| [crypto::hash::CAPSULE_KDF](../../crates/crypto/src/hash.rs#L40) | Production | [encryption.rs:200](../../crates/crypto/src/encryption.rs#L200) |
+| [crypto::hash::NOTE_COMMITMENT_KDF](../../crates/crypto/src/hash.rs#L37) | Production | [encryption.rs:193](../../crates/crypto/src/encryption.rs#L193) |
+| [crypto::hash::NOTE_KDF](../../crates/crypto/src/hash.rs#L40) | Production | [encryption.rs:200](../../crates/crypto/src/encryption.rs#L200) |
 | [crypto::hash::DK](../../crates/crypto/src/hash.rs#L43) | Production | [keys.rs:481](../../crates/crypto/src/keys.rs#L481) |
 | [crypto::hash::DK_V2](../../crates/crypto/src/hash.rs#L46) | Production | [keys.rs:490](../../crates/crypto/src/keys.rs#L490) |
-| [crypto::hash::KEM_SEED](../../crates/crypto/src/hash.rs#L49) | Declaration only | No source consumer found. |
-| [crypto::hash::KEM_ADDRESS_SEED](../../crates/crypto/src/hash.rs#L52) | Production | [keys.rs:436](../../crates/crypto/src/keys.rs#L436) |
-| [crypto::hash::KEM_ADDRESS_SEED_V2](../../crates/crypto/src/hash.rs#L55) | Production | [keys.rs:42](../../crates/crypto/src/keys.rs#L42) |
+| [crypto::hash::ENCRYPTION_SEED](../../crates/crypto/src/hash.rs#L49) | Declaration only | No source consumer found. |
+| [crypto::hash::ENCRYPTION_ADDRESS_SEED](../../crates/crypto/src/hash.rs#L52) | Production | [keys.rs:436](../../crates/crypto/src/keys.rs#L436) |
+| [crypto::hash::ENCRYPTION_ADDRESS_SEED_V2](../../crates/crypto/src/hash.rs#L55) | Production | [keys.rs:42](../../crates/crypto/src/keys.rs#L42) |
 | [crypto::hash::KRYPTOS_HD_MASTER](../../crates/crypto/src/hash.rs#L58) | Production | [kryptos_hd.rs:79](../../crates/crypto/src/kryptos_hd.rs#L79) |
 | [crypto::hash::TXID](../../crates/crypto/src/hash.rs#L61) | Production | [transaction.rs:339](../../crates/protocol/src/transaction.rs#L339) |
 | [crypto::hash::SIGHASH](../../crates/crypto/src/hash.rs#L64) | Production | [transaction.rs:345](../../crates/protocol/src/transaction.rs#L345) |
@@ -163,9 +163,9 @@ tag from its hash domain, and aliases for the Poseidon parameters.
 | [crypto::poseidon::WIDTH](../../crates/crypto/src/poseidon.rs#L15) | Production | [poseidon.rs:30](../../crates/crypto/src/poseidon.rs#L30) |
 | [crypto::poseidon::RATE](../../crates/crypto/src/poseidon.rs#L17) | Production | [poseidon.rs:30](../../crates/crypto/src/poseidon.rs#L30) |
 | [crypto::poseidon::MERKLE_INPUTS](../../crates/crypto/src/poseidon.rs#L20) | Tests only | [poseidon.rs:102](../../crates/crypto/src/poseidon.rs#L102) |
-| [crypto::poseidon::IVK_INPUTS](../../crates/crypto/src/poseidon.rs#L22) | Production | [gadgets/capsule.rs:218](../../crates/circuit/src/gadgets/capsule.rs#L218) |
-| [crypto::poseidon::NULLIFIER_INPUTS](../../crates/crypto/src/poseidon.rs#L24) | Production | [gadgets/capsule.rs:195](../../crates/circuit/src/gadgets/capsule.rs#L195) |
-| [crypto::poseidon::CAPSULE_COMMIT_INPUTS](../../crates/crypto/src/poseidon.rs#L26) | Production | [gadgets/capsule.rs:163](../../crates/circuit/src/gadgets/capsule.rs#L163) |
+| [crypto::poseidon::IVK_INPUTS](../../crates/crypto/src/poseidon.rs#L22) | Production | [gadgets/note.rs:218](../../crates/circuit/src/gadgets/note.rs#L218) |
+| [crypto::poseidon::NULLIFIER_INPUTS](../../crates/crypto/src/poseidon.rs#L24) | Production | [gadgets/note.rs:195](../../crates/circuit/src/gadgets/note.rs#L195) |
+| [crypto::poseidon::NOTE_COMMIT_INPUTS](../../crates/crypto/src/poseidon.rs#L26) | Production | [gadgets/note.rs:163](../../crates/circuit/src/gadgets/note.rs#L163) |
 | [crypto::signature::SIGNATURE_LEN](../../crates/crypto/src/signature.rs#L32) | Production | [pruned_body.rs:61](../../crates/storage/src/pruned_body.rs#L61) |
 
 ### circuit (26)
@@ -190,7 +190,7 @@ tag from its hash domain, and aliases for the Poseidon parameters.
 | [circuit::constants::VALUE_COMMIT_R_U](../../crates/circuit/src/constants/tables.rs#L3603) | Production | [gadgets/ecc.rs:61](../../crates/circuit/src/gadgets/ecc.rs#L61) |
 | [circuit::constants::VALUE_COMMIT_V_Z](../../crates/circuit/src/constants/tables.rs#L7177) | Production | [gadgets/ecc.rs:89](../../crates/circuit/src/gadgets/ecc.rs#L89) |
 | [circuit::constants::VALUE_COMMIT_V_U](../../crates/circuit/src/constants/tables.rs#L7183) | Production | [gadgets/ecc.rs:85](../../crates/circuit/src/gadgets/ecc.rs#L85) |
-| [circuit::gadgets::capsule::CAPSULE_ADVICES](../../crates/circuit/src/gadgets/capsule.rs#L17) | Production | [action.rs:298](../../crates/circuit/src/action.rs#L298) |
+| [circuit::gadgets::note::NOTE_ADVICES](../../crates/circuit/src/gadgets/note.rs#L17) | Production | [action.rs:298](../../crates/circuit/src/action.rs#L298) |
 | [circuit::gadgets::ecc::ECC_ADVICES](../../crates/circuit/src/gadgets/ecc.rs#L28) | Production | [action.rs:305](../../crates/circuit/src/action.rs#L305) |
 | [circuit::gadgets::ecc::ECC_LAGRANGE](../../crates/circuit/src/gadgets/ecc.rs#L30) | Production | [action.rs:307](../../crates/circuit/src/action.rs#L307) |
 | [circuit::gadgets::ecc::LOOKUP_BITS](../../crates/circuit/src/gadgets/ecc.rs#L32) | Production | [gadgets/range.rs:18](../../crates/circuit/src/gadgets/range.rs#L18) |
@@ -217,7 +217,7 @@ tag from its hash domain, and aliases for the Poseidon parameters.
 | [storage::nullifier::NULLIFIER_TREE_DEPTH](../../crates/storage/src/nullifier.rs#L20) | Production | [nullifier.rs:137](../../crates/storage/src/nullifier.rs#L137) |
 | [storage::store::SCHEMA_VERSION](../../crates/storage/src/store.rs#L77) | Production | [store.rs:210](../../crates/storage/src/store.rs#L210) |
 
-### p2p (63)
+### p2p (59)
 
 | Declaration | Status | Representative consumer / test evidence |
 | --- | --- | --- |
@@ -234,10 +234,6 @@ tag from its hash domain, and aliases for the Poseidon parameters.
 | [p2p::addrbook::MAX_SNAPSHOT_BYTES](../../crates/p2p/src/addrbook.rs#L41) | Production | [peers_file.rs:20](../../crates/runtime/src/peers_file.rs#L20) |
 | [p2p::address::TOR_V3_NETWORK_ID](../../crates/p2p/src/address.rs#L13) | Production | [address.rs:64](../../crates/p2p/src/address.rs#L64) |
 | [p2p::address::TOR_V3_ADDRESS_LEN](../../crates/p2p/src/address.rs#L15) | Production | [message.rs:317](../../crates/p2p/src/message.rs#L317) |
-| [p2p::dandelion::EPOCH_SECONDS](../../crates/p2p/src/dandelion.rs#L17) | Production | [dandelion.rs:56](../../crates/p2p/src/dandelion.rs#L56) |
-| [p2p::dandelion::FLUFF_PERCENT](../../crates/p2p/src/dandelion.rs#L19) | Production | [dandelion.rs:103](../../crates/p2p/src/dandelion.rs#L103) |
-| [p2p::dandelion::EMBARGO_MIN](../../crates/p2p/src/dandelion.rs#L21) | Production | [dandelion.rs:113](../../crates/p2p/src/dandelion.rs#L113) |
-| [p2p::dandelion::EMBARGO_JITTER](../../crates/p2p/src/dandelion.rs#L23) | Production | [dandelion.rs:114](../../crates/p2p/src/dandelion.rs#L114) |
 | [p2p::message::PROTOCOL_VERSION](../../crates/p2p/src/message.rs#L15) | Production | [peer.rs:153](../../crates/p2p/src/peer.rs#L153) |
 | [p2p::message::MAX_MESSAGE_LEN](../../crates/p2p/src/message.rs#L17) | Production | [message.rs:326](../../crates/p2p/src/message.rs#L326) |
 | [p2p::message::MAX_INVENTORY](../../crates/p2p/src/message.rs#L19) | Production | [message.rs:337](../../crates/p2p/src/message.rs#L337) |
@@ -298,7 +294,7 @@ tag from its hash domain, and aliases for the Poseidon parameters.
 | [wallet::tree::SHARD_HEIGHT](../../crates/wallet/src/tree.rs#L51) | Production | [tree.rs:132](../../crates/wallet/src/tree.rs#L132) |
 | [wallet::tree::MAX_CHECKPOINTS](../../crates/wallet/src/tree.rs#L54) | Production | [tree.rs:141](../../crates/wallet/src/tree.rs#L141) |
 
-### runtime (30)
+### runtime (35)
 
 | Declaration | Status | Representative consumer / test evidence |
 | --- | --- | --- |
@@ -317,6 +313,11 @@ tag from its hash domain, and aliases for the Poseidon parameters.
 | [runtime::config::DEFAULT_MAX_INBOUND](../../crates/runtime/src/config.rs#L19) | Production | [cli.rs:198](../../crates/runtime/src/cli.rs#L198) |
 | [runtime::config::DEFAULT_P2P_PORT](../../crates/runtime/src/config.rs#L22) | Production | [cli.rs:153](../../crates/runtime/src/cli.rs#L153) |
 | [runtime::config::Network::ALL](../../crates/runtime/src/config.rs#L35) | Production | [config.rs:59](../../crates/runtime/src/config.rs#L59) |
+| [runtime::dandelion::EPOCH_SECONDS](../../crates/runtime/src/dandelion.rs#L17) | Production | [dandelion.rs:79](../../crates/runtime/src/dandelion.rs#L79) |
+| [runtime::dandelion::FLUFF_PERCENT](../../crates/runtime/src/dandelion.rs#L19) | Production | [dandelion.rs:154](../../crates/runtime/src/dandelion.rs#L154) |
+| [runtime::dandelion::EMBARGO_MIN](../../crates/runtime/src/dandelion.rs#L21) | Production | [dandelion.rs:172](../../crates/runtime/src/dandelion.rs#L172) |
+| [runtime::dandelion::EMBARGO_JITTER](../../crates/runtime/src/dandelion.rs#L23) | Production | [dandelion.rs:173](../../crates/runtime/src/dandelion.rs#L173) |
+| [runtime::dandelion::MAX_EMBARGOES](../../crates/runtime/src/dandelion.rs#L25) | Production | [dandelion.rs:168](../../crates/runtime/src/dandelion.rs#L168) |
 | [runtime::discovery::EXCHANGE_SECONDS](../../crates/runtime/src/discovery.rs#L7) | Production | [node.rs:3782](../../crates/runtime/src/node.rs#L3782) |
 | [runtime::discovery::SAMPLE_SIZE](../../crates/runtime/src/discovery.rs#L9) | Production | [discovery.rs:13](../../crates/runtime/src/discovery.rs#L13) |
 | [runtime::discovery::REPLY_SECONDS](../../crates/runtime/src/discovery.rs#L11) | Production | [node.rs:2011](../../crates/runtime/src/node.rs#L2011) |

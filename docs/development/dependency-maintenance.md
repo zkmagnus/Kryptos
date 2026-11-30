@@ -7,23 +7,28 @@ No advisory is ignored and the CI audit still denies warnings.
 
 ## Source layout
 
-Registry packages live in the sibling repository at `../dependency/registry/`.
-The RandomX path patch lives at
-`../dependency/patches/randomx-bindings-sys/`. Keep both groups when updating the
-independent dependency repository. Kryptos records the
-reviewed source commit in `DEPENDENCY_REV`; run
-`python3 scripts/setup_dependencies.py --check` from the Kryptos root to verify
-the prepared snapshot offline. The setup script normalizes older flat snapshots
-by relocating intact package directories, then applies the application-owned
-Halo2 source overlay described below. Publish a new dependency commit before
-updating the root pin to that revision.
+Normal Cargo builds and routine CI use the checked-in `vendor/registry/`
+packages and `vendor/patches/randomx-bindings-sys/` path patch. Commit reviewed
+changes to those sources, package checksums, licenses, inventory, manifests, and
+`Cargo.lock` together in Kryptos. A normal build does not prepare another
+repository; see [BUILD.md](../../BUILD.md).
+
+Upstream source maintenance and the isolated Halo2 baseline/overlay comparison
+use a separate checkout at `../dependency/`, with registry packages under
+`registry/` and the RandomX path patch under `patches/randomx-bindings-sys/`.
+`DEPENDENCY_REV` records that checkout's reviewed source commit.
+`python3 scripts/setup_dependencies.py` prepares it; `--check` verifies it
+offline, including the application-owned overlay described below. The script
+can normalize older flat snapshots by relocating intact package directories.
+It does not refresh Kryptos's checked-in vendor tree. Publish a new upstream
+snapshot before advancing the root pin, then review any imported vendor changes.
 
 ### Supplementary registry packages
 
 The P2P session layer adds eleven registry packages beyond the base dependency
 snapshot. Wallet encryption adds Argon2, Blake2, rpassword and rtoolbox, pinned in
-`patches/wallet-encryption-dependencies.json`. `patches/mlkem-tls-dependencies.json` pins their exact official crate
-archive SHA-256 values, which must also match `Cargo.lock`. Normal setup downloads
+`patches/wallet-encryption-dependencies.json`. `patches/tls-dependencies.json` pins their exact official crate
+archive SHA-256 values, which must also match `Cargo.lock`. Maintenance setup downloads
 only missing archives from crates.io, verifies each hash, safely extracts regular
 files/directories and generates Cargo vendor checksum metadata. Existing package
 sources are preserved. This supplement works with either supported snapshot
@@ -40,7 +45,7 @@ downloaded again.
 ### Halo2 borrowed-evaluator overlay
 
 The application keeps `patches/halo2-proofs-borrowed-evaluator.patch` and its JSON
-metadata in its own repository. Normal setup applies this overlay
+metadata in its own repository. Maintenance setup applies this overlay
 to the pinned `halo2_proofs 0.3.5` registry package, including its Cargo vendor
 file checksums. `Cargo.lock` and `DEPENDENCY_REV` continue to identify the base
 dependency snapshot; the checked application patch supplies the reviewed source
@@ -92,7 +97,8 @@ have been removed from the active dependency graph, and the unused
 `dependency/tokio-socks` directory has been deleted.
 
 The Arti packages, `futures-util`, `fs-mistrust` and `safelog` use permissive
-`MIT OR Apache-2.0` licenses. The resolved workspace graph contains 589 packages including ten workspace crates.
+`MIT OR Apache-2.0` licenses. The resolved workspace graph contains 589 packages
+including eight workspace crates.
 It also includes `option-ext` under
 MPL-2.0 and other documented upstream license expressions. `r-efi` offers
 `MIT OR Apache-2.0 OR LGPL-2.1-or-later`; this alternative license expression must
@@ -263,6 +269,7 @@ The [vendor usage audit](../reports/vendor-usage-audit.md) identified 15 unused 
 directories by exact package identity, including obsolete versions. The authorized
 cleanup removed those directories (38.49 MiB of logical file bytes), retaining
 579 active vendor packages, platform-specific dependencies and local patches.
-Locked offline all-features resolution still contains 589 packages, including the
-ten workspace crates, with an unchanged dependency graph. The excluded fuzz
-workspace still requires a separate `libfuzzer-sys` vendoring step.
+At the time of that cleanup, locked offline all-features resolution contained
+589 packages, including ten workspace crates, with an unchanged dependency graph.
+The excluded fuzz workspace still requires a separate `libfuzzer-sys` vendoring
+step.

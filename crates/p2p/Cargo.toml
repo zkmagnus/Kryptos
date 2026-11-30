@@ -1,6 +1,6 @@
 [package]
 name = "p2p"
-description = "Tor-only wire protocol, transport, peer management, sync and Dandelion++ relay"
+description = "Tor-only wire protocol, transport, peer management and sync"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

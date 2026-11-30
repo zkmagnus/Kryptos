@@ -1,9 +1,9 @@
-//! Value commitments and capsule commitments.
+//! Value commitments and note commitments.
 //!
 //! Value commitments are Pedersen commitments over the generators in
 //! [`crate::curve::Generator`]; they are additively homomorphic, which is
 //! what lets a verifier check that inputs balance outputs without seeing
-//! any amount. Capsule commitments are Poseidon hashes with a random trapdoor,
+//! any amount. Note commitments are Poseidon hashes with a random trapdoor,
 //! which the circuit can recompute cheaply.
 
 use core::ops::{Add, Neg, Sub};
@@ -16,7 +16,7 @@ use zeroize::{Zeroize, ZeroizeOnDrop};
 
 use crate::curve::{pedersen, Generator};
 use crate::encoding::{base_from_bytes, base_to_bytes, point_from_bytes, point_to_bytes, Encoded};
-use crate::poseidon::capsule_commitment;
+use crate::poseidon::note_commitment;
 use crate::secret::{SecretBase, SecretScalar};
 use crate::Result;
 
@@ -158,11 +158,11 @@ fn signed_to_scalar(value: i64) -> pallas::Scalar {
     }
 }
 
-/// `rcm`: the blinding factor of a capsule commitment.
+/// `rcm`: the blinding factor of a note commitment.
 #[derive(Clone, Debug, Zeroize, ZeroizeOnDrop)]
-pub struct CapsuleCommitTrapdoor(SecretBase);
+pub struct NoteCommitTrapdoor(SecretBase);
 
-impl CapsuleCommitTrapdoor {
+impl NoteCommitTrapdoor {
     /// Wraps a base field element.
     pub fn from_base(value: pallas::Base) -> Self {
         Self(SecretBase::new(value))
@@ -179,9 +179,9 @@ impl CapsuleCommitTrapdoor {
     }
 }
 
-/// The public fields of a capsule, borrowed for commitment.
+/// The public fields of a note, borrowed for commitment.
 #[derive(Clone, Copy, Debug)]
-pub struct CapsuleCommitInputs<'a> {
+pub struct NoteCommitInputs<'a> {
     /// The diversified base of the recipient.
     pub g_d: &'a pallas::Point,
     /// The transmission key of the recipient.
@@ -194,16 +194,16 @@ pub struct CapsuleCommitInputs<'a> {
     pub psi: &'a pallas::Base,
 }
 
-/// `cm`: a hiding, binding Poseidon commitment to the contents of a capsule.
+/// `cm`: a hiding, binding Poseidon commitment to the contents of a note.
 ///
 /// It is a base field element, so it is also directly the tree leaf.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct CapsuleCommitment(pallas::Base);
+pub struct NoteCommitment(pallas::Base);
 
-impl CapsuleCommitment {
+impl NoteCommitment {
     /// Commits to `inputs` with blinding `rcm`.
-    pub fn commit(inputs: &CapsuleCommitInputs<'_>, rcm: &CapsuleCommitTrapdoor) -> Self {
-        Self(capsule_commitment(
+    pub fn commit(inputs: &NoteCommitInputs<'_>, rcm: &NoteCommitTrapdoor) -> Self {
+        Self(note_commitment(
             inputs.g_d,
             inputs.pk_d,
             inputs.value,
@@ -332,8 +332,8 @@ mod tests {
         p: &'a pallas::Point,
         value: u64,
         rho: &'a pallas::Base,
-    ) -> CapsuleCommitInputs<'a> {
-        CapsuleCommitInputs {
+    ) -> NoteCommitInputs<'a> {
+        NoteCommitInputs {
             g_d: g,
             pk_d: p,
             value,
@@ -343,7 +343,7 @@ mod tests {
     }
 
     #[test]
-    fn capsule_commitment_is_hiding_and_binding() {
+    fn note_commitment_is_hiding_and_binding() {
         let mut rng = rng(6);
         let (g, p) = (
             pallas::Point::random(&mut rng),
@@ -351,47 +351,44 @@ mod tests {
         );
         let rho = pallas::Base::random(&mut rng);
         let (r1, r2) = (
-            CapsuleCommitTrapdoor::random(&mut rng),
-            CapsuleCommitTrapdoor::random(&mut rng),
+            NoteCommitTrapdoor::random(&mut rng),
+            NoteCommitTrapdoor::random(&mut rng),
         );
-        let base = CapsuleCommitment::commit(&inputs(&g, &p, 1, &rho), &r1);
-        assert_eq!(
-            base,
-            CapsuleCommitment::commit(&inputs(&g, &p, 1, &rho), &r1)
-        );
+        let base = NoteCommitment::commit(&inputs(&g, &p, 1, &rho), &r1);
+        assert_eq!(base, NoteCommitment::commit(&inputs(&g, &p, 1, &rho), &r1));
         assert_ne!(
             base,
-            CapsuleCommitment::commit(&inputs(&g, &p, 1, &rho), &r2),
+            NoteCommitment::commit(&inputs(&g, &p, 1, &rho), &r2),
             "same fields, other rcm"
         );
         assert_ne!(
             base,
-            CapsuleCommitment::commit(&inputs(&g, &p, 2, &rho), &r1),
+            NoteCommitment::commit(&inputs(&g, &p, 2, &rho), &r1),
             "other value, same rcm"
         );
         assert_ne!(
             base,
-            CapsuleCommitment::commit(&inputs(&p, &g, 1, &rho), &r1),
+            NoteCommitment::commit(&inputs(&p, &g, 1, &rho), &r1),
             "keys swapped"
         );
     }
 
     #[test]
-    fn capsule_commitment_roundtrips_bytes() {
+    fn note_commitment_roundtrips_bytes() {
         let mut rng = rng(7);
         let (g, p) = (
             pallas::Point::random(&mut rng),
             pallas::Point::random(&mut rng),
         );
         let rho = pallas::Base::random(&mut rng);
-        let cm = CapsuleCommitment::commit(
+        let cm = NoteCommitment::commit(
             &inputs(&g, &p, 3, &rho),
-            &CapsuleCommitTrapdoor::random(&mut rng),
+            &NoteCommitTrapdoor::random(&mut rng),
         );
-        assert_eq!(CapsuleCommitment::from_bytes(&cm.to_bytes()), Ok(cm));
-        assert!(CapsuleCommitment::from_bytes(&[0xFF; 32]).is_err());
+        assert_eq!(NoteCommitment::from_bytes(&cm.to_bytes()), Ok(cm));
+        assert!(NoteCommitment::from_bytes(&[0xFF; 32]).is_err());
         assert_eq!(
-            CapsuleCommitTrapdoor::from_base(pallas::Base::ONE).expose(),
+            NoteCommitTrapdoor::from_base(pallas::Base::ONE).expose(),
             pallas::Base::ONE
         );
     }

@@ -3,9 +3,9 @@
 //!
 //! - [`amount`]: bounded monetary values and signed sums.
 //! - [`address`]: diversified payment addresses and their encodings.
-//! - [`capsule`]: capsules, their commitments and their nullifiers.
+//! - [`note`]: notes, their commitments and their nullifiers.
 //! - [`nullifier`]: the nullifier newtype.
-//! - [`encryption`]: capsule plaintext layout, encryption and trial decryption.
+//! - [`encryption`]: note plaintext layout, encryption and trial decryption.
 //! - [`bytes`]: reader and writer helpers for canonical encodings.
 //! - [`consensus`]: action classes, state accounting and size limits.
 //! - [`action`]: one spend plus one output, the unit of a transaction.
@@ -32,7 +32,6 @@ pub mod block;
 pub mod body_tree;
 pub mod builder;
 pub mod bytes;
-pub mod capsule;
 pub mod compact;
 pub mod consensus;
 pub mod encryption;
@@ -40,6 +39,7 @@ mod error;
 pub mod fee;
 pub mod header_tree;
 pub mod history;
+pub mod note;
 pub mod nullifier;
 pub mod state;
 pub mod transaction;

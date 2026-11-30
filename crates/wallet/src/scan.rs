@@ -1,11 +1,11 @@
-//! Trial decryption of one block into owned capsules.
+//! Trial decryption of one block into owned notes.
 
 use protocol::amount::RawCoin;
 use protocol::block::Block;
 use protocol::bytes::{Encodable, Reader, Writer};
-use protocol::capsule::{Capsule, RandomSeed, Rho};
 use protocol::compact::CompactBlock;
-use protocol::encryption::MaskedCapsule;
+use protocol::encryption::MaskedNote;
+use protocol::note::{Note, RandomSeed, Rho};
 use protocol::nullifier::Nullifier;
 use protocol::transaction::{Transaction, TxId};
 use subtle::{Choice, ConstantTimeEq};
@@ -13,11 +13,11 @@ use subtle::{Choice, ConstantTimeEq};
 use crate::keys::{ScanKeys, WalletKeys};
 use crate::Result;
 
-/// A capsule the wallet owns.
+/// A note the wallet owns.
 #[derive(Clone, Debug)]
-pub struct OwnedCapsule {
-    /// The capsule.
-    pub capsule: Capsule,
+pub struct OwnedNote {
+    /// The note.
+    pub note: Note,
     /// Its position in the commitment tree.
     pub position: u64,
     /// The nullifier spending it reveals.
@@ -30,14 +30,14 @@ pub struct OwnedCapsule {
     pub txid: Option<TxId>,
     /// The transaction that spent it, once seen in a full scan.
     pub spent_by: Option<TxId>,
-    /// Whether the stored payment used the old shared ML-KEM address key.
+    /// Whether the stored payment used the old shared encryption address key.
     /// Decoding this flag does not enable scanning or restoring that scheme.
     pub legacy_address: bool,
 }
 
-impl Encodable for OwnedCapsule {
+impl Encodable for OwnedNote {
     fn write(&self, w: &mut Writer) {
-        self.capsule.write(w);
+        self.note.write(w);
         w.put_u64_le(self.position);
         self.nullifier.write(w);
         w.put(&self.height.to_le_bytes());
@@ -55,7 +55,7 @@ impl Encodable for OwnedCapsule {
     }
 
     fn read(r: &mut Reader<'_>) -> protocol::Result<Self> {
-        let capsule = Capsule::read(r)?;
+        let note = Note::read(r)?;
         let position = r.take_u64_le()?;
         let nullifier = Nullifier::read(r)?;
         let height = u32::from_le_bytes(r.take_array()?);
@@ -74,11 +74,11 @@ impl Encodable for OwnedCapsule {
             _ => match r.take_u8()? {
                 0 => true,
                 1 => false,
-                _ => return Err(protocol::Error::Malformed("capsule address scheme")),
+                _ => return Err(protocol::Error::Malformed("note address scheme")),
             },
         };
         Ok(Self {
-            capsule,
+            note,
             position,
             nullifier,
             height,
@@ -115,8 +115,8 @@ fn read_txid(r: &mut Reader<'_>) -> protocol::Result<Option<TxId>> {
 pub struct BlockScan {
     /// Every commitment in the block, in transaction order.
     pub leaves: Vec<crypto::pallas::Base>,
-    /// Capsules the wallet owns, with positions relative to `first_position`.
-    pub found: Vec<OwnedCapsule>,
+    /// Notes the wallet owns, with positions relative to `first_position`.
+    pub found: Vec<OwnedNote>,
     /// Every nullifier the block spent, with the spending transaction
     /// when the scan knew it.
     pub spent: Vec<(Nullifier, Option<TxId>)>,
@@ -124,14 +124,14 @@ pub struct BlockScan {
 
 /// A prevalidated fallback for masked selection when no candidate matches.
 struct StandIn {
-    capsule: Capsule,
+    note: Note,
 }
 
 impl StandIn {
     fn new(keys: &WalletKeys) -> Result<Self> {
         let address = keys.default_address()?;
         Ok(Self {
-            capsule: Capsule::new(
+            note: Note::new(
                 *address.diversifier(),
                 *address.pk_d(),
                 RawCoin::ZERO,
@@ -146,14 +146,14 @@ impl StandIn {
 /// Materializing the owned-only result is a separate, explicitly variable-work
 /// release phase after all candidate trials for the block have completed.
 struct DetectionSlot {
-    capsule: OwnedCapsule,
+    note: OwnedNote,
     keep: Choice,
 }
 
-fn release_owned(slots: Vec<DetectionSlot>) -> Vec<OwnedCapsule> {
+fn release_owned(slots: Vec<DetectionSlot>) -> Vec<OwnedNote> {
     slots
         .into_iter()
-        .filter_map(|slot| bool::from(slot.keep).then_some(slot.capsule))
+        .filter_map(|slot| bool::from(slot.keep).then_some(slot.note))
         .collect()
 }
 
@@ -165,7 +165,7 @@ fn release_owned(slots: Vec<DetectionSlot>) -> Vec<OwnedCapsule> {
 /// foreign notes. Network fetch timing must still be isolated from scanning.
 ///
 /// # Errors
-/// Fails if a decrypted capsule cannot derive its nullifier.
+/// Fails if a decrypted note cannot derive its nullifier.
 /// This convenience wrapper scans the default address. Use [`scan_block_with_keys`] for other new address indices.
 pub fn scan_block(
     keys: &WalletKeys,
@@ -182,7 +182,7 @@ pub fn scan_block(
 /// selection; owned-only allocation is deferred until detection is complete.
 ///
 /// # Errors
-/// Rejects a context for another wallet and propagates capsule/nullifier errors.
+/// Rejects a context for another wallet and propagates note/nullifier errors.
 pub fn scan_block_with_keys(
     keys: &WalletKeys,
     scan_keys: &ScanKeys,
@@ -206,7 +206,7 @@ pub fn scan_block_with_keys(
         );
     }
     let stand_in = StandIn::new(keys)?;
-    let fallback = MaskedCapsule::new_fallback(stand_in.capsule.clone());
+    let fallback = MaskedNote::new_fallback(stand_in.note.clone());
     for tx in tree {
         let txid = tx.txid();
         for action in tx.actions() {
@@ -217,19 +217,14 @@ pub fn scan_block_with_keys(
             let rho = Rho::from_nullifier(body.nullifier())?;
             let trial =
                 scan_keys.trial_decrypt(block.header().height, &fallback, |ivk, receiver_key| {
-                    ivk.trial_decrypt_capsule(
-                        receiver_key,
-                        body.encrypted_capsule(),
-                        rho,
-                        body.cmx(),
-                    )
+                    ivk.trial_decrypt_note(receiver_key, body.encrypted_note(), rho, body.cmx())
                 });
             let nullifier = std::hint::black_box(trial.nullifier(keys.nullifier_key()));
-            let (capsule, valid) = trial.into_parts();
-            let keep = valid & !capsule.value().raw().ct_eq(&0);
+            let (note, valid) = trial.into_parts();
+            let keep = valid & !note.value().raw().ct_eq(&0);
             slots.push(DetectionSlot {
-                capsule: OwnedCapsule {
-                    capsule,
+                note: OwnedNote {
+                    note,
                     position,
                     nullifier,
                     height: block.header().height,
@@ -248,14 +243,14 @@ pub fn scan_block_with_keys(
     Ok(scan)
 }
 
-/// Detects owned capsules in one compact block. Produces the same leaves as
-/// [`scan_block`] and the same owned capsules, without transaction identifiers,
+/// Detects owned notes in one compact block. Produces the same leaves as
+/// [`scan_block`] and the same owned notes, without transaction identifiers,
 /// since a compact block omits them. Its spent nullifiers are those
 /// of its block-order actions. It includes the coinbase, which differs only
-/// in dummy spends that never match a wallet capsule.
+/// in dummy spends that never match a wallet note.
 ///
 /// # Errors
-/// Fails if a detected capsule cannot derive its nullifier.
+/// Fails if a detected note cannot derive its nullifier.
 /// This convenience wrapper scans the default address. Use [`scan_compact_block_with_keys`] for other new indices.
 pub fn scan_compact_block(
     keys: &WalletKeys,
@@ -271,7 +266,7 @@ pub fn scan_compact_block(
 /// result materialization is deferred until detection of the block is complete.
 ///
 /// # Errors
-/// Rejects a context for another wallet and propagates capsule/nullifier errors.
+/// Rejects a context for another wallet and propagates note/nullifier errors.
 pub fn scan_compact_block_with_keys(
     keys: &WalletKeys,
     scan_keys: &ScanKeys,
@@ -284,7 +279,7 @@ pub fn scan_compact_block_with_keys(
     scan.leaves = Vec::with_capacity(block.actions.len());
     scan.spent = Vec::with_capacity(block.actions.len());
     let stand_in = StandIn::new(keys)?;
-    let fallback = MaskedCapsule::new_fallback(stand_in.capsule.clone());
+    let fallback = MaskedNote::new_fallback(stand_in.note.clone());
     for action in &block.actions {
         let position =
             first_position.saturating_add(u64::try_from(scan.leaves.len()).unwrap_or(u64::MAX));
@@ -292,20 +287,20 @@ pub fn scan_compact_block_with_keys(
         scan.spent.push((action.nullifier, None));
         let rho = Rho::from_nullifier(&action.nullifier)?;
         let trial = scan_keys.trial_decrypt(block.height, &fallback, |ivk, receiver_key| {
-            ivk.trial_detect_capsule(
+            ivk.trial_detect_note(
                 receiver_key,
-                &action.kem_ciphertext,
+                &action.encryption_ciphertext,
                 &action.enc_lead,
                 rho,
                 &action.cmx,
             )
         });
         let nullifier = std::hint::black_box(trial.nullifier(keys.nullifier_key()));
-        let (capsule, valid) = trial.into_parts();
-        let keep = valid & !capsule.value().raw().ct_eq(&0);
+        let (note, valid) = trial.into_parts();
+        let keep = valid & !note.value().raw().ct_eq(&0);
         slots.push(DetectionSlot {
-            capsule: OwnedCapsule {
-                capsule,
+            note: OwnedNote {
+                note,
                 position,
                 nullifier,
                 height: block.height,
@@ -340,7 +335,7 @@ mod tests {
         use protocol::action::ActionBody;
         use protocol::block::{empty_header, BlockHash};
         use protocol::compact::CompactAction;
-        use protocol::encryption::{encrypt_capsule, COMPACT_CAPSULE_LEAD};
+        use protocol::encryption::{encrypt_note, COMPACT_NOTE_LEAD};
         use protocol::transaction::Anchor;
 
         let mut rng = ChaCha20Rng::seed_from_u64(70);
@@ -352,14 +347,14 @@ mod tests {
             hash: BlockHash::ZERO,
             actions: Vec::new(),
         };
-        let mut expected_capsule = None;
+        let mut expected_note = None;
         for (index, (recipient, value)) in [(&keys, 42), (&foreign, 43), (&keys, 0), (&keys, 44)]
             .into_iter()
             .enumerate()
         {
             let address = recipient.default_address().unwrap();
             let nf = Nullifier::from_base(&crypto::pallas::Base::from(index as u64 + 1));
-            let capsule = Capsule::new(
+            let note = Note::new(
                 *address.diversifier(),
                 *address.pk_d(),
                 RawCoin::from_raw(value).unwrap(),
@@ -367,9 +362,9 @@ mod tests {
                 RandomSeed::random(&mut rng),
             )
             .unwrap();
-            let cmx = capsule.commitment();
+            let cmx = note.commitment();
             let cv = ValueCommitment::commit(0, &ValueCommitTrapdoor::random(&mut rng));
-            let encrypted = encrypt_capsule(&capsule, address.kem_key(), &mut rng).unwrap();
+            let encrypted = encrypt_note(&note, address.encryption_key(), &mut rng).unwrap();
             let rk = RandomizedSigningKey::new(
                 &SpendAuthorizingKey::derive(keys.spending_key().unwrap()).unwrap(),
                 &SpendAuthRandomizer::random(&mut rng),
@@ -383,12 +378,12 @@ mod tests {
             } else {
                 nf
             };
-            let mut lead = [0; COMPACT_CAPSULE_LEAD];
-            lead.copy_from_slice(&encrypted.enc_ciphertext()[..COMPACT_CAPSULE_LEAD]);
+            let mut lead = [0; COMPACT_NOTE_LEAD];
+            lead.copy_from_slice(&encrypted.enc_ciphertext()[..COMPACT_NOTE_LEAD]);
             compact.actions.push(CompactAction {
                 nullifier: action_nf,
                 cmx,
-                kem_ciphertext: encrypted.kem_ciphertext().clone(),
+                encryption_ciphertext: encrypted.encryption_ciphertext().clone(),
                 enc_lead: lead,
             });
             actions.push(
@@ -396,7 +391,7 @@ mod tests {
                     .sign(SpendAuthSignature::from_bytes([0; 64])),
             );
             if index == 0 {
-                expected_capsule = Some(capsule);
+                expected_note = Some(note);
             }
         }
         let tx = Transaction::new(
@@ -425,11 +420,11 @@ mod tests {
             assert_eq!(scan.found.len(), 1);
             let found = &scan.found[0];
             assert_eq!(found.position, 20);
-            assert_eq!(found.capsule.value().raw(), 42);
+            assert_eq!(found.note.value().raw(), 42);
             assert!(!found.legacy_address);
             assert_eq!(
                 found.nullifier,
-                expected_capsule
+                expected_note
                     .as_ref()
                     .unwrap()
                     .nullifier(keys.nullifier_key())
@@ -440,12 +435,12 @@ mod tests {
     }
 
     #[test]
-    fn owned_capsule_rows_preserve_the_address_scheme_and_read_legacy_rows() {
+    fn owned_note_rows_preserve_the_address_scheme_and_read_legacy_rows() {
         let keys = WalletKeys::from_spending_key(SpendingKey::from_bytes([91; 32])).unwrap();
-        let capsule = StandIn::new(&keys).unwrap().capsule;
-        let mut row = OwnedCapsule {
-            nullifier: capsule.nullifier(keys.nullifier_key()),
-            capsule,
+        let note = StandIn::new(&keys).unwrap().note;
+        let mut row = OwnedNote {
+            nullifier: note.nullifier(keys.nullifier_key()),
+            note,
             position: 10,
             height: 3,
             spent_at: Some(4),
@@ -454,27 +449,23 @@ mod tests {
             legacy_address: false,
         };
         let encoded = row.to_vec();
-        let decoded = OwnedCapsule::from_slice(&encoded).unwrap();
+        let decoded = OwnedNote::from_slice(&encoded).unwrap();
         assert!(!decoded.legacy_address);
         assert_eq!(decoded.to_vec(), encoded);
 
         let legacy_bytes = &encoded[..encoded.len() - 1];
-        let legacy = OwnedCapsule::from_slice(legacy_bytes).unwrap();
+        let legacy = OwnedNote::from_slice(legacy_bytes).unwrap();
         assert!(legacy.legacy_address);
         row.legacy_address = true;
         assert_eq!(legacy.to_vec(), row.to_vec());
-        assert!(
-            OwnedCapsule::from_slice(&row.to_vec())
-                .unwrap()
-                .legacy_address
-        );
+        assert!(OwnedNote::from_slice(&row.to_vec()).unwrap().legacy_address);
 
         let mut unknown = legacy_bytes.to_vec();
         unknown.push(2);
-        assert!(OwnedCapsule::from_slice(&unknown).is_err());
+        assert!(OwnedNote::from_slice(&unknown).is_err());
         let mut trailing = encoded;
         trailing.push(0);
-        assert!(OwnedCapsule::from_slice(&trailing).is_err());
+        assert!(OwnedNote::from_slice(&trailing).is_err());
     }
 
     #[test]
@@ -483,13 +474,13 @@ mod tests {
             WalletKeys::from_spending_key(SpendingKey::random(&mut ChaCha20Rng::seed_from_u64(1)))
                 .unwrap();
         let stand_in = StandIn::new(&keys).unwrap();
-        let trial = protocol::encryption::MaskedCapsule::new_fallback(stand_in.capsule.clone());
+        let trial = protocol::encryption::MaskedNote::new_fallback(stand_in.note.clone());
         assert_eq!(
             trial.nullifier(keys.nullifier_key()),
-            stand_in.capsule.nullifier(keys.nullifier_key())
+            stand_in.note.nullifier(keys.nullifier_key())
         );
         let (_, valid) = trial.into_parts();
         assert!(!bool::from(valid));
-        assert_eq!(stand_in.capsule.value().raw(), 0);
+        assert_eq!(stand_in.note.value().raw(), 0);
     }
 }

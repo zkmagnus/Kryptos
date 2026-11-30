@@ -16,7 +16,7 @@ use chain::params::{ChainParams, Upgrade};
 use chain::snapshot::{verify_snapshot, SnapshotPayload};
 use chain::target::{ChainWork, Target};
 use chain::Error;
-use common::{proving_key, spend_first_capsule_for, spend_first_capsule_with_fee, Harness, Wallet};
+use common::{proving_key, spend_first_note_for, spend_first_note_with_fee, Harness, Wallet};
 use protocol::amount::RawCoin;
 use protocol::block::{empty_header, Block, PowSolution};
 use protocol::builder::{Builder, OutputInfo, SpendInfo};
@@ -60,15 +60,15 @@ fn coinbase_rho_cannot_be_reused_within_or_across_blocks() {
 
     // Coinbase outputs use the same rho = action nullifier relation as
     // transfers. Their dummy-spend nullifiers are recorded even though the
-    // transaction creates value rather than consuming an existing capsule.
+    // transaction creates value rather than consuming an existing note.
     for nullifier in coinbase.nullifiers() {
         assert!(h.chain.store().contains_nullifier(nullifier).unwrap());
     }
-    assert_eq!(h.miner.capsules.len(), 1);
-    for (capsule, _) in &h.miner.capsules {
+    assert_eq!(h.miner.notes.len(), 1);
+    for (note, _) in &h.miner.notes {
         assert!(coinbase
             .nullifiers()
-            .any(|nullifier| capsule.rho().to_bytes() == nullifier.to_bytes()));
+            .any(|nullifier| note.rho().to_bytes() == nullifier.to_bytes()));
     }
 
     let parent = h.tip_header();
@@ -104,7 +104,7 @@ fn coinbase_rho_cannot_be_reused_within_or_across_blocks() {
 #[test]
 fn mining_extends_the_chain_and_pays_the_miner() {
     let mut h = Harness::new(1);
-    assert_eq!(h.miner.tree.len(), 0, "genesis has no allocated capsules");
+    assert_eq!(h.miner.tree.len(), 0, "genesis has no allocated notes");
     let mut work = h.chain.tip_chainwork().unwrap();
     assert_eq!(work, ChainWork::ZERO, "genesis is an unmined anchor");
     for height in 1..=3u32 {
@@ -149,7 +149,7 @@ fn public_fee_is_encoded_and_paid_into_the_coinbase() {
         .unwrap()
         .raw();
     let spending_wallet = h.miner.clone_for_test(0);
-    let tx = spend_first_capsule_with_fee(&mut h, &spending_wallet, &recipient.address, 1_000, fee);
+    let tx = spend_first_note_with_fee(&mut h, &spending_wallet, &recipient.address, 1_000, fee);
     assert_eq!(tx.fee().raw(), fee);
 
     let decoded_tx = Transaction::from_slice(&tx.to_vec()).unwrap();
@@ -164,11 +164,7 @@ fn public_fee_is_encoded_and_paid_into_the_coinbase() {
     let reward = protocol::consensus::subsidy(decoded_block.header().height)
         .checked_add(RawCoin::from_raw(fee).unwrap())
         .unwrap();
-    assert!(h
-        .miner
-        .capsules
-        .iter()
-        .any(|(capsule, _)| capsule.value() == reward));
+    assert!(h.miner.notes.iter().any(|(note, _)| note.value() == reward));
 }
 
 #[test]
@@ -200,12 +196,12 @@ fn tail_fees_replace_subsidy_and_reject_legacy_additive_coinbases() {
             Vec::new()
         } else {
             assert!(fee > Transaction::default_fee_for_actions(2).unwrap());
-            let (capsule, position) = funded.capsules[0].clone();
-            let value = capsule.value().checked_sub(fee).unwrap();
+            let (note, position) = funded.notes[0].clone();
+            let value = note.value().checked_sub(fee).unwrap();
             let path = funded.tree.path(position).unwrap();
             let mut builder = Builder::new(parent.commitment_root);
             builder
-                .add_spend(SpendInfo::new(funded.sk.clone(), capsule, path))
+                .add_spend(SpendInfo::new(funded.sk.clone(), note, path))
                 .unwrap();
             builder
                 .add_output(OutputInfo::new(funded.address.clone(), value))
@@ -282,7 +278,7 @@ fn block_rejects_transfer_below_the_minimum_fee_before_signatures() {
         .unwrap()
         .raw();
     let spending_wallet = h.miner.clone_for_test(0);
-    let tx = spend_first_capsule_with_fee(&mut h, &spending_wallet, &recipient.address, 1_000, fee);
+    let tx = spend_first_note_with_fee(&mut h, &spending_wallet, &recipient.address, 1_000, fee);
     let mut bytes = tx.to_vec();
     let fee_offset = 1 + 1 + 32;
     bytes[fee_offset..fee_offset + 8].copy_from_slice(&(fee - 1).to_le_bytes());
@@ -301,16 +297,16 @@ fn a_coinbase_output_can_be_spent_once() {
     let mut h = Harness::new(2);
     h.extend(Vec::new());
     h.extend(Vec::new());
-    let (capsule, position) = h.miner.capsules[0].clone();
+    let (note, position) = h.miner.notes[0].clone();
     let path = h.miner.tree.path(position).unwrap();
     let parent = h.tip_header();
 
     let mut rng = ChaCha20Rng::seed_from_u64(99);
     let recipient = Wallet::new(&mut rng);
     let fee = Transaction::default_fee_for_actions(2).unwrap();
-    let pay = capsule.value().raw() - fee.raw();
+    let pay = note.value().raw() - fee.raw();
     let mut b = Builder::new(parent.commitment_root);
-    b.add_spend(SpendInfo::new(h.miner.sk.clone(), capsule, path))
+    b.add_spend(SpendInfo::new(h.miner.sk.clone(), note, path))
         .unwrap();
     b.add_output(OutputInfo::new(
         recipient.address,
@@ -618,7 +614,7 @@ fn boundary_reorg_retains_anchors_needed_before_the_fork() {
     let spender = h.miner.clone_for_test(0);
     let recipient = Wallet::new(&mut ChaCha20Rng::seed_from_u64(404));
     let branch = h.chain.params().branch_at(3);
-    let transaction = spend_first_capsule_for(&mut h, &spender, &recipient.address, 1_000, branch);
+    let transaction = spend_first_note_for(&mut h, &spender, &recipient.address, 1_000, branch);
     assert_eq!(transaction.anchor(), &old_anchor);
     h.extend(Vec::new());
     let fork = h.tip_header();
@@ -751,7 +747,7 @@ fn an_upgrade_changes_which_signatures_a_block_accepts() {
 
     // A transaction signed for the old branch is refused at height 3.
     let parent = h.tip_header();
-    let stale = spend_first_capsule_for(&mut h, &wallet, &other.address, 1_000, old);
+    let stale = spend_first_note_for(&mut h, &wallet, &other.address, 1_000, old);
     let coinbase = coinbase_for(&mut h, &parent, old);
     let block = block_over(&mut h, &parent, vec![coinbase, stale]);
     assert!(matches!(
@@ -761,7 +757,7 @@ fn an_upgrade_changes_which_signatures_a_block_accepts() {
     assert_eq!(h.chain.tip().unwrap().height, 2);
 
     // The same payment signed for the new branch is accepted.
-    let fresh = spend_first_capsule_for(&mut h, &wallet, &other.address, 1_000, new);
+    let fresh = spend_first_note_for(&mut h, &wallet, &other.address, 1_000, new);
     let block = h.make_block(&parent, vec![fresh]);
     assert_eq!(h.import(&block).unwrap(), Import::Extended);
     assert_eq!(h.chain.params().branch_at(3), new);
@@ -973,11 +969,11 @@ fn a_failed_apply_leaves_no_partial_state() {
     h.extend(Vec::new());
     h.extend(Vec::new());
     let other = Wallet::new(&mut ChaCha20Rng::seed_from_u64(80));
-    // Two transactions spending the same capsule: the store's own duplicate
+    // Two transactions spending the same note: the store's own duplicate
     // check fails mid-transaction, and nothing of the block persists.
     let wallet = h.miner.clone_for_test(0);
-    let a = common::spend_first_capsule(&mut h, &wallet, &other.address, 1_000);
-    let b = common::spend_first_capsule(&mut h, &wallet, &other.address, 2_000);
+    let a = common::spend_first_note(&mut h, &wallet, &other.address, 1_000);
+    let b = common::spend_first_note(&mut h, &wallet, &other.address, 2_000);
     let parent = h.tip_header();
     let block = block_over(&mut h, &parent, vec![a.clone(), b]);
     let tree = h.chain.store().tree().unwrap();
@@ -1032,7 +1028,7 @@ fn a_side_chain_block_repeating_a_transaction_is_not_stored() {
     h.extend(Vec::new());
     let other = Wallet::new(&mut ChaCha20Rng::seed_from_u64(12_000));
     let wallet = h.miner.clone_for_test(0);
-    let tx = common::spend_first_capsule(&mut h, &wallet, &other.address, 1_000);
+    let tx = common::spend_first_note(&mut h, &wallet, &other.address, 1_000);
     let fork_tree = h.chain.store().tree_at(fork.height).unwrap().unwrap();
     let (side, _) = h.make_block_on(&fork, &fork_tree, vec![tx.clone(), tx]);
     assert!(matches!(
@@ -1281,7 +1277,7 @@ fn transactions_are_indexed_by_id_while_in_the_main_chain() {
     h.extend(Vec::new());
     let other = Wallet::new(&mut ChaCha20Rng::seed_from_u64(14_000));
     let wallet = h.miner.clone_for_test(0);
-    let tx = common::spend_first_capsule(&mut h, &wallet, &other.address, 1_000);
+    let tx = common::spend_first_note(&mut h, &wallet, &other.address, 1_000);
     let txid = tx.txid();
     assert_eq!(h.chain.store().transaction_location(&txid).unwrap(), None);
     let block = h.extend(vec![tx.clone()]);

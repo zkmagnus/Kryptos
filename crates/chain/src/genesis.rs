@@ -79,7 +79,7 @@ mod tests {
     }
 
     #[test]
-    fn both_networks_start_without_transactions_or_allocated_capsules() {
+    fn both_networks_start_without_transactions_or_allocated_notes() {
         for params in [ChainParams::mainnet(), ChainParams::test()] {
             let (block, tree) = genesis_with_tree(&params);
             assert_eq!(block.header().commitment_root, tree.root());

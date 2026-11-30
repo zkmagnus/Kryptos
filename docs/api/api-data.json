@@ -458,7 +458,7 @@
     "compact_action_fields_in_wire_order": [
       "nullifier",
       "cmx",
-      "kem_ciphertext",
+      "encryption_ciphertext",
       "enc_lead"
     ],
     "sources": [
@@ -489,7 +489,7 @@
   "shielded_data": {
     "public_api_exposes_recipient_addresses": false,
     "public_api_exposes_transfer_values_as_plaintext": false,
-    "address_activity": "Requires the owning wallet to scan its configured diversified-address range; recipient keys derive from its full viewing key, with ML-KEM used only for payload encryption.",
+    "address_activity": "Requires the owning wallet to scan its configured diversified-address range; recipient keys derive from its full viewing key, with separate Pallas keys used for payload encryption.",
     "source": {
       "file": "README.md"
     }
@@ -696,7 +696,8 @@
     "guide": "wallet-api.md",
     "request_schema": "api-v1.schema.json#/$defs/WalletRequest",
     "transport": "Local stdin/stdout child process; no network listener.",
-    "binary": "kryptos-wallet-api",
+    "binary": "kryptos",
+    "subcommand": "wallet-api",
     "authentication": "Separate wallet-service token, required to differ from the node RPC token.",
     "methods": [
       "address",

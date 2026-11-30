@@ -54,9 +54,8 @@ unit can further limit parallel compile time. These settings are retained until
 runtime and build-time measurements justify changing them. Panic strategy and
 symbol stripping remain at Cargo's defaults.
 
-Run commands from the repository root. The binaries are
-`target/release/kryptos` (node and wallet CLI) and
-`target/release/kryptoscan` (local database scanner).
+Run commands from the repository root. `target/release/kryptos` provides the
+node, wallet, local scanner (`scan`), and wallet API service (`wallet-api`).
 
 ## Test network over embedded Tor
 
@@ -170,11 +169,11 @@ Measure large-block throughput over real Tor before selecting operational limits
 ## Container
 
 The example uses one container with a persistent volume and no published ports.
-Prepare the independent sibling dependency checkout before building; Compose
-passes `../dependency/` as the named `dependency_sources` build context:
+Compose builds directly from this checkout, including `vendor/`, with one
+build context:
 
 ```sh
-python3 scripts/setup_dependencies.py --check
+docker compose config
 docker compose build
 docker compose up
 ```
@@ -203,11 +202,28 @@ the container's UID/GID with private permissions and test access before deployme
 
 Wallet files require a nonempty password. Creation and seed recovery prompt for
 it twice without terminal echo; wallet commands, mining with a wallet, and
-`kryptoscan` prompt once to unlock. Keep the password separately from the wallet:
+`kryptos scan` prompt once to unlock. Keep the password separately from the wallet:
 there is no password reset or conversion of old development wallets. See
 [wallet encryption](../wallet/wallet-encryption.md) for storage and recovery limits.
 JSON backups still contain plaintext secrets; restoring one creates a new
 encrypted wallet with a newly chosen password.
+
+## Scan a local chain database
+
+Stop the node and any other process using the same wallet before scanning local
+databases. Run the scanner through the main binary:
+
+```sh
+./target/release/kryptos scan --network test
+```
+
+By default this reads `kryptos-data/test/chain/chain.redb` and updates
+`kryptos-data/test/wallet.redb` under the current working directory. Both
+databases must already exist. Use `--chain` and `--wallet` to override their
+paths. The command prompts once for the wallet password. `--light` scans compact
+blocks derived from local full blocks; `--verbose` prints each note found.
+Scanning resumes from the wallet's saved progress, including birthday
+checkpoints and reorganization recovery. No RPC endpoint is required.
 
 ## Wallet address rotation
 
@@ -242,7 +258,7 @@ fails. Existing-address scanning continues. Keep the
 highest reserved index, including internal change keys and unused reservations,
 with recovery records. A miner continues using its configured payout address;
 wallet rotation does not rewrite a running node's payout configuration.
-Automatic rotation also increases the number of ML-KEM keys
+Automatic rotation also increases the number of Pallas encryption keys
 tried during scanning. See [address rotation](../wallet/address-rotation.md) for semantics,
 limits and compatibility with historical addresses. The rotation change passed
 157 unique wallet/runtime tests on 2026-11-16, with one performance benchmark
@@ -252,13 +268,12 @@ are separate from the embedded-network migration's workspace test run.
 
 ## Backup and recovery
 
-Current wallets use address wire format 1 (`version(1) || d || pk_d || ek`),
-address scheme marker 1 and backup JSON version 1. These version fields are
+Current wallets use address wire format 1 (`version(1) || d || pk_d || ek_d`),
+address scheme marker 2 and backup JSON version 1. These version fields are
 separate. The ek-only development format (scheme 3,
 backup version 2) has been reverted and is rejected. There is no automatic
 conversion of those databases or exports; preserve them with their matching
-software. See the [address design](../wallet/diversified-ml-kem-addresses.md) and
-[historical ek-only format](../wallet/ek-only-addresses.md).
+software. See the [address design](../wallet/diversified-addresses.md).
 
 Keep the seed phrase and account number offline. Wallet databases and JSON
 exports contain plaintext secrets even though Unix files are owner-only.
@@ -278,7 +293,7 @@ target/release/kryptos restorewallet --network test \
 
 Both commands refuse to replace an existing destination and publish only a
 complete file. Restoration checks the selected network and validates keys,
-address allocation, capsule records, witnesses, scan history and operations before
+address allocation, note records, witnesses, scan history and operations before
 publishing the database. The derived nullifier index is rebuilt. Labels,
 pending-operation history, receiving state and reserved address indices are
 preserved; restoring a JSON backup does not require `--restore-through`.
@@ -287,7 +302,7 @@ backup: validation is not authentication of the backup or a chain revalidation.
 See [wallet backups](../wallet/wallet-backup.md) for guarantees and limitations.
 
 A stopped wallet database copy also preserves local state. To rebuild
-capsule state from a phrase, supply the highest previously reserved address
+note state from a phrase, supply the highest previously reserved address
 index with `--restore-through` (inclusive, `0..4095`). This bound is required
 because a seed does not reveal which indices were reserved for receiving or
 change, and the wallet deliberately does not guess a gap limit. Include unpaid
@@ -329,29 +344,29 @@ node that can serve the older blocks.
 
 A normal wallet keeps
 its durable range and extends it as new addresses are issued, up to 4096
-separate ML-KEM keys. To recover a larger historical range later, create a new
+separate Pallas encryption keys. To recover a larger historical range later, create a new
 wallet file with a higher bound and rescan from genesis; increasing the bound
 does not silently apply only to future blocks. Recovery and scanning of legacy
 shared-key address schemes remain unsupported. Wallets with missing or unsupported
 address-scheme metadata, including the reverted ek-only marker 3, are rejected.
-Current diversified addresses use separate ML-KEM keys; reusing one address
+Current diversified addresses use separate Pallas encryption keys; reusing one address
 remains linkable.
 
 Wallet allocation only issues per-address indices `0..4095`, so every
 wallet-created address remains within the supported phrase-recovery bound.
 Low-level library callers that derive arbitrary
 indices must supply and preserve their own recovery range.
-The full viewing key derives the Pallas incoming viewing key and the ML-KEM
+The full viewing key derives the Pallas incoming viewing key and the separate
 receiving keys for an explicit diversifier range, so it can scan without the
-spending root. ML-KEM establishes encryption keys only; the proof circuit checks
+spending root. The separate receiver key establishes encryption keys only; the proof circuit checks
 Pallas ownership. Do not downgrade a wallet to software that cannot discover
 payments to its per-address keys. See the
-[derivation and compatibility design](../wallet/diversified-ml-kem-addresses.md).
+[derivation and compatibility design](../wallet/diversified-addresses.md).
 
 `--phrase` reads `SEED_PHRASE` if set, otherwise prompts on standard input;
 the prompt is not a hidden-password input. Use a private terminal and do not
 paste secrets into shell command arguments, recordings, or logs. A rescan
-rebuilds on-chain capsule state, not all local labels or pending-operation history.
+rebuilds on-chain note state, not all local labels or pending-operation history.
 Address allocation and current-receive state are durable across reorganization;
 chain rollback does not make an already published address fresh again.
 Keep the original wallet and binary when testing restoration across revisions,
@@ -368,7 +383,7 @@ same compatible updated binary and allow recovery to finish. See
 [reorg recovery](../api/rpc-and-reorg-recovery.md). For database corruption, preserve
 a stopped copy before diagnosis. For an intentional incompatible development
 reset, use a fresh chain directory only after confirming the new revision and
-genesis with operators; a resync cannot restore capsules from an abandoned genesis.
+genesis with operators; a resync cannot restore notes from an abandoned genesis.
 Never delete a wallet as part of a chain reset.
 
 ## Optional public-Tor checks

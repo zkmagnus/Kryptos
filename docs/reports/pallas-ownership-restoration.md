@@ -4,26 +4,27 @@ Restoration date: 2026-11-27.
 
 ## Active design
 
-Capsules again commit to diversified Pallas recipient keys (`g_d`, `pk_d`).
+Notes again commit to diversified Pallas recipient keys (`g_d`, `pk_d`).
 The action circuit proves `pk_d = [ivk] g_d`, with the incoming viewing key
-bound to `ak`, `nk` and `rivk`. ML-KEM-768 remains the key-establishment
-mechanism for encrypted capsule payloads; its key generation is outside the
-ownership circuit. ML-KEM decapsulation capability does not grant Pallas
+bound to `ak`, `nk` and `rivk`. Separate Pallas key agreement remains the key-establishment
+mechanism for encrypted note payloads; its key generation is outside the
+ownership circuit. Payload decryption capability does not grant Pallas
 spending authority. The full system is not claimed to be post-quantum.
 
-The implementation retains the Capsule and KryptosHd names, secret-zeroization
-improvements, borrowed-evaluator backend, and the separate RPC/application API
-and admission-worker changes. It does not revert the repository as a whole.
+The current implementation uses the Note and KryptosHd names and retains
+secret-zeroization improvements, the borrowed-evaluator backend, and the separate
+RPC/application API and admission-worker changes. It does not revert the repository as a whole.
 
 ## Encodings and stored data
 
 - Address wire version 1 contains `version || d || pk_d || ek`
-  (1 + 11 + 32 + 1,184 bytes).
-- Capsule commitments have eight Poseidon inputs: both recipient point
+  (1 + 11 + 32 + 32 = 76 bytes).
+- Note commitments have eight Poseidon inputs: both recipient point
   coordinates, value, rho, psi and rcm.
-- Transactions, encrypted capsules and plaintexts use version 1; action proofs
-  use `RHA1`. The ek-only version-2 formats and `RHA2` are rejected.
-- Wallet address scheme 1 and backup version 1 are restored, including the
+- Transactions and plaintexts retain their existing versions. Encrypted notes use
+  version 1 and contain a 32-byte ephemeral Pallas point plus a 68-byte AEAD
+  ciphertext (101 bytes including the version). Action proofs use `RHA1`.
+- Wallet address scheme 2 and backup version 1 are restored, including the
   original persisted table names and JSON `tables.coins` key.
 - Wallet scheme 3 is rejected before owned rows are interpreted or the nullifier
   index is rebuilt. A regression supplies a malformed ek-only row and confirms
@@ -72,7 +73,7 @@ checks K12 and all four calculated size constants. Malicious ownership witnesses
 must synthesize before their constraints are checked; identity-point rejection
 has its own synthesis test. The foreign-recipient test rebuilds a consistent
 tree and public inputs so only Pallas ownership is false. A protocol regression
-also checks that successful ML-KEM decryption with a different Pallas viewing
+also checks that successful payload decryption with a different Pallas viewing
 key cannot establish ownership in either full or compact scans.
 
 ## Resource model

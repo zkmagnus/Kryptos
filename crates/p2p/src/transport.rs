@@ -191,7 +191,7 @@ pub enum Stream {
     /// An accepted stream keeps its rendezvous request listener alive while
     /// the application uses the circuit, including during long RPC downloads.
     AcceptedTor(Box<DataStream>, Arc<()>),
-    /// Required hybrid TLS session over an onion stream (or explicit test fixture).
+    /// Required TLS session over an onion stream (or explicit test fixture).
     Secure(Box<tokio_rustls::TlsStream<Stream>>),
     /// Explicit in-memory fixture, unavailable in production builds.
     #[cfg(any(test, feature = "test-support"))]
@@ -473,8 +473,8 @@ impl TorNetwork {
         }
     }
 
-    /// Opens an onion stream and requires onion-authenticated hybrid TLS 1.3.
-    /// There is no classical-only or plaintext fallback.
+    /// Opens an onion stream and requires onion-authenticated X25519 TLS 1.3.
+    /// There is no plaintext fallback.
     ///
     /// # Errors
     /// Fails on Tor errors, timeout, wrong service identity, or session-policy mismatch.

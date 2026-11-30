@@ -1,8 +1,7 @@
 //! Public deterministic vectors for comparing generic and native release builds.
 
 use crypto::commitment::{
-    CapsuleCommitInputs, CapsuleCommitTrapdoor, CapsuleCommitment, ValueCommitTrapdoor,
-    ValueCommitment,
+    NoteCommitInputs, NoteCommitTrapdoor, NoteCommitment, ValueCommitTrapdoor, ValueCommitment,
 };
 use crypto::encoding::{base_from_bytes, base_to_bytes, point_to_bytes, to_hex};
 use crypto::hash::{blake2b_short, PIN, TXID};
@@ -29,22 +28,22 @@ fn deterministic_crypto_build_vector() -> crypto::Result<()> {
     let pk_d = fvk.incoming_viewing_key()?.transmission_key(&diversifier)?;
     let rho = pallas::Base::from(11u64);
     let psi = pallas::Base::from(13u64);
-    let inputs = CapsuleCommitInputs {
+    let inputs = NoteCommitInputs {
         g_d: &g_d,
         pk_d: pk_d.as_point(),
         value: 123_456_789,
         rho: &rho,
         psi: &psi,
     };
-    let commitment = CapsuleCommitment::commit(
+    let commitment = NoteCommitment::commit(
         &inputs,
-        &CapsuleCommitTrapdoor::from_base(pallas::Base::from(17u64)),
+        &NoteCommitTrapdoor::from_base(pallas::Base::from(17u64)),
     );
     assert_eq!(
-        CapsuleCommitment::from_bytes(&commitment.to_bytes())?,
+        NoteCommitment::from_bytes(&commitment.to_bytes())?,
         commitment
     );
-    assert!(CapsuleCommitment::from_bytes(&[255; 32]).is_err());
+    assert!(NoteCommitment::from_bytes(&[255; 32]).is_err());
     let nullifier = poseidon::nullifier(&fvk.nk().expose(), &rho, &psi, commitment.inner());
     assert_eq!(base_from_bytes(&base_to_bytes(&nullifier))?, nullifier);
     assert_ne!(

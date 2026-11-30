@@ -17,17 +17,17 @@ use chain::target::Target;
 use chain::validate::{header_lookback, recent_headers};
 use chain::Error;
 use circuit::proof::ProvingKey;
-use crypto::encryption::TransmissionKey;
+use crypto::encryption::EncryptionPublicKey;
 use crypto::keys::{Diversifier, FullViewingKey, SpendingKey};
 use crypto::merkle::MerkleTree;
 use protocol::address::KryptosAddress;
 use protocol::amount::RawCoin as Kryptos;
 use protocol::block::{empty_header, Block, BlockHeader, PowSolution};
 use protocol::builder::{Builder, OutputInfo, SpendInfo};
-use protocol::capsule::{Capsule, Rho};
 use protocol::consensus::{BranchId, BLOCK_VERSION};
-use protocol::encryption::decrypt_capsule_with_ivk;
+use protocol::encryption::decrypt_note_with_ivk;
 use protocol::fee::block_mint;
+use protocol::note::{Note, Rho};
 use protocol::transaction::Transaction;
 use protocol::tree_order::tree_transactions;
 use rand::SeedableRng;
@@ -44,13 +44,13 @@ pub fn proving_key() -> &'static ProvingKey {
 pub struct Wallet {
     pub sk: SpendingKey,
     pub fvk: FullViewingKey,
-    pub receiver_key: crypto::encryption::ReceiverKey,
-    pub transmission_key: TransmissionKey,
+    pub receiver_key: crypto::encryption::EncryptionSecretKey,
+    pub transmission_key: EncryptionPublicKey,
     pub address: KryptosAddress,
     /// Every commitment on the chain, in tree order, for witnesses.
     pub tree: MerkleTree,
-    /// Capsules this wallet owns, with their tree positions.
-    pub capsules: Vec<(Capsule, u64)>,
+    /// Notes this wallet owns, with their tree positions.
+    pub notes: Vec<(Note, u64)>,
 }
 
 impl Wallet {
@@ -67,7 +67,7 @@ impl Wallet {
             transmission_key,
             address,
             tree: MerkleTree::new(),
-            capsules: Vec::new(),
+            notes: Vec::new(),
         }
     }
 
@@ -80,25 +80,25 @@ impl Wallet {
                 let body = action.body();
                 let position = self.tree.append(*body.cmx().inner()).unwrap();
                 let rho = Rho::from_nullifier(body.nullifier()).unwrap();
-                if let Ok(capsule) = decrypt_capsule_with_ivk(
+                if let Ok(note) = decrypt_note_with_ivk(
                     &ivk,
                     &self.receiver_key,
-                    body.encrypted_capsule(),
+                    body.encrypted_note(),
                     rho,
                     body.cmx(),
                 ) {
-                    if capsule.value().raw() > 0 {
-                        self.capsules.push((capsule, position));
+                    if note.value().raw() > 0 {
+                        self.notes.push((note, position));
                     }
                 }
             }
         }
     }
 
-    /// A copy whose first capsule is capsule `index`, for spending helpers.
+    /// A copy whose first note is note `index`, for spending helpers.
     pub fn clone_for_test(&self, index: usize) -> Self {
-        let mut capsules = self.capsules.clone();
-        capsules.swap(0, index);
+        let mut notes = self.notes.clone();
+        notes.swap(0, index);
         Self {
             sk: self.sk.clone(),
             fvk: FullViewingKey::derive(&self.sk).unwrap(),
@@ -106,15 +106,15 @@ impl Wallet {
                 .fvk
                 .receiver_key_for_diversifier(self.address.diversifier())
                 .0,
-            transmission_key: self.address.kem_key().clone(),
+            transmission_key: self.address.encryption_key().clone(),
             address: self.address.clone(),
             tree: self.tree.clone(),
-            capsules,
+            notes,
         }
     }
 
     pub fn balance(&self) -> u64 {
-        self.capsules.iter().map(|(n, _)| n.value().raw()).sum()
+        self.notes.iter().map(|(n, _)| n.value().raw()).sum()
     }
 }
 
@@ -150,7 +150,7 @@ impl Harness {
         )
         .unwrap();
         let miner = Wallet::new(&mut rng);
-        // Genesis is empty; first capsules arrive through mined coinbases.
+        // Genesis is empty; first notes arrive through mined coinbases.
         Self {
             spacing: params.block_interval,
             chain,
@@ -314,34 +314,34 @@ impl Harness {
     }
 }
 
-/// A regular transaction paying `pay` from the wallet's first capsule to
+/// A regular transaction paying `pay` from the wallet's first note to
 /// `recipient`, built against the current tip and signed for the branch
 /// of the next block.
-pub fn spend_first_capsule(
+pub fn spend_first_note(
     h: &mut Harness,
     wallet: &Wallet,
     recipient: &KryptosAddress,
     pay: u64,
 ) -> Transaction {
     let branch = h.chain.params().branch_at(h.tip_header().height + 1);
-    spend_first_capsule_for(h, wallet, recipient, pay, branch)
+    spend_first_note_for(h, wallet, recipient, pay, branch)
 }
 
-/// As [`spend_first_capsule`], signed for an explicit `branch`.
-pub fn spend_first_capsule_for(
+/// As [`spend_first_note`], signed for an explicit `branch`.
+pub fn spend_first_note_for(
     h: &mut Harness,
     wallet: &Wallet,
     recipient: &KryptosAddress,
     pay: u64,
     branch: BranchId,
 ) -> Transaction {
-    let (capsule, position) = wallet.capsules[0].clone();
+    let (note, position) = wallet.notes[0].clone();
     let path = wallet.tree.path(position).unwrap();
     let parent = h.tip_header();
     let fee = Transaction::default_fee_for_actions(2).unwrap().raw();
-    let change = capsule.value().raw() - pay - fee;
+    let change = note.value().raw() - pay - fee;
     let mut b = Builder::new(parent.commitment_root);
-    b.add_spend(SpendInfo::new(wallet.sk.clone(), capsule, path))
+    b.add_spend(SpendInfo::new(wallet.sk.clone(), note, path))
         .unwrap();
     b.add_output(OutputInfo::new(
         recipient.clone(),
@@ -365,7 +365,7 @@ pub fn spend_first_capsule_for(
 }
 
 /// A regular transaction with a nonzero public fee.
-pub fn spend_first_capsule_with_fee(
+pub fn spend_first_note_with_fee(
     h: &mut Harness,
     wallet: &Wallet,
     recipient: &KryptosAddress,
@@ -373,12 +373,12 @@ pub fn spend_first_capsule_with_fee(
     fee: u64,
 ) -> Transaction {
     let branch = h.chain.params().branch_at(h.tip_header().height + 1);
-    let (capsule, position) = wallet.capsules[0].clone();
+    let (note, position) = wallet.notes[0].clone();
     let path = wallet.tree.path(position).unwrap();
     let parent = h.tip_header();
-    let change = capsule.value().raw() - pay - fee;
+    let change = note.value().raw() - pay - fee;
     let mut b = Builder::new(parent.commitment_root);
-    b.add_spend(SpendInfo::new(wallet.sk.clone(), capsule, path))
+    b.add_spend(SpendInfo::new(wallet.sk.clone(), note, path))
         .unwrap();
     b.add_output(OutputInfo::new(
         recipient.clone(),

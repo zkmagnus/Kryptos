@@ -1,13 +1,13 @@
 # Pallas ownership circuit
 
 The active action circuit uses `K = 12`. Diversified Pallas keys identify the
-recipient and establish spend authority. ML-KEM protects encrypted capsule
-payloads outside the proof circuit; neither ML-KEM key generation nor a hash of
-an encapsulation key defines capsule ownership. See the
-[composite-address design](../wallet/diversified-ml-kem-addresses.md).
+recipient and establish spend authority. Separate Pallas encryption keys protect
+note payloads outside the proof circuit; neither their derivation nor a hash
+of an encryption key defines note ownership. See the
+[composite-address design](../wallet/diversified-addresses.md).
 
 For each spend the circuit constrains `pk_d = [ivk] g_d`, with
-`ivk = Poseidon(ak.x, nk, rivk)`. The capsule commitment binds both coordinates
+`ivk = Poseidon(ak.x, nk, rivk)`. The note commitment binds both coordinates
 of `g_d` and `pk_d`, plus `value`, `rho`, `psi`, and `rcm`. Membership, nullifier,
 randomized authorization, rho chaining and transaction balance remain proven.
 
@@ -18,10 +18,10 @@ randomized authorization, rho chaining and transaction balance remain proven.
 | 8 | 26,016 |
 | 16 | 49,056 |
 
-Transaction and encrypted-capsule encodings use version 1. The abandoned ek-only
-version 2 and `RHA2` proofs are rejected; existing data must not be relabeled or
+Transaction encodings retain their active versions; encrypted notes use version 1. The withdrawn
+`RHA2` proofs are rejected; existing data must not be relabeled or
 reinterpreted as this format. The retained
-[ek-only ownership report](../reports/ek-only-ownership-validation.md) and
+the withdrawn ownership experiment and
 [K18 readiness audit](../reports/k18-runner-readiness.md) describe the former
 relation, not the resource requirements of this circuit.
 
@@ -63,7 +63,7 @@ A native/circuit generator mismatch was reproduced by
 `value_commit_v_tables_match_the_generator`: native value commitments used
 `kryptos:Generator`, while the committed value-base windows still described the
 previous generator. A prover can emit a proof from this inconsistent witness,
-but verification rejects it, including locally mined capsulebases.
+but verification rejects it, including locally mined coinbases.
 
 Regenerating the tables changes only `VALUE_COMMIT_V_Z` and `VALUE_COMMIT_V_U`;
 SpendAuth and randomness tables remain unchanged. Proof and transaction vector

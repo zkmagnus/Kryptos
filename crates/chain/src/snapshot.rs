@@ -22,9 +22,9 @@ const MAX_HEADER_FRONTIER_LEN: usize = 1_100;
 /// The roots and sizes of a materialized chain state.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SnapshotRoots {
-    /// Capsule commitment tree root.
+    /// Note commitment tree root.
     pub commitment_root: Anchor,
-    /// Number of capsule commitments.
+    /// Number of note commitments.
     pub commitment_count: u64,
     /// Spent-nullifier sparse-tree root.
     pub nullifier_root: Anchor,
@@ -60,7 +60,7 @@ pub struct SnapshotManifest {
 pub struct SnapshotHeaderState {
     /// The canonical block header.
     pub header: BlockHeader,
-    /// Number of capsule commitments after this header.
+    /// Number of note commitments after this header.
     pub commitment_count: u64,
     /// Spent-nullifier count after this header, used to recompute state_root.
     pub nullifier_count: u64,
@@ -68,7 +68,7 @@ pub struct SnapshotHeaderState {
     pub chainwork: [u8; 32],
 }
 
-/// A retained capsule-tree frontier at one authenticated height.
+/// A retained note-tree frontier at one authenticated height.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SnapshotFrontier {
     /// Height for this frontier.

@@ -74,26 +74,13 @@ does not by itself establish a Pasta/Halo2 trait mismatch.
   measures compact scanning with standard-library timing; there is no Criterion
   benchmark target requiring a new dependency.
 - **`directories`:** [runtime paths](../../crates/runtime/src/paths.rs) intentionally
-  use `./kryptos-data`, shared with the desktop application. Switching to an
+  use `./kryptos-data`, used by the CLI wallet and node. Switching to an
   operating-system user-data path changes where existing users' data is found;
   it requires a separate behavior/migration decision.
 - **Encoding and RPC frameworks:** no direct `hex`, `hkdf`, `bincode`, `borsh`,
   `axum`, or `hyper` dependency is needed to satisfy the supplied checklist.
-  Consensus encoding, ML-KEM KDF construction, and RPC changes require review of
-  their actual call sites rather than adding an unused package.
-
-## ML-KEM deterministic feature
-
-The production wrapper uses `MlKem768::generate_deterministic` to reproduce the
-receiver key pair from seed material. Its public encapsulation method requires
-`CryptoRng + RngCore` and calls randomized `encapsulate`. See
-[crypto encryption](../../crates/crypto/src/encryption.rs) and the
-[protocol sender](../../crates/protocol/src/encryption.rs).
-
-Searching workspace crate sources found no direct `encapsulate_deterministic`
-call. Keep deterministic key generation available for recovery, and preserve
-fresh, securely generated encapsulation randomness. The dependency's feature
-name alone is not evidence of unsafe production encapsulation.
+  Consensus encoding, note-encryption KDF construction, and RPC changes
+  require review of their actual call sites rather than adding an unused package.
 
 ## Remaining supply-chain work
 

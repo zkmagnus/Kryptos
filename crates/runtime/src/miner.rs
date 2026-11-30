@@ -716,7 +716,7 @@ mod tests {
         use protocol::action::{ACTION_BODY_LEN, ACTION_LEN};
         use protocol::bytes::Encodable;
         use protocol::consensus::{TRANSFER_KIND, TX_VERSION};
-        use protocol::encryption::ENCRYPTED_CAPSULE_VERSION;
+        use protocol::encryption::ENCRYPTED_NOTE_VERSION;
         use protocol::transaction::{ACTION_PROOF_MAGIC, TRANSACTION_HEADER_LEN};
 
         let actions = 2;
@@ -726,9 +726,8 @@ mod tests {
         bytes[34..42].copy_from_slice(&fee.to_le_bytes());
         bytes[TRANSACTION_HEADER_LEN - 1] = u8::try_from(actions).unwrap();
         for index in 0..actions {
-            let encrypted_capsule =
-                TRANSACTION_HEADER_LEN + index * ACTION_BODY_LEN + 4 * ENCODED_LEN;
-            bytes[encrypted_capsule] = ENCRYPTED_CAPSULE_VERSION;
+            let encrypted_note = TRANSACTION_HEADER_LEN + index * ACTION_BODY_LEN + 4 * ENCODED_LEN;
+            bytes[encrypted_note] = ENCRYPTED_NOTE_VERSION;
         }
         let proof = TRANSACTION_HEADER_LEN + actions * ACTION_LEN;
         bytes[proof..proof + ACTION_PROOF_MAGIC.len()].copy_from_slice(ACTION_PROOF_MAGIC);
@@ -863,13 +862,11 @@ mod tests {
         let (tip, watched) = watch::channel(parent);
         let stop = AtomicBool::new(false);
         tip.send_replace(BlockHash::from_bytes([99; 32]));
-        assert!(
-            !work
-                .mine_batch(&pow, &mut rng, || worth_mining(
-                    &stop, &watched, parent, None
-                ))
-                .unwrap()
-        );
+        assert!(!work
+            .mine_batch(&pow, &mut rng, || worth_mining(
+                &stop, &watched, parent, None
+            ))
+            .unwrap());
         assert_eq!(work.header, before, "tip movement cancels retained work");
         // Retained work still produces a valid solution after cancellation.
         assert!(work.mine_batch(&pow, &mut rng, || true).unwrap());

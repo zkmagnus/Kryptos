@@ -1,12 +1,12 @@
-//! Scanning, capsule management and transaction building.
+//! Scanning, note management and transaction building.
 //!
 //! - [`seed`]: BIP 39 seed phrases, the human backup of a spending key.
 //! - [`keys`]: a wallet's key material from a spending key.
 //! - [`scan`]: trial decryption of one block's actions.
-//! - [`tree`]: the sharded witness tree, pruned to what owned capsules need.
-//! - [`wallet`]: the persistent wallet: witness tree, owned capsules, spent
+//! - [`tree`]: the sharded witness tree, pruned to what owned notes need.
+//! - [`wallet`]: the persistent wallet: witness tree, owned notes, spent
 //!   status, scanned heights, reorg rollback and witnesses.
-//! - [`spend`]: selects capsules and builds a payment.
+//! - [`spend`]: selects notes and builds a payment.
 //!
 //! Wallet files encrypt the complete redb database with a user password.
 //! Portable JSON backups remain a separate plaintext format and need the same

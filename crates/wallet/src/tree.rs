@@ -1,10 +1,10 @@
-//! The witness tree: the capsule commitment tree pruned to what the wallet
+//! The witness tree: the note commitment tree pruned to what the wallet
 //! needs, stored in shards inside the wallet database.
 //!
 //! The tree is a [`shardtree::ShardTree`] of depth 48 with shards of
 //! height 16. Leaves the wallet owns are marked and kept; everything else
 //! is pruned to subtree roots as soon as it is complete, so the file grows
-//! with the number of owned capsules, not with the chain. One checkpoint is
+//! with the number of owned notes, not with the chain. One checkpoint is
 //! taken per scanned block, which is what rollback and witnesses use.
 //!
 //! Tables:
@@ -440,7 +440,7 @@ pub fn decode_checkpoint(bytes: &[u8]) -> Result<Checkpoint> {
     Ok(Checkpoint::from_parts(state, removed))
 }
 
-/// Retention for a leaf the wallet appends: marked if it owns the capsule.
+/// Retention for a leaf the wallet appends: marked if it owns the note.
 #[must_use]
 pub fn retention(owned: bool) -> Retention<u32> {
     if owned {

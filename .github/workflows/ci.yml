@@ -36,10 +36,6 @@ jobs:
         with:
           path: Kryptos
           persist-credentials: false
-      - name: Prepare pinned sibling dependencies
-        run: python3 scripts/setup_dependencies.py
-      - name: Verify dependency revision and layout offline
-        run: python3 scripts/setup_dependencies.py --check
       - name: Install pinned Rust toolchain
         run: rustup show active-toolchain
       - name: Test repository helper scripts
@@ -59,18 +55,12 @@ jobs:
         with:
           path: Kryptos
           persist-credentials: false
-      - name: Prepare pinned sibling dependencies
-        run: python3 scripts/setup_dependencies.py
-      - name: Verify dependency revision and layout offline
-        run: python3 scripts/setup_dependencies.py --check
       - name: Install RandomX build dependencies
         run: |
           sudo apt-get update
           sudo apt-get install --yes --no-install-recommends build-essential cmake clang libclang-dev pkg-config libssl-dev libsqlite3-dev liblzma-dev libzstd-dev
       - name: Install pinned Rust toolchain
         run: rustup show active-toolchain
-      - name: Compare baseline and borrowed Halo2 proof artifacts
-        run: python3 -B scripts/benchmarks/halo2-buffer-validation/run.py --work-dir "$RUNNER_TEMP/kryptos-halo2-buffer-validation" --stress-k 9 --threads 2
       - name: Verify seed reference independently
         run: python3 scripts/checks/check_seed_vectors.py
       - name: Check all workspace targets
@@ -82,6 +72,30 @@ jobs:
       - name: Run unit, integration, and documentation tests
         # Each active miner now holds a shared ~2 GiB Fast Mode dataset.
         run: cargo test --workspace --locked -- --test-threads=1
+
+  # Only this source-comparison job needs the separate upstream snapshot.
+  # Routine workspace jobs build from the checked-in vendor tree.
+  halo2-overlay:
+    name: Halo2 backend comparison
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          path: Kryptos
+          persist-credentials: false
+      - name: Install native build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends build-essential cmake clang libclang-dev pkg-config libssl-dev libsqlite3-dev liblzma-dev libzstd-dev
+      - name: Install pinned Rust toolchain
+        run: rustup show active-toolchain
+      - name: Prepare pinned sibling dependencies
+        run: python3 scripts/setup_dependencies.py
+      - name: Verify dependency revision and layout offline
+        run: python3 scripts/setup_dependencies.py --check
+      - name: Compare baseline and borrowed Halo2 proof artifacts
+        run: python3 -B scripts/benchmarks/halo2-buffer-validation/run.py --work-dir "$RUNNER_TEMP/kryptos-halo2-buffer-validation" --stress-k 9 --threads 2
 
   portability:
     name: Portable build (${{ matrix.name }})
@@ -106,10 +120,6 @@ jobs:
         with:
           path: Kryptos
           persist-credentials: false
-      - name: Prepare pinned sibling dependencies
-        run: python3 scripts/setup_dependencies.py
-      - name: Verify dependency revision and layout offline
-        run: python3 scripts/setup_dependencies.py --check
       - name: Install Linux native dependencies
         if: runner.os == 'Linux'
         run: |
@@ -152,10 +162,6 @@ jobs:
         with:
           path: Kryptos
           persist-credentials: false
-      - name: Prepare pinned sibling dependencies
-        run: python3 scripts/setup_dependencies.py
-      - name: Verify dependency revision and layout offline
-        run: python3 scripts/setup_dependencies.py --check
       - name: Install pinned Rust toolchain
         run: rustup show active-toolchain
       - name: Install pinned cargo-audit

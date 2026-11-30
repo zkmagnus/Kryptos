@@ -52,7 +52,7 @@ recover atomically through the existing durable reorganization journal.
 - Reuse prepared mining work between nonce batches while its parent and template
   remain usable. Preserve per-nonce cancellation and reject work invalidated
   during coinbase proof preparation.
-- Persist a new receiving address and its separate ML-KEM key allocation in the
+- Persist a new receiving address and its separate encryption-key allocation in the
   same scan transaction that finds a payment to the active address. Keep older
   addresses scannable without consuming another index on repeated payments.
 - Restore wallet backups only into a new file, preserving recovery/address
@@ -102,8 +102,8 @@ The automatic approval reviewer failed with an account/API incompatibility, so
 the requested run outside the sandbox was not executed.
 
 All 55 wallet tests passed, including two regressions added during this review:
-restore rejects capsule heights inconsistent with recorded block positions, and
-valid legacy capsules beyond the local `u64` address allocation space restore
+restore rejects note heights inconsistent with recorded block positions, and
+valid legacy notes beyond the local `u64` address allocation space restore
 successfully. Both cover rollback and witnesses. All ten mining-policy tests,
 34 chain unit tests, 28 active chain integration tests, seven mempool tests,
 storage tests, mining preparation/cancellation tests and memory-transport

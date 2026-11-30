@@ -14,12 +14,13 @@ Run the commands below from the repository root.
 | [checks/check_production_proof.py](checks/check_production_proof.py) | Check Linux memory readiness and guard the exact production two-action proof test. |
 | [benchmarks/evaluate_block_interval.py](benchmarks/evaluate_block_interval.py) | Summarize recorded relay timings and compare candidate block intervals. |
 | [benchmarks/halo2-buffer-validation/](benchmarks/halo2-buffer-validation/README.md) | Compare real synthetic proofs and measure isolated baseline/borrowed Halo2 backends offline. |
-| [benchmarks/mlkem-poseidon/](benchmarks/mlkem-poseidon/README.md) | Compare isolated keygen variants and verify 39 linked real bounded candidate-keygen component proofs. |
 | [tests/test_setup_dependencies.py](tests/test_setup_dependencies.py) | Test dependency setup using temporary local Git repositories. |
 
-## Dependency setup
+## Dependency maintenance
 
-Prepare the checkout pinned by `DEPENDENCY_REV`:
+Normal builds and routine CI use the checked-in `vendor/` tree and do not run
+this setup. For upstream source maintenance or the isolated Halo2 comparison,
+prepare the sibling checkout pinned by `DEPENDENCY_REV`:
 
 ```sh
 python3 scripts/setup_dependencies.py
@@ -33,8 +34,10 @@ python3 scripts/setup_dependencies.py --check
 ```
 
 After intentionally changing `DEPENDENCY_REV`, use `--update` to switch a clean
-dependency checkout to the new pin. See [the build guide](../BUILD.md) for the
-source layout and prerequisites.
+dependency checkout to the new pin. These commands operate on the sibling
+checkout, not Kryptos's checked-in vendor tree. See
+[dependency maintenance](../docs/development/dependency-maintenance.md) for
+source refreshes and [the build guide](../BUILD.md) for normal builds.
 
 ## Source checks
 

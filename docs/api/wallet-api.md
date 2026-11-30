@@ -1,6 +1,6 @@
 # Local wallet API
 
-`kryptos-wallet-api` provides authenticated wallet operations over standard input
+`kryptos wallet-api` provides authenticated wallet operations over standard input
 and standard output. A GUI can launch it as a child process and keep the wallet
 database and keys inside that process. It opens no network listener. Its node
 connection uses the existing authenticated Tor RPC client.
@@ -15,8 +15,8 @@ Build the binary through the Cargo workspace, then start it with an existing
 wallet and two existing token files:
 
 ```sh
-cargo build --locked --offline -p runtime --bin kryptos-wallet-api
-target/debug/kryptos-wallet-api \
+cargo build --locked --offline --bin kryptos
+target/debug/kryptos wallet-api \
   --wallet '<existing-wallet.redb>' \
   --network test \
   --token-file '<wallet-api.token>' \
@@ -109,16 +109,16 @@ fractional values, and values above `u64` are rejected where parsed as inputs.
 Heights, page limits, and bounded counts are JSON integers.
 
 A balance/sync result contains `network`, `scanned_height`, nullable
-`scanned_hash`, `balance_raw`, `unspent_capsules`, `locked_capsules`, and
+`scanned_hash`, `balance_raw`, `unspent_notes`, `locked_notes`, and
 `balance_scope`. The scope is
 `chain_unspent_including_pending_reservations`: a chain balance can include
-capsules reserved for pending operations. It is not a quote of immediately
+notes reserved for pending operations. It is not a quote of immediately
 spendable funds. A failed synchronization returns an error instead of a stale
 balance result.
 
 An operation summary contains `operation_id`, `created_at`, `status`, nullable
 `txid`, nullable `built_at` and `confirmed_height`, `attempts`, `recipients`,
-`locked_capsules`, and `previous_attempts`. Each recipient has `address` and
+`locked_notes`, and `previous_attempts`. Each recipient has `address` and
 `amount_raw`. Summaries intentionally include private payment information for
 the authenticated local application; do not send them to a public explorer or
 untrusted logs. Keys, retained signed transaction bytes, and raw stored failure
@@ -155,5 +155,5 @@ Other stable wallet error codes include `invalid_request`, `invalid_params`,
 key, or storage errors; clients should branch on codes.
 
 Implementation: [wallet service](../../crates/runtime/src/wallet_api.rs),
-[process entry point](../../crates/runtime/src/bin/kryptos-wallet-api.rs), and
+[process entry point](../../crates/runtime/src/main.rs), and
 [shared CLI recovery flow](../../crates/runtime/src/cli.rs).

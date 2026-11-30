@@ -1,12 +1,12 @@
-//! Hybrid post-quantum TLS sessions over authenticated onion streams.
+//! TLS 1.3 X25519 sessions over authenticated onion streams.
 //!
 //! The onion's Ed25519 public identity is pinned as an RFC 7250 raw public key.
 //! TLS `CertificateVerify` proves possession of that key; it is never accepted
 //! merely because a peer supplied a self-signed certificate. The signing key is
-//! the node's network identity, entirely separate from capsule or wallet keys.
+//! the node's network identity, entirely separate from note or wallet keys.
 //! This preserves server authentication only: incoming callers remain anonymous
 //! until the existing application-level address-verification rules establish
-//! otherwise. Ed25519 authentication itself is not post-quantum.
+//! otherwise.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -43,8 +43,8 @@ fn provider() -> Arc<CryptoProvider> {
         aws_lc_rs::cipher_suite::TLS13_AES_256_GCM_SHA384,
         aws_lc_rs::cipher_suite::TLS13_CHACHA20_POLY1305_SHA256,
     ];
-    // No classical-only fallback, including on HelloRetryRequest.
-    provider.kx_groups = vec![aws_lc_rs::kx_group::X25519MLKEM768];
+    // Pin the key exchange instead of inheriting provider defaults.
+    provider.kx_groups = vec![aws_lc_rs::kx_group::X25519];
     Arc::new(provider)
 }
 
@@ -203,7 +203,7 @@ fn validate_negotiated(state: &rustls::CommonState) -> Result<()> {
         || state
             .negotiated_key_exchange_group()
             .map(rustls::crypto::SupportedKxGroup::name)
-            != Some(NamedGroup::X25519MLKEM768)
+            != Some(NamedGroup::X25519)
         || state.alpn_protocol() != Some(ALPN)
         || !matches!(
             state.negotiated_cipher_suite().map(|suite| suite.suite()),
@@ -214,7 +214,7 @@ fn validate_negotiated(state: &rustls::CommonState) -> Result<()> {
         )
     {
         return Err(secure_error(
-            "required hybrid TLS 1.3/ALPN was not negotiated",
+            "required X25519 TLS 1.3/ALPN was not negotiated",
         ));
     }
     Ok(())
@@ -296,7 +296,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn hybrid_session_transfers_both_directions_and_closes_cleanly() {
+    async fn x25519_session_transfers_both_directions_and_closes_cleanly() {
         let (mut client, mut server) = pair().await;
         for endpoint in [&client, &server] {
             let Stream::Secure(tls) = endpoint else {
@@ -309,7 +309,7 @@ mod tests {
             );
             assert_eq!(
                 state.negotiated_key_exchange_group().unwrap().name(),
-                NamedGroup::X25519MLKEM768
+                NamedGroup::X25519
             );
             assert_eq!(state.alpn_protocol(), Some(ALPN));
             assert!(matches!(
@@ -351,14 +351,14 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn both_256_bit_aeads_complete_authenticated_hybrid_handshakes() {
+    async fn both_256_bit_aeads_complete_authenticated_x25519_handshakes() {
         for suite in [
             aws_lc_rs::cipher_suite::TLS13_AES_256_GCM_SHA384,
             aws_lc_rs::cipher_suite::TLS13_CHACHA20_POLY1305_SHA256,
         ] {
             let (key, public) = identity(42);
             let mut selected = aws_lc_rs::default_provider();
-            selected.kx_groups = vec![aws_lc_rs::kx_group::X25519MLKEM768];
+            selected.kx_groups = vec![aws_lc_rs::kx_group::X25519];
             selected.cipher_suites = vec![suite];
             let config = client_config(public, Arc::new(selected)).unwrap();
             let connector = TlsConnector::from(Arc::new(config));
@@ -427,11 +427,11 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn classical_only_client_is_rejected_without_downgrade() {
+    async fn non_x25519_client_is_rejected() {
         let (key, public) = identity(37);
-        let mut classical = aws_lc_rs::default_provider();
-        classical.kx_groups = vec![aws_lc_rs::kx_group::X25519];
-        let client_config = client_config(public, Arc::new(classical)).unwrap();
+        let mut other_group = aws_lc_rs::default_provider();
+        other_group.kx_groups = vec![aws_lc_rs::kx_group::SECP256R1];
+        let client_config = client_config(public, Arc::new(other_group)).unwrap();
         let connector = TlsConnector::from(Arc::new(client_config));
         let name = ServerName::try_from(NetAddr::TorV3(public).to_string()).unwrap();
         let (client, server) = tokio::io::duplex(64 * 1024);
@@ -451,7 +451,7 @@ mod tests {
     async fn aes128_only_client_is_rejected_without_cipher_downgrade() {
         let (key, public) = identity(41);
         let mut weaker = aws_lc_rs::default_provider();
-        weaker.kx_groups = vec![aws_lc_rs::kx_group::X25519MLKEM768];
+        weaker.kx_groups = vec![aws_lc_rs::kx_group::X25519];
         weaker.cipher_suites = vec![aws_lc_rs::cipher_suite::TLS13_AES_128_GCM_SHA256];
         let config = client_config(public, Arc::new(weaker)).unwrap();
         let connector = TlsConnector::from(Arc::new(config));

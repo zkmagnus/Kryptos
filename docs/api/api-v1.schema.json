@@ -1323,12 +1323,12 @@
         "balance_raw": {
           "$ref": "#/$defs/DecimalU64"
         },
-        "unspent_capsules": {
+        "unspent_notes": {
           "type": "integer",
           "minimum": 0,
           "maximum": 9007199254740991
         },
-        "locked_capsules": {
+        "locked_notes": {
           "type": "integer",
           "minimum": 0,
           "maximum": 9007199254740991
@@ -1342,8 +1342,8 @@
         "scanned_height",
         "scanned_hash",
         "balance_raw",
-        "unspent_capsules",
-        "locked_capsules",
+        "unspent_notes",
+        "locked_notes",
         "balance_scope"
       ],
       "additionalProperties": false
@@ -1428,7 +1428,7 @@
             "$ref": "#/$defs/WalletRecipient"
           }
         },
-        "locked_capsules": {
+        "locked_notes": {
           "type": "integer",
           "minimum": 0,
           "maximum": 9007199254740991
@@ -1448,7 +1448,7 @@
         "confirmed_height",
         "attempts",
         "recipients",
-        "locked_capsules",
+        "locked_notes",
         "previous_attempts"
       ],
       "additionalProperties": false
