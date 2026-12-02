@@ -5,16 +5,17 @@ process. The `arti-client` crate and legacy backend are removed. Peer and remote
 RPC destinations must be valid Tor v3 onion
 endpoints. There is no external Tor daemon, SOCKS proxy, process supervision,
 torrc generation, hostname-file lookup, direct transport, or local DNS fallback.
-The compiler and toolchain are pinned to Rust 1.100.0. P2P additionally requires
-the application TLS session described below; Arti's relay TLS is a separate layer.
+The compiler and toolchain are pinned to Rust 1.100.0. P2P frames run directly
+over the authenticated, encrypted onion stream; Arti also uses native TLS for
+its separate relay connections.
 
 `runtime::tor` owns the embedded client and onion-service lifecycle, settings,
-readiness, retry, shutdown, and P2P TLS sessions. The engine integration lives in
+readiness, retry, and shutdown. The engine integration lives in
 `crates/runtime/src/tor/engine.rs` and `tor/engine/`, with supervision in
-`tor/network.rs` and TLS in `tor/session.rs`.
+`tor/network.rs`.
 `p2p::transport` receives boxed asynchronous streams and provides bounded message
-framing. The P2P crate retains `tor-hscrypto` for onion-address parsing; the Arti
-engine and TLS dependencies belong to the runtime crate.
+framing. The P2P crate retains `tor-hscrypto` for onion-address parsing; Arti
+engine dependencies belong to the runtime crate.
 
 The historical [preflight](../reports/embedded-arti-preflight.md) records the
 original source audit and upstream APIs. The [direct-engine migration
@@ -26,9 +27,9 @@ locked and vendored.
 
 The workspace selects the lower-level Tor managers, Tokio, the native relay TLS
 backend, onion-service client and server support, key-manager access, Vanguards,
-and bundled SQLite. The engine owns a shared `KeyMgr` for both the onion service
-and the onion-key TLS signer. The required `tor-keymgr` key-access feature is
-named `onion-service-cli-extra`; it does not add the removed client façade.
+and bundled SQLite. The engine owns a shared `KeyMgr` for the onion service and
+Arti client keys. The `tor-keymgr` key-access feature does not add the removed
+client façade.
 Bridges/pluggable transports, Arti RPC, alternate async runtimes, GeoIP, and
 service PoW are excluded.
 
@@ -54,7 +55,7 @@ remove process support from the compiled dependency graph.
 | --- | --- |
 | `p2p::address` | `NetAddr::TorV3([u8; 32])`, with Arti `HsId` text parsing and formatting; no duplicate SHA3/base32 implementation. |
 | `p2p::transport` | Engine-independent boxed asynchronous streams, bounded application framing, and frame-byte accounting. |
-| `runtime::tor::{network, session}` | Shared embedded Tor client, isolated streams, bounded admission, persistent identity, readiness/retry/shutdown, and onion-key-authenticated TLS 1.3 with X25519. |
+| `runtime::tor::network` | Shared embedded Tor client, isolated streams, persistent identity, readiness/retry/shutdown, and direct P2P stream handoff over authenticated onion transport. |
 | `p2p::message`, `peer` | Version/genesis/nonce/services handshake includes an optional onion endpoint claim. An inbound claim remains unverified until dial-back. |
 | `p2p::addrbook` | Onion identity bans/scores, own-address exclusion, persisted retry state and verified anchors. |
 | `runtime::node`, `net`, `tor` | Virtual-port dispatch replaces P2P sockets. Arti status gates dialing and advertisement; failures suspend traffic and trigger backoff. |
@@ -73,14 +74,14 @@ invalid onion checksum/version and port zero are rejected. Names use the standar
 v3 encoding supplied by `tor_hscrypto::pk::HsId`. Peer tables and gossip exclude
 the local onion identity across all ports.
 
-Before application traffic, P2P requires TLS 1.3 with X25519,
-256-bit AEAD, ALPN `kryptos-p2p/1`, and a raw public key pinned to the destination
-onion identity. There is no plaintext fallback. This is a P2P
-transport compatibility break; RPC keeps its authenticated control framing
-and accepts version 1 JSON operations only. See
-[TLS sessions over Tor](tls-over-tor.md) for authentication and rollout limits.
+Before application traffic, Tor's v3 onion protocol authenticates the
+destination service to the connecting client and provides end-to-end transport
+encryption. Kryptos adds no separate TLS session inside the onion stream. RPC keeps its
+token-authenticated control framing and accepts version 1 JSON operations only.
+See [onion P2P transport](onion-transport.md) for peer verification and
+compatibility details.
 
-The application protocol is version 1. Its subsequent one-round-trip handshake verifies
+The application protocol is version 2. Its subsequent one-round-trip handshake verifies
 version, genesis/network identity and anti-self nonce, and carries service flags
 plus a claimed onion endpoint. An inbound connection replies with its Version
 and immediately queues its first application messages; Version receipt completes
@@ -99,10 +100,10 @@ receive a fresh `StreamIsolation` token under the engine's owner isolation
 token. Only parsed onion targets are passed to the onion connector; no generic
 host or IP dial path exists. Isolation separates circuits, not necessarily every guard
 relay. `DataStream` implements Tokio's I/O traits directly, so no compatibility
-adapter is needed. The runtime establishes the required P2P TLS session and hands
-the boxed stream to `p2p::transport`. Framed writes are flushed and message bounds
-are preserved. Accepted streams retain their rendezvous-listener lifetime token
-through TLS and framing until the application drops the stream.
+adapter is needed. The runtime hands the boxed onion stream directly to
+`p2p::transport`. Framed writes are flushed and message bounds are preserved.
+Accepted streams retain their rendezvous-listener lifetime token through framing
+until the application drops the stream.
 
 Client readiness combines channel usability with directory usability at the
 current time. Event wakeups and a timer detect changes, including directory
@@ -180,7 +181,7 @@ limits in addition to its existing peer and queue bounds.
 | Default total inbound peers | 32, configurable with `--max-inbound` |
 | Regular outbound target | 8, configurable with `--max-outbound` |
 | Persisted restart anchors | Up to 3 verified peers |
-| Application handshake / outgoing Tor connect | 60 / 120 seconds |
+| Application handshake / outgoing Tor connect | 60 / 60 seconds |
 | Keepalive interval / response deadline | 120 / 240 seconds |
 | Sync body / no-progress deadline | 300 / 600 seconds |
 | Outbound queue admission per peer / shared | 384 MiB / 1 GiB |
@@ -340,7 +341,10 @@ of the Tor integration. Both tests remain `#[ignore]` in the default suite and w
 | `two_embedded_services_exchange_framed_messages` | One passed, zero failed; **337.73 seconds**. Two embedded onion services exchanged the expected framed Ping/Pong messages. |
 | `two_embedded_nodes_connect_using_addnode_over_real_tor` | One passed, zero failed; **410.81 seconds**. Two actual nodes used an onion `addnode` endpoint and completed the application handshake at height zero. |
 
-Authoritative success logs are
+These November 2026 observations predate removal of the separate application
+TLS layer. They record successful Tor routing and the then-current peer
+handshake; they are not evidence of interoperability with the current direct
+onion-stream transport. Authoritative success logs are
 `/tmp/kryptos-public-tor-transport-reachable.log` and
 `/tmp/kryptos-public-tor-nodes-reachable.log`. These verify public-Tor stream and
 peer-handshake operation. They do not measure mining, block synchronization,

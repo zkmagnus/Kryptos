@@ -702,7 +702,7 @@ class SetupDependenciesTests(unittest.TestCase):
         for name, before in pins.items():
             self.assertEqual((self.root / name).read_bytes(), before)
 
-    def test_wallet_registry_manifest_installs_without_tls_manifest(self):
+    def test_wallet_registry_manifest_installs_without_primary_manifest(self):
         self.make_legacy()
         payload = self.make_registry_addition()
         manifest = self.root / "patches" / setup.REGISTRY_ADDITIONS

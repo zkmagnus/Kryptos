@@ -11,8 +11,8 @@ use protocol::transaction::{Transaction, TxId, TRANSACTION_HEADER_LEN};
 
 use crate::{Error, Result};
 
-/// Protocol version for the Pallas note and address wire formats.
-pub const PROTOCOL_VERSION: u32 = 1;
+/// P2P wire-protocol version, including the onion-stream transport boundary.
+pub const PROTOCOL_VERSION: u32 = 2;
 /// General upper bound on one encoded message. Blocks have a stricter size cap.
 pub const MAX_MESSAGE_LEN: usize = 50 * 1024 * 1024;
 /// Maximum encoded `BLOCK_TXN` message size, including its tag.

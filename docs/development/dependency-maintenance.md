@@ -42,15 +42,16 @@ snapshot before advancing the root pin, then review any imported vendor changes.
 
 ### Supplementary registry packages
 
-The P2P session layer adds eleven registry packages beyond the base dependency
-snapshot. Wallet encryption adds Argon2, Blake2, rpassword and rtoolbox, pinned in
-`patches/wallet-encryption-dependencies.json`. `patches/tls-dependencies.json` pins their exact official crate
-archive SHA-256 values, which must also match `Cargo.lock`. Maintenance setup downloads
-only missing archives from crates.io, verifies each hash, safely extracts regular
-files/directories and generates Cargo vendor checksum metadata. Existing package
-sources are preserved. This supplement works with either supported snapshot
-layout and does not change `DEPENDENCY_REV` or require an unpublished dependency
-commit.
+Wallet encryption adds Argon2, Blake2, rpassword and rtoolbox beyond the base
+dependency snapshot; `patches/wallet-encryption-dependencies.json` pins their
+official crate archive SHA-256 values, which must also match `Cargo.lock`. The
+P2P session layer no longer has a separate Rustls transport or supplementary
+registry packages; Arti's native relay TLS remains part of its Tor dependency
+graph. Maintenance setup downloads only missing pinned archives from crates.io,
+verifies each hash, safely extracts regular files/directories and generates
+Cargo vendor checksum metadata. Existing package sources are preserved. These
+supplements work with either supported snapshot layout and do not change
+`DEPENDENCY_REV` or require an unpublished dependency commit.
 
 `--check` remains offline and read-only: it reports missing additions rather than
 fetching them. Refresh the manifest and lockfile together when these packages

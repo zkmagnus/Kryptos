@@ -136,7 +136,6 @@ async fn a_forged_inbound_onion_and_link_cannot_evict_the_authenticated_outbound
         .unwrap()
         .unwrap()
         .stream;
-    let genuine_stream = remote_network.accept_p2p(genuine_stream).await.unwrap();
     let (mut genuine_writer, mut genuine_reader) = split(genuine_stream);
     let Message::Version(challenge) = receive(&mut genuine_reader).await else {
         panic!("expected outgoing version")
@@ -149,7 +148,7 @@ async fn a_forged_inbound_onion_and_link_cannot_evict_the_authenticated_outbound
     let genuine_id = peers(&node).await.first().unwrap().id;
 
     let forged_stream = attacker_network
-        .connect_p2p(&local.endpoint(DEFAULT_P2P_PORT))
+        .connect(&local.endpoint(DEFAULT_P2P_PORT))
         .await
         .unwrap();
     let (mut forged_writer, mut forged_reader) = split(forged_stream);
@@ -228,7 +227,6 @@ async fn an_early_reverse_link_waits_for_the_outbound_version_before_collapsing(
         .unwrap()
         .unwrap()
         .stream;
-    let outbound = remote_network.accept_p2p(outbound).await.unwrap();
     let (mut outbound_writer, mut outbound_reader) = split(outbound);
     let Message::Version(challenge) = receive(&mut outbound_reader).await else {
         panic!("expected outgoing version")
@@ -236,7 +234,7 @@ async fn an_early_reverse_link_waits_for_the_outbound_version_before_collapsing(
     // Independently scheduled streams may deliver the reverse link before the
     // reply to the node's outgoing Version. Delay that reply deliberately.
     let reverse = remote_network
-        .connect_p2p(&local.endpoint(DEFAULT_P2P_PORT))
+        .connect(&local.endpoint(DEFAULT_P2P_PORT))
         .await
         .unwrap();
     let (mut reverse_writer, mut reverse_reader) = split(reverse);
@@ -289,7 +287,7 @@ async fn an_early_reverse_link_waits_for_the_outbound_version_before_collapsing(
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn plaintext_is_refused_before_admission_and_a_secure_peer_can_still_connect() {
+async fn onion_stream_rejects_wrong_genesis_then_accepts_version_and_ping() {
     let local = NetAddr::TorV3([91; 32]);
     let remote = NetAddr::TorV3([92; 32]);
     let (network, incoming) = test_support::network(local, &[DEFAULT_P2P_PORT]);
@@ -306,34 +304,35 @@ async fn plaintext_is_refused_before_admission_and_a_secure_peer_can_still_conne
     .await
     .unwrap();
     let endpoint = local.endpoint(DEFAULT_P2P_PORT);
+    let wrong_genesis = genesis(&ChainParams::mainnet()).hash();
     let genesis = genesis(&ChainParams::test()).hash();
 
-    // A legacy Version frame must never reach the actor without the secure
-    // transport handshake. RPC remains a separate, raw virtual-port protocol.
-    let plaintext = client.connect(&endpoint).await.unwrap();
-    let (mut writer, mut reader) = split(plaintext);
+    // Tor supplies the stream directly, but the application handshake still
+    // rejects a peer from another chain before admitting application traffic.
+    let wrong_network = client.connect(&endpoint).await.unwrap();
+    let (mut writer, mut reader) = split(wrong_network);
     let _ = writer
         .send(&Message::Version(version_info(
             501,
             0,
-            genesis,
+            wrong_genesis,
             runtime::now(),
         )))
         .await;
     assert!(tokio::time::timeout(DEADLINE, reader.recv())
         .await
-        .expect("plaintext must be refused promptly")
+        .expect("a peer with the wrong genesis must be refused promptly")
         .is_err());
     assert!(peers(&node).await.is_empty());
     drop((writer, reader));
 
-    let secured = client.connect_p2p(&endpoint).await.unwrap();
-    let (mut writer, mut reader) = split(secured);
-    send(
-        &mut writer,
-        Message::Version(version_info(502, 0, genesis, runtime::now())),
-    )
-    .await;
+    // The first bytes on a valid onion stream are framed Version bytes: there
+    // is no additional transport handshake before the application handshake.
+    let stream = client.connect(&endpoint).await.unwrap();
+    let (mut writer, mut reader) = split(stream);
+    let mut version = version_info(502, 0, genesis, runtime::now());
+    version.onion = Some((remote, DEFAULT_P2P_PORT));
+    send(&mut writer, Message::Version(version)).await;
     assert!(matches!(receive(&mut reader).await, Message::Version(_)));
     send(&mut writer, Message::Ping(503)).await;
     loop {
@@ -347,7 +346,7 @@ async fn plaintext_is_refused_before_admission_and_a_secure_peer_can_still_conne
     );
     assert_eq!(
         connected[0].addr, None,
-        "TLS does not authenticate a caller's onion claim"
+        "an inbound onion claim requires verification even after Version succeeds"
     );
     node.shutdown().await;
 }

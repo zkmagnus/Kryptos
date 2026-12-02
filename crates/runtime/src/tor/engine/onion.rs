@@ -101,8 +101,8 @@ pub(super) async fn connect<R: Runtime>(
         .map_err(tor_error)
 }
 
-/// Launch using the same state directory and key manager used by the engine
-/// and TLS signer. The caller retains both the service and rendezvous listener.
+/// Launch using the same state directory and key manager used by the engine.
+/// The caller retains both the service and rendezvous listener.
 pub(super) fn launch<R: Runtime>(
     runtime: R,
     directory: Arc<dyn NetDirProvider>,

@@ -3,7 +3,7 @@
 use std::future::Future;
 use std::path::Path;
 use std::pin::Pin;
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll};
 use std::time::{Duration, Instant};
 
@@ -33,7 +33,6 @@ const SERVICE_STARTUP_TIMEOUT: Duration = Duration::from_mins(20);
 const INCOMING_CAPACITY: usize = 32;
 const MAX_RENDEZVOUS: usize = 32;
 const MAX_ACCEPTING: usize = 8;
-const MAX_P2P_HANDSHAKES: usize = 8;
 const SERVICE_NICKNAME: &str = "kryptos";
 /// Fixed node settings for Tor and the application stream. No setting changes
 /// path length or permits non-anonymous onion services.
@@ -166,7 +165,7 @@ pub struct Incoming {
     pub stream: Stream,
 }
 
-// Keep the rendezvous request listener alive through TLS and split framing.
+// Keep the rendezvous request listener alive through application framing.
 // Its Arc lease is released only when the final application stream owner drops.
 #[derive(Debug)]
 struct AcceptedStream<S> {
@@ -213,8 +212,6 @@ pub struct TorNetwork {
     status: watch::Sender<TorStatus>,
     supervisor: Option<JoinHandle<()>>,
     settings: TorSettings,
-    session_server: OnceLock<Arc<rustls::ServerConfig>>,
-    inbound_sessions: Semaphore,
 }
 
 impl std::fmt::Debug for TorNetwork {
@@ -294,8 +291,6 @@ impl TorNetwork {
                 status,
                 supervisor: Some(supervisor),
                 settings: settings.clone(),
-                session_server: OnceLock::new(),
-                inbound_sessions: Semaphore::new(MAX_P2P_HANDSHAKES),
             }),
             receiver,
         ))
@@ -344,7 +339,7 @@ impl TorNetwork {
     }
 
     /// Opens a raw onion stream with a fresh circuit-isolation group.
-    /// P2P callers must use [`Self::connect_p2p`]; RPC retains its own protocol.
+    /// This raw onion stream carries P2P framing or the authenticated RPC protocol.
     ///
     /// # Errors
     /// Rejects non-onion targets, self connections, unavailable Tor, or failed dials.
@@ -377,86 +372,13 @@ impl TorNetwork {
             Backend::Memory(_) => test_support::connect(address, port),
         }
     }
-
-    /// Opens an onion stream and requires onion-authenticated X25519 TLS 1.3.
-    /// There is no plaintext fallback.
-    ///
-    /// # Errors
-    /// Fails on Tor errors, timeout, wrong service identity, or session-policy mismatch.
-    pub async fn connect_p2p(&self, target: &str) -> Result<Stream> {
-        let (address, _) = NetAddr::parse_endpoint(target)?;
-        let NetAddr::TorV3(public_key) = address;
-        #[cfg(any(test, feature = "test-support"))]
-        let public_key = if matches!(self.backend, Backend::Memory(_)) {
-            // Fixture onion addresses can be arbitrary byte arrays, without a
-            // corresponding signing key. The explicit memory routing registry
-            // supplies their real TLS public key; production always pins above.
-            test_support::session_public_key(address)?
-        } else {
-            public_key
-        };
-        let stream = self.connect(target).await?;
-        // TLS is still connection establishment: losing readiness must release
-        // its onion stream even if the peer never responds to ClientHello.
-        dial_while_ready(
-            async {
-                super::session::connect(stream, public_key, self.settings.handshake_timeout)
-                    .await
-                    .map(Stream::new)
-            },
-            || self.ready(),
-            self.status(),
-            self.settings.handshake_timeout,
-        )
-        .await
-    }
-
-    /// Authenticates an incoming P2P session as this onion service.
-    /// This authenticates our service, not the caller's advertised onion address.
-    ///
-    /// # Errors
-    /// Fails on handshake capacity, missing identity, timeout, or invalid TLS policy.
-    pub async fn accept_p2p(&self, stream: Stream) -> Result<Stream> {
-        let _permit = self
-            .inbound_sessions
-            .try_acquire()
-            .map_err(|_| Error::SecureSession("inbound handshake capacity exhausted".into()))?;
-        let config = if let Some(config) = self.session_server.get() {
-            Arc::clone(config)
-        } else {
-            let key = match &self.backend {
-                Backend::Embedded(client) => {
-                    let manager = client.keymgr().map_err(tor_error)?;
-                    let specifier = tor_hsservice::HsIdKeypairSpecifier::new(
-                        SERVICE_NICKNAME.parse().map_err(tor_error)?,
-                    );
-                    Arc::new(
-                        manager
-                            .get::<tor_hscrypto::pk::HsIdKeypair>(&specifier)
-                            .map_err(tor_error)?
-                            .ok_or_else(|| {
-                                Error::SecureSession("onion identity key unavailable".into())
-                            })?,
-                    )
-                }
-                #[cfg(any(test, feature = "test-support"))]
-                Backend::Memory(route) => Arc::clone(&route.session_key),
-            };
-            let config = super::session::server_config(key)?;
-            let _ = self.session_server.set(Arc::clone(&config));
-            self.session_server.get().cloned().unwrap_or(config)
-        };
-        super::session::accept(stream, config, self.settings.handshake_timeout)
-            .await
-            .map(Stream::new)
-    }
 }
 
 fn tor_error(error: impl std::fmt::Display) -> Error {
     Error::Tor(error.to_string())
 }
 
-/// Keep dial and TLS cancellation and resource ownership in one place.
+/// Keep dial cancellation and resource ownership in one place.
 /// Readiness takes priority over a simultaneous connection;
 /// recheck after polling the dial because that poll can also change readiness.
 async fn dial_while_ready<T>(
@@ -857,7 +779,6 @@ pub mod test_support {
         ports: Vec<u16>,
         incoming: mpsc::Sender<Incoming>,
         status: watch::Sender<TorStatus>,
-        pub(super) session_key: Arc<tor_hscrypto::pk::HsIdKeypair>,
     }
 
     /// Creates an explicitly isolated in-memory onion fixture.
@@ -875,13 +796,6 @@ pub mod test_support {
             ports: ports.to_vec(),
             incoming,
             status: status.clone(),
-            session_key: {
-                let NetAddr::TorV3(seed) = identity;
-                let key = tor_llcrypto::pk::ed25519::Keypair::from_bytes(&seed);
-                Arc::new(tor_hscrypto::pk::HsIdKeypair::from(
-                    tor_llcrypto::pk::ed25519::ExpandedKeypair::from(&key),
-                ))
-            },
         });
         if let Ok(mut routes) = ROUTES.get_or_init(Mutex::default).lock() {
             routes.insert(identity, Arc::downgrade(&route));
@@ -893,8 +807,6 @@ pub mod test_support {
                 status,
                 supervisor: None,
                 settings: super::TorSettings::default(),
-                session_server: OnceLock::new(),
-                inbound_sessions: super::Semaphore::new(super::MAX_P2P_HANDSHAKES),
             }),
             receiver,
         )
@@ -930,17 +842,6 @@ pub mod test_support {
             })
             .map_err(|_| Error::Closed)?;
         Ok(Stream::from(client))
-    }
-
-    pub(super) fn session_public_key(identity: NetAddr) -> Result<[u8; 32]> {
-        let route = ROUTES
-            .get_or_init(Mutex::default)
-            .lock()
-            .map_err(|_| Error::Closed)?
-            .get(&identity)
-            .and_then(Weak::upgrade)
-            .ok_or(Error::Closed)?;
-        Ok(route.session_key.as_ref().as_ref().public().to_bytes())
     }
 }
 
@@ -994,80 +895,6 @@ mod tests {
         assert!(!polled.load(Ordering::SeqCst));
         assert!(probe.upgrade().is_none());
         assert_eq!(capacity.available_permits(), 1);
-    }
-
-    #[tokio::test]
-    async fn readiness_loss_during_outbound_tls_cancels_stream_and_allows_retry() {
-        use tokio::io::AsyncReadExt;
-
-        let (client, _) = test_support::network(NetAddr::TorV3([211; 32]), &[19000]);
-        let (server, mut incoming) = test_support::network(NetAddr::TorV3([212; 32]), &[19000]);
-        let endpoint = NetAddr::TorV3([212; 32]).endpoint(19000);
-        {
-            let dial = client.connect_p2p(&endpoint);
-            tokio::pin!(dial);
-            assert!(futures_util::poll!(dial.as_mut()).is_pending());
-            let mut request = incoming.recv().await.unwrap();
-            // Hold the raw stream so TLS cannot complete, then lose readiness.
-            test_support::set_ready(&client, false);
-            let result = tokio::time::timeout(Duration::from_secs(1), dial)
-                .await
-                .expect("readiness loss must interrupt TLS before its handshake timeout");
-            assert!(
-                matches!(result, Err(Error::Tor(message)) if message.contains("readiness lost"))
-            );
-
-            // The cancelled TLS future must drop its raw stream; the remote end
-            // can drain ClientHello and see EOF.
-            let mut bytes = Vec::new();
-            tokio::time::timeout(
-                Duration::from_secs(1),
-                request.stream.read_to_end(&mut bytes),
-            )
-            .await
-            .expect("cancelled outbound TLS must close the raw stream")
-            .unwrap();
-            assert!(
-                !bytes.is_empty(),
-                "TLS must have started before cancellation"
-            );
-        }
-        test_support::set_ready(&client, true);
-        let connect = client.connect_p2p(&endpoint);
-        let accept = async {
-            let request = incoming.recv().await.unwrap();
-            server.accept_p2p(request.stream).await
-        };
-        let (client, server) = tokio::time::timeout(Duration::from_secs(2), async {
-            tokio::join!(connect, accept)
-        })
-        .await
-        .expect("restored readiness must permit a new TLS connection");
-        let (mut writer, _) = split(client.unwrap());
-        let (_, mut reader) = split(server.unwrap());
-        writer.send(&Message::Ping(123)).await.unwrap();
-        assert_eq!(reader.recv().await.unwrap(), Message::Ping(123));
-    }
-
-    #[tokio::test(start_paused = true)]
-    async fn outbound_tls_keeps_its_own_handshake_deadline() {
-        let (mut client, _) = test_support::network(NetAddr::TorV3([213; 32]), &[19000]);
-        let (_server, mut incoming) = test_support::network(NetAddr::TorV3([214; 32]), &[19000]);
-        let settings = &mut Arc::get_mut(&mut client).unwrap().settings;
-        settings.connect_timeout = Duration::from_secs(1);
-        settings.handshake_timeout = Duration::from_secs(3);
-        let endpoint = NetAddr::TorV3([214; 32]).endpoint(19000);
-        let dial = client.connect_p2p(&endpoint);
-        tokio::pin!(dial);
-        assert!(futures_util::poll!(dial.as_mut()).is_pending());
-        let _request = incoming.recv().await.unwrap();
-        tokio::time::advance(Duration::from_secs(1)).await;
-        assert!(futures_util::poll!(dial.as_mut()).is_pending());
-        tokio::time::advance(Duration::from_secs(2)).await;
-        assert!(matches!(
-            futures_util::poll!(dial.as_mut()),
-            Poll::Ready(Err(Error::HandshakeTimeout))
-        ));
     }
 
     #[tokio::test]
@@ -1270,61 +1097,6 @@ mod tests {
         drop(reopened);
         let reopened = open_offline_onion_service(datadir.path());
         assert_eq!(reopened.onion_address(), Some(replacement));
-    }
-
-    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn pending_tls_is_bounded_and_cancellation_releases_capacity() {
-        let target = NetAddr::TorV3([231; 32]);
-        let (server, mut incoming) = test_support::network(target, &[19000]);
-        let (client, _) = test_support::network(NetAddr::TorV3([232; 32]), &[19000]);
-        let endpoint = target.endpoint(19000);
-        let mut silent = Vec::new();
-        let mut pending = Vec::new();
-        for _ in 0..MAX_P2P_HANDSHAKES {
-            silent.push(client.connect(&endpoint).await.unwrap());
-            let request = incoming.recv().await.unwrap();
-            let server = Arc::clone(&server);
-            pending.push(tokio::spawn(async move {
-                server.accept_p2p(request.stream).await
-            }));
-        }
-        tokio::time::timeout(Duration::from_secs(2), async {
-            while server.inbound_sessions.available_permits() != 0 {
-                tokio::task::yield_now().await;
-            }
-        })
-        .await
-        .unwrap();
-        let _extra = client.connect(&endpoint).await.unwrap();
-        let request = incoming.recv().await.unwrap();
-        assert!(matches!(
-            server.accept_p2p(request.stream).await,
-            Err(Error::SecureSession(reason)) if reason.contains("capacity")
-        ));
-
-        let cancelled = pending.pop().unwrap();
-        cancelled.abort();
-        assert!(cancelled.await.unwrap_err().is_cancelled());
-        assert_eq!(server.inbound_sessions.available_permits(), 1);
-        let dialer = Arc::clone(&client);
-        let dial = tokio::spawn(async move { dialer.connect_p2p(&endpoint).await });
-        let request = incoming.recv().await.unwrap();
-        let secured = server.accept_p2p(request.stream).await.unwrap();
-        let connected = dial.await.unwrap().unwrap();
-        let (mut writer, _) = split(connected);
-        let (_, mut reader) = split(secured);
-        writer.send(&Message::Ping(7)).await.unwrap();
-        assert_eq!(reader.recv().await.unwrap(), Message::Ping(7));
-        assert_eq!(server.inbound_sessions.available_permits(), 1);
-        for task in pending {
-            task.abort();
-            let _ = task.await;
-        }
-        drop(silent);
-        assert_eq!(
-            server.inbound_sessions.available_permits(),
-            MAX_P2P_HANDSHAKES
-        );
     }
 
     #[test]
@@ -1607,28 +1379,14 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn rendezvous_lease_survives_tls_and_split_until_the_last_half_drops() {
-        let key = tor_llcrypto::pk::ed25519::Keypair::from_bytes(&[233; 32]);
-        let key = Arc::new(tor_hscrypto::pk::HsIdKeypair::from(
-            tor_llcrypto::pk::ed25519::ExpandedKeypair::from(&key),
-        ));
-        let public = *tor_hscrypto::pk::HsIdKey::from(key.as_ref()).id().as_ref();
+    async fn rendezvous_lease_survives_split_until_the_last_half_drops() {
         let active = Arc::new(());
-        let (client, server) = tokio::io::duplex(64 * 1024);
+        let (_client, server) = tokio::io::duplex(64 * 1024);
         let server = Stream::new(AcceptedStream {
             stream: server,
             _active: Arc::clone(&active),
         });
-        let (client, server) = tokio::join!(
-            super::super::session::connect(Stream::from(client), public, HANDSHAKE_TIMEOUT),
-            super::super::session::accept(
-                server,
-                super::super::session::server_config(key).unwrap(),
-                HANDSHAKE_TIMEOUT
-            ),
-        );
-        let _client = client.unwrap();
-        let (writer, reader) = split(Stream::new(server.unwrap()));
+        let (writer, reader) = split(server);
         assert_eq!(Arc::strong_count(&active), 2);
         drop(writer);
         assert_eq!(Arc::strong_count(&active), 2);

@@ -311,7 +311,7 @@ async fn pool_submissions_are_blocked_before_import_when_online_node_has_no_peer
 async fn two_ports_of_one_onion_identity_do_not_satisfy_two_peer_minimum() {
     let fixture = TorFixture::new();
     let identity = NetAddr::TorV3([220; 32]);
-    let (network, mut incoming) = test_support::network(identity, &[19000, 19001]);
+    let (_network, mut incoming) = test_support::network(identity, &[19000, 19001]);
     // Different virtual ports authenticate the same onion identity. The dialer
     // keeps one connection, which must not satisfy a two-identity minimum.
     let node = fixture
@@ -328,8 +328,7 @@ async fn two_ports_of_one_onion_identity_do_not_satisfy_two_peer_minimum() {
         .await
         .expect("configured peer must connect")
         .unwrap();
-    let stream = network.accept_p2p(first.stream).await.unwrap();
-    let mut remote = RemotePeer::handshake(stream, 0).await;
+    let mut remote = RemotePeer::handshake(first.stream, 0).await;
     remote.until_headers_request().await;
     remote.send(Message::Headers(Vec::new())).await;
     remote.send(Message::Ping(220)).await;

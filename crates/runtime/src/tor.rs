@@ -5,7 +5,6 @@
 
 mod engine;
 mod network;
-mod session;
 
 pub use network::{
     Incoming, TorNetwork, TorSettings, TorStatus, CONNECT_TIMEOUT, HANDSHAKE_TIMEOUT,

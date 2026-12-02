@@ -161,7 +161,7 @@ pub enum Event {
         target: String,
         /// Where to queue messages for it.
         outbox: crate::net::Outbox,
-        /// Time spent establishing the outbound onion stream and secure session.
+        /// Time spent establishing the outbound onion stream.
         connect_time: Option<std::time::Duration>,
     },
     /// A message arrived.
@@ -970,7 +970,6 @@ fn start_network(
             let _ = notifications.send(Event::TorState(None)).await;
         });
         tasks.spawn(serve_onion(
-            network,
             incoming,
             events.clone(),
             OnionPorts {
@@ -1016,7 +1015,6 @@ struct OnionPorts {
 
 /// Dispatches accepted onion streams without opening local forwarding sockets.
 async fn serve_onion(
-    network: Arc<TorNetwork>,
     mut incoming: mpsc::Receiver<Incoming>,
     events: mpsc::Sender<Event>,
     ports: OnionPorts,
@@ -1041,10 +1039,8 @@ async fn serve_onion(
                     next_id = id;
                     let events = events.clone();
                     let settings = ports.settings.clone();
-                    let network = Arc::clone(&network);
                     connections.spawn(async move {
                         let _permit = permit;
-                        let Ok(stream) = network.accept_p2p(stream).await else { return; };
                         crate::net::accept(stream, events, id, settings).await;
                     });
                 } else if Some(port) == ports.rpc {
@@ -5190,10 +5186,8 @@ mod tests {
         let relay = tokio::spawn(async move {
             while let Some(request) = relayed.recv().await {
                 count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-                let Ok(mut inbound) = alias_network.accept_p2p(request.stream).await else {
-                    continue;
-                };
-                let Ok(mut outbound) = alias_network.connect_p2p(&own.endpoint(19000)).await else {
+                let mut inbound = request.stream;
+                let Ok(mut outbound) = alias_network.connect(&own.endpoint(19000)).await else {
                     continue;
                 };
                 let _ = tokio::io::copy_bidirectional(&mut inbound, &mut outbound).await;
@@ -5217,7 +5211,7 @@ mod tests {
         let own = NetAddr::TorV3([195; 32]);
         let other = NetAddr::TorV3([196; 32]);
         let (network, incoming) = test_support::network(own, &[19000]);
-        let (remote, mut requests) = test_support::network(other, &[19000]);
+        let (_remote, mut requests) = test_support::network(other, &[19000]);
         let config = Config {
             p2p: true,
             max_inbound: 0,
@@ -5229,7 +5223,7 @@ mod tests {
             .await
             .unwrap()
             .unwrap();
-        let stream = remote.accept_p2p(request.stream).await.unwrap();
+        let stream = request.stream;
         let (_writer, mut reader) = p2p::transport::split(stream);
         let message = tokio::time::timeout(Duration::from_secs(5), reader.recv())
             .await

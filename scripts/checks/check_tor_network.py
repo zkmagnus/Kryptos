@@ -23,6 +23,7 @@ RUNTIME_TRANSPORT_DEPS = frozenset((
 CHAIN_ENGINE_DEPS = frozenset((
     'chain', 'storage', 'redb', 'randomx-bindings', 'randomx-bindings-sys',
 ))
+APP_TLS_DEPS = frozenset(('rustls', 'tokio-rustls'))
 RAW_LITERAL = re.compile(r'(?:br|r)(#*)"')
 CHAR_LITERAL = re.compile(r"'(?:\\(?:u\{[^}]+\}|x[0-9a-fA-F]{2}|.)|[^'\\])'")
 
@@ -146,6 +147,16 @@ def dependencies(manifest):
 
 def inspect_dependencies(relative, manifest, workspace=None):
     errors = []
+    if relative in (Path('Cargo.toml'), Path('crates/runtime/Cargo.toml')):
+        for table in dependencies(manifest):
+            for name, spec in table.items():
+                package = spec.get('package', name) if isinstance(spec, dict) else name
+                if isinstance(spec, dict) and spec.get('workspace') and workspace:
+                    inherited = workspace.get(name)
+                    if isinstance(inherited, dict):
+                        package = inherited.get('package', name)
+                if package in APP_TLS_DEPS:
+                    errors.append(f'{relative}: {package} is not used for application P2P transport')
     for table in dependencies(manifest):
         for name, spec in table.items():
             package = spec.get('package', name) if isinstance(spec, dict) else name
@@ -195,6 +206,12 @@ def main():
         'dependencies': {'arti-client': {'workspace': True}}})
     assert inspect_dependencies(Path('Cargo.toml'), {
         'workspace': {'dependencies': {'alias': {'package': 'arti-client', 'version': '0.48'}}}})
+    for package in APP_TLS_DEPS:
+        assert inspect_dependencies(Path('Cargo.toml'), {
+            'workspace': {'dependencies': {package: {'version': '0.23'}}}})
+        assert inspect_dependencies(Path('crates/runtime/Cargo.toml'), {
+            'dependencies': {package: {'workspace': True}}}, {
+            package: {'version': '0.23'}})
     for package in RUNTIME_TRANSPORT_DEPS:
         assert inspect_dependencies(P2P_MANIFEST, {
             'dependencies': {'alias': {'package': package, 'version': '0.48'}}})

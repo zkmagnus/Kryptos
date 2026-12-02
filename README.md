@@ -7,8 +7,12 @@ Networking is Tor-only, with Arti 0.48.0 embedded in the binary. Peer and remote
 control endpoints must be valid v3 `.onion` services. The application has no direct
 transport, local DNS fallback, SOCKS dependency, or external Tor daemon. Local
 RPC uses the explicitly restricted `127.0.0.1` binder; P2P streams are accepted
-directly by the onion service. Preserve `<datadir>/tor/state` when backing up the
-node because it contains the service identity. See the
+directly by the onion service. P2P frames use Tor's authenticated, encrypted
+stream without an additional application TLS layer. Builds that required that
+former TLS layer must be upgraded together; see
+[onion P2P transport](docs/networking/onion-transport.md). Preserve
+`<datadir>/tor/state` when backing up the node because it contains the service
+identity. See the
 [networking design](docs/networking/tor-only-networking.md) for isolation and service limits.
 
 Online mining waits for Tor, at least one authenticated outbound peer, completed

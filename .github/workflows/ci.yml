@@ -168,7 +168,7 @@ jobs:
       - name: Build and link portable release binaries
         run: cargo build --release --locked -p runtime --bins
       - name: Check direct Tor state and lifecycle on portable targets
-        # Exercise keystore, state locks, TLS, and teardown without public relays.
+        # Exercise keystore, state locks, onion streams, and teardown without public relays.
         run: 'cargo test -p runtime --lib tor:: --locked --offline'
       - name: Check portable release vectors and proof validation
         run: |

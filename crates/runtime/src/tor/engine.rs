@@ -209,6 +209,7 @@ impl DirectTorEngine {
             .ok_or_else(|| Error::Tor("Tor state is shut down".into()))
     }
 
+    #[cfg(test)]
     pub(super) fn keymgr(&self) -> Result<&tor_keymgr::KeyMgr> {
         if self.terminal_failure() {
             return Err(Error::Tor("Tor engine has shut down".into()));

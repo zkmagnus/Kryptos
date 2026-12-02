@@ -48,9 +48,9 @@ async fn exchange_framed_messages(
             .await
             .map_err(|_| p2p::Error::HandshakeTimeout)?
             .ok_or(p2p::Error::Closed)?;
-        bob.accept_p2p(incoming.stream).await
+        Ok::<_, p2p::Error>(incoming.stream)
     };
-    let (client, server) = tokio::try_join!(alice.connect_p2p(&endpoint), accept)?;
+    let (client, server) = tokio::try_join!(alice.connect(&endpoint), accept)?;
     let (mut client_writer, mut client_reader) = split(client);
     let (mut server_writer, mut server_reader) = split(server);
     tokio::time::timeout(Duration::from_secs(120), async {
@@ -61,7 +61,7 @@ async fn exchange_framed_messages(
         Ok::<(), p2p::Error>(())
     })
     .await??;
-    eprintln!("Two embedded onion services exchanged secured Ping/Pong over public Tor");
+    eprintln!("Two embedded onion services exchanged framed Ping/Pong over public Tor");
     Ok(())
 }
 

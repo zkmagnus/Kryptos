@@ -33,8 +33,8 @@ use wallet::keys::WalletKeys;
 const CHUNK_DELAY: Duration = Duration::from_millis(75);
 const SAMPLES: usize = 4;
 
-/// Delays opaque wire chunks in both directions, including the secure session
-/// handshake. The relay cannot decode application frames inside TLS.
+/// Delays wire chunks in both directions without parsing application frames.
+/// This memory proxy models stream latency, not Tor's encryption or routing.
 fn delayed_network(
     identity: NetAddr,
     delay: Duration,
@@ -86,20 +86,21 @@ async fn copy_delayed(
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn secure_p2p_sessions_cross_an_opaque_delayed_relay() {
+async fn framed_p2p_messages_cross_a_delayed_stream_proxy() {
     let server_identity = NetAddr::TorV3([231; 32]);
-    let (server, mut incoming, bridge) = delayed_network(server_identity, Duration::from_millis(1));
+    let (_server_network, mut incoming, bridge) =
+        delayed_network(server_identity, Duration::from_millis(1));
     let (client, _incoming) = runtime::tor::test_support::network(NetAddr::TorV3([232; 32]), &[]);
     let endpoint = server_identity.endpoint(DEFAULT_P2P_PORT);
     let accept = async {
         let request = incoming.recv().await.ok_or(p2p::Error::Closed)?;
-        server.accept_p2p(request.stream).await
+        Ok::<_, p2p::Error>(request.stream)
     };
     let (client, server) = tokio::time::timeout(Duration::from_secs(10), async {
-        tokio::try_join!(client.connect_p2p(&endpoint), accept)
+        tokio::try_join!(client.connect(&endpoint), accept)
     })
     .await
-    .expect("the opaque relay must carry the secure handshake")
+    .expect("the stream proxy must deliver an onion connection")
     .unwrap();
     let (mut client_writer, mut client_reader) = transport::split(client);
     let (mut server_writer, mut server_reader) = transport::split(server);
@@ -122,7 +123,7 @@ async fn secure_p2p_sessions_cross_an_opaque_delayed_relay() {
         );
     })
     .await
-    .expect("the opaque relay must carry encrypted application messages");
+    .expect("the stream proxy must carry framed application messages");
     bridge.abort();
 }
 
@@ -328,7 +329,7 @@ async fn delayed_three_node_relay_reports_timings() {
     assert_eq!(third_metrics.block_timing.validation.count, SAMPLES as u64);
     let report = json!({
         "measurement": "source_submission_to_follower_tip",
-        "transport": "memory_with_fixed_encrypted_chunk_delay",
+        "transport": "memory_with_fixed_stream_chunk_delay",
         "topology": "A -> B -> C",
         "wire_chunk_delay_us": CHUNK_DELAY.as_micros(),
         "mainnet_target_seconds": runtime::config::Network::Mainnet.params().block_interval,

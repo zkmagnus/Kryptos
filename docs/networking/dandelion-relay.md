@@ -69,7 +69,7 @@ and duplicate stems do not extend the original fail-safe.
 ## Scope and verification
 
 This is a gossip privacy policy layered over the
-[authenticated Tor transport](tls-over-tor.md). It does not change consensus,
+[authenticated Tor transport](onion-transport.md). It does not change consensus,
 transaction encoding or the wire message types. Transactions remain eligible
 for local mining while embargoed; inclusion in a validated block makes them
 public. Authenticated operator RPC can inspect the mempool, and is outside the

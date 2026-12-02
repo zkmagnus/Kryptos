@@ -44,7 +44,7 @@ impl TorFixture {
     }
 
     pub async fn connect(&self, endpoint: &str) -> p2p::Result<Stream> {
-        self.client.connect_p2p(endpoint).await
+        self.client.connect(endpoint).await
     }
 
     /// Preserves mock service identity across restarts of the same data directory.
@@ -79,7 +79,7 @@ impl TorFixture {
 
 /// Scripted service consuming only memory streams, with no operating-system socket.
 pub struct ScriptedService {
-    network: Arc<TorNetwork>,
+    _network: Arc<TorNetwork>,
     incoming: tokio::sync::mpsc::Receiver<Incoming>,
     pub identity: NetAddr,
 }
@@ -90,7 +90,7 @@ impl ScriptedService {
         let (network, incoming) =
             runtime::tor::test_support::network(identity, &[runtime::config::DEFAULT_P2P_PORT]);
         Self {
-            network,
+            _network: network,
             incoming,
             identity,
         }
@@ -98,11 +98,7 @@ impl ScriptedService {
 
     pub async fn accept(&mut self) -> Option<(Stream, ())> {
         let incoming = self.incoming.recv().await?;
-        self.network
-            .accept_p2p(incoming.stream)
-            .await
-            .ok()
-            .map(|stream| (stream, ()))
+        Some((incoming.stream, ()))
     }
 }
 

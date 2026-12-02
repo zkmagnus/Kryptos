@@ -28,8 +28,7 @@ sudo apt install --yes \
 ```
 
 This is the native dependency set used by the Linux build configuration. OpenSSL
-supports Arti's relay TLS backend. P2P TLS builds AWS-LC through
-Rustls using the native build tools above. The `tor-dirmgr` `static` feature compiles
+supports Arti's relay TLS backend. The `tor-dirmgr` `static` feature compiles
 the checked-in SQLite 3.54.1 source; no system SQLite development package is
 required. Tor directory downloads retain zlib/deflate support; optional XZ/Zstd
 codecs and their native build packages are excluded. Repository verification scripts require

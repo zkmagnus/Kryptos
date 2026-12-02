@@ -49,7 +49,7 @@ Run shell examples from the repository root unless an example says otherwise.
 
 - [Embedded Tor networking](networking/tor-only-networking.md)
 - [Tor transport settings](networking/tor-settings.md)
-- [TLS P2P sessions over Tor](networking/tls-over-tor.md)
+- [Onion P2P transport](networking/onion-transport.md)
 - [Dandelion++ relay and stem privacy](networking/dandelion-relay.md)
 
 ## Development and maintenance

@@ -401,10 +401,7 @@ fn block_charge(encoded_len: usize) -> Option<usize> {
 /// Application handshake and inbound-slot limits are enforced by the node.
 pub const MAX_PENDING_INBOUND: usize = 8;
 
-/// Admits an already secured P2P stream to the node actor.
-///
-/// The onion-service dispatcher completes the TLS session before calling
-/// this function; explicit actor unit tests can supply local framing fixtures.
+/// Admits an onion stream to the node actor for framed P2P communication.
 pub async fn accept(
     stream: Stream,
     events: mpsc::Sender<Event>,
@@ -497,7 +494,7 @@ pub fn dial(route: Route, id: PeerId, events: mpsc::Sender<Event>) -> JoinHandle
                 let _ = events.send(Event::DialFailed { id, target: route.target }).await;
                 return;
             }
-            connected = route.network.connect_p2p(&route.target) => connected,
+            connected = route.network.connect(&route.target) => connected,
         };
         match connected {
             Ok(stream) => {

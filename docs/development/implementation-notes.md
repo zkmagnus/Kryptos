@@ -20,7 +20,7 @@ from node policy and from transport behavior.
 | `crates/runtime/src/lib.rs` | Register the private header-validation helper. |
 | `crates/p2p/src/transport.rs` | Provide engine-independent boxed asynchronous streams, bounded framing, application deadlines, and complete-frame byte accounting. |
 | `crates/runtime/src/tor.rs`, `tor/engine.rs`, and `tor/network.rs` | Own validated Tor settings, the direct lower-level Arti engine/onion service, persistent identity, stream isolation, readiness, retry, and shutdown. |
-| `crates/runtime/src/tor/session.rs` | Establish the onion-key-authenticated TLS session before handing P2P an application stream. |
+| `crates/runtime/src/tor/network.rs` and `crates/runtime/src/net.rs` | Hand authenticated onion streams directly to P2P framing; rely on Tor transport encryption instead of an additional application TLS session. |
 | `crates/runtime/src/cli.rs` | Expose fixed defaults and explicit timeout, circuit, and retry options. |
 | `crates/p2p/src/peer.rs` | Complete the shared Version handshake in one RTT; use configured idle and ping-response deadlines. |
 | `crates/p2p/src/message.rs` | Reset the P2P protocol to version 1 for the new genesis and encode the optional duplicate-connection binding message. |

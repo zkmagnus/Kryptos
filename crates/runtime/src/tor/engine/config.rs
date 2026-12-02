@@ -102,8 +102,8 @@ impl tor_guardmgr::GuardMgrConfig for EngineConfig {
 impl tor_circmgr::CircMgrConfig for EngineConfig {}
 impl tor_hsclient::HsClientConnectorConfig for EngineConfig {}
 
-/// Native keystore shared by TLS signing and onion service, with the original
-/// state/keystore layout and strict permissions independent of the environment.
+/// Native keystore used by the onion service, with the original state/keystore
+/// layout and strict permissions independent of the environment.
 pub(super) fn storage(
     root: &Path,
 ) -> Result<(
