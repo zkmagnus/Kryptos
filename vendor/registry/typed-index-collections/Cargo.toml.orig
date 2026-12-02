@@ -27,7 +27,8 @@ default-features = false
 optional = true
 
 [dependencies.bincode]
-version = "2.0.1"
+version = "3.2.0"
+package = "bincode-next"
 default-features = false
 optional = true
 

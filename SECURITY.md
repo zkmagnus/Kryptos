@@ -44,8 +44,10 @@ do not deploy incompatible rules under an existing revision.
   relation. Successful payload decryption does not establish spending authority.
   Scanning cost grows with address keys times outputs; the wallet applies a local
   bound and requires an explicit recovery range.
-- Wallet files and JSON backups currently contain plaintext secrets. Unix
-  owner-only permissions reduce exposure but do not encrypt copies of files.
+- Wallet database files use password-based Argon2id key derivation and
+  XChaCha20-Poly1305 authenticated encryption. Exported JSON backups contain
+  plaintext secrets; the wallet password does not protect those exports.
+  Unix owner-only permissions reduce exposure but do not encrypt backup copies.
 - The node control token grants privileged access. Protect `rpc.token`; local
   control binds only to loopback, and remote clients connect through the node's
   onion service. The node does not expose an HTTP/JSON-RPC endpoint.

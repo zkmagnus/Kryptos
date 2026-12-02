@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "packages": [
+    {
+      "name": "kryptos-time-compat",
+      "version": "0.1.0",
+      "files": {
+        ".gitignore": "306fd52e74fca6746e12acc750f232de15e71da917756a1270d74c91f5eb7368",
+        "Cargo.lock": "3d2c6817fb6ad315fb820440def7e4f2eb08ceb3e523a61277c320fd8a9c43cb",
+        "Cargo.toml": "2743fe2b750ff4d44e198f5f4c9ec69ef6ab467d24ce0ea9e52f520fc0ed5b2b",
+        "README.md": "786b99e154224d5fe00b0578d8d87971f3d20010ab96cc45d6707500b0bcf511",
+        "src/lib.rs": "038f0e22097b037035b862bd6173dadc95bd98a939f794710d2eb697626a849b",
+        "tests/wire_formats.rs": "b97db67c8476c1754c0f4dc58bce05736c63539f6a98e9c4086a637001e82079"
+      }
+    }
+  ]
+}

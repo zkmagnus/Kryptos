@@ -48,7 +48,7 @@ futures = "0.3.34"
 humantime-serde = "1.1.1"
 itertools = "0.15.0"
 notify = { version = "8", default-features = false, features = ["macos_kqueue"] }
-paste = "1.0.15"
+paste = { package = "pastey", version = "=0.2.3" }
 postage = { version = "0.5.0", default-features = false, features = ["futures-traits"] }
 regex = { version = "1", default-features = false, features = ["std"] }
 serde = { version = "1.0.229", features = ["derive"] }

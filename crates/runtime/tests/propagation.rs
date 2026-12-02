@@ -14,7 +14,7 @@ use chain::pow::RandomXPow;
 use circuit::proof::ProvingKey;
 use crypto::keys::SpendingKey;
 use p2p::address::NetAddr;
-use p2p::transport::{self, Incoming, Stream, TorNetwork};
+use p2p::transport::{self, Stream};
 use protocol::address::KryptosAddress;
 use protocol::block::Block;
 use rand::SeedableRng;
@@ -23,6 +23,7 @@ use runtime::config::{Config, DEFAULT_P2P_PORT};
 use runtime::metrics::Metrics;
 use runtime::miner::Template;
 use runtime::node::{self, Handle, Request, Response, Submission};
+use runtime::tor::{Incoming, TorNetwork};
 use serde_json::{json, Value};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::sync::{mpsc, oneshot};
@@ -38,7 +39,8 @@ fn delayed_network(
     identity: NetAddr,
     delay: Duration,
 ) -> (Arc<TorNetwork>, mpsc::Receiver<Incoming>, JoinHandle<()>) {
-    let (network, mut incoming) = transport::test_support::network(identity, &[DEFAULT_P2P_PORT]);
+    let (network, mut incoming) =
+        runtime::tor::test_support::network(identity, &[DEFAULT_P2P_PORT]);
     let (forward, received) = mpsc::channel(32);
     let task = tokio::spawn(async move {
         let mut bridges = JoinSet::new();
@@ -48,7 +50,7 @@ fn delayed_network(
                 next = incoming.recv() => {
                     let Some(Incoming {port, stream}) = next else { break; };
                     let (application, relay) = tokio::io::duplex(64 * 1024);
-                    if forward.send(Incoming {port, stream: Stream::Memory(application)}).await.is_err() {
+                    if forward.send(Incoming {port, stream: Stream::from(application)}).await.is_err() {
                         break;
                     }
                     bridges.spawn(async move {
@@ -87,7 +89,7 @@ async fn copy_delayed(
 async fn secure_p2p_sessions_cross_an_opaque_delayed_relay() {
     let server_identity = NetAddr::TorV3([231; 32]);
     let (server, mut incoming, bridge) = delayed_network(server_identity, Duration::from_millis(1));
-    let (client, _incoming) = transport::test_support::network(NetAddr::TorV3([232; 32]), &[]);
+    let (client, _incoming) = runtime::tor::test_support::network(NetAddr::TorV3([232; 32]), &[]);
     let endpoint = server_identity.endpoint(DEFAULT_P2P_PORT);
     let accept = async {
         let request = incoming.recv().await.ok_or(p2p::Error::Closed)?;

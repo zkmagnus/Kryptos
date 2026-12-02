@@ -1219,13 +1219,13 @@ mod timespan {
     #[cfg(feature = "std")]
     declare_timespan_target!(SystemTime { i64, f64, String });
 
-    #[cfg(feature = "chrono_0_4")]
+    #[cfg(any())]
     declare_timespan_target!(::chrono_0_4::Duration { i64, f64, String });
-    #[cfg(feature = "chrono_0_4")]
+    #[cfg(any())]
     declare_timespan_target!(::chrono_0_4::DateTime<::chrono_0_4::Utc> { i64, f64, String });
-    #[cfg(all(feature = "chrono_0_4", feature = "std"))]
+    #[cfg(all(any(), feature = "std"))]
     declare_timespan_target!(::chrono_0_4::DateTime<::chrono_0_4::Local> { i64, f64, String });
-    #[cfg(feature = "chrono_0_4")]
+    #[cfg(any())]
     declare_timespan_target!(::chrono_0_4::NaiveDateTime { i64, f64, String });
 
     #[cfg(feature = "jiff_0_2")]

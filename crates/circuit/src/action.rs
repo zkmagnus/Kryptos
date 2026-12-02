@@ -4,10 +4,7 @@
 //! `anchor, nf_old, rk.x, rk.y, cmx_new, cv_net.x, cv_net.y,
 //!  cv_net_total.x, cv_net_total.y, net_sign`.
 
-use crypto::commitment::{ValueCommitTrapdoor, ValueCommitment};
-use crypto::curve::Generator;
-use crypto::merkle::{MerklePath, MERKLE_DEPTH};
-use crypto::poseidon::{affine_coords, note_commitment};
+use crypto::merkle::MERKLE_DEPTH;
 use group::Group;
 use halo2_proofs::circuit::{Layouter, SimpleFloorPlanner, Value};
 use halo2_proofs::plonk::{Advice, Circuit, Column, ConstraintSystem, Error, Fixed, Instance};
@@ -25,216 +22,16 @@ use crate::gadgets::range::check_value;
 use crate::gadgets::witness::Cell;
 use crate::Fp;
 
-/// Instance rows.
-pub mod rows {
-    /// The anchor.
-    pub const ANCHOR: usize = 0;
-    /// The old nullifier.
-    pub const NULLIFIER: usize = 1;
-    /// `rk.x`.
-    pub const RK_X: usize = 2;
-    /// `rk.y`.
-    pub const RK_Y: usize = 3;
-    /// The new note commitment.
-    pub const CMX: usize = 4;
-    /// `cv_net.x`.
-    pub const CV_X: usize = 5;
-    /// `cv_net.y`.
-    pub const CV_Y: usize = 6;
-    /// Aggregate `cv_net.x`.
-    pub const NET_TOTAL_X: usize = 7;
-    /// Aggregate `cv_net.y`.
-    pub const NET_TOTAL_Y: usize = 8;
-    /// Aggregate net sign, +1 for transfer and -1 for coinbase.
-    pub const NET_SIGN: usize = 9;
-    /// Number of rows.
-    pub const COUNT: usize = 10;
-}
+pub use proof_types::action::{rows, ActionWitness, NoteWitness, PublicInputs, SpendWitness};
 
 /// `log2` of the number of rows the circuit needs.
 pub const K: u32 = 12;
 
-/// The plaintext of a note as the circuit sees it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct NoteWitness {
-    /// Diversified base of the recipient.
-    pub g_d: pallas::Point,
-    /// Transmission key of the recipient.
-    pub pk_d: pallas::Point,
-    /// Value in smallest units.
-    pub value: u64,
-    /// Uniqueness nonce.
-    pub rho: Fp,
-    /// Nullifier nonce.
-    pub psi: Fp,
-    /// Commitment trapdoor.
-    pub rcm: Fp,
-}
-
-impl NoteWitness {
-    /// The commitment, computed outside the circuit.
-    pub fn commitment(&self) -> Fp {
-        note_commitment(
-            &self.g_d, &self.pk_d, self.value, &self.rho, &self.psi, &self.rcm,
-        )
-    }
-
-    fn values(note: &Value<Self>) -> NoteValues {
-        NoteValues {
-            value: note.map(|n| n.value),
-            psi: note.map(|n| n.psi),
-            rcm: note.map(|n| n.rcm),
-        }
-    }
-}
-
-/// Everything the prover knows about the spent note and its owner.
-#[derive(Clone, Debug)]
-pub struct SpendWitness {
-    /// The spent note.
-    pub note: NoteWitness,
-    /// Its path to the anchor. Ignored by the circuit when the value is 0.
-    pub path: MerklePath,
-    /// The spend validating key `ak`.
-    pub ak: pallas::Point,
-    /// The nullifier key.
-    pub nk: Fp,
-    /// The ivk commitment randomness.
-    pub rivk: Fp,
-    /// The spend authorization randomizer.
-    pub alpha: pallas::Scalar,
-}
-
-impl SpendWitness {
-    /// The nullifier, computed outside the circuit.
-    pub fn nullifier(&self) -> Fp {
-        crypto::poseidon::nullifier(
-            &self.nk,
-            &self.note.rho,
-            &self.note.psi,
-            &self.note.commitment(),
-        )
-    }
-
-    /// `rk = ak + [alpha] G_spend`, computed outside the circuit.
-    #[allow(clippy::arithmetic_side_effects)] // group arithmetic is modular
-    pub fn rk(&self) -> pallas::Point {
-        self.ak + Generator::SpendAuth.point() * self.alpha
-    }
-}
-
-/// The full private input of one action.
-#[derive(Clone, Debug)]
-pub struct ActionWitness {
-    /// The spend side.
-    pub spend: SpendWitness,
-    /// The created note.
-    pub output: NoteWitness,
-    /// The value commitment trapdoor.
-    pub rcv: pallas::Scalar,
-    /// Absolute net value of the whole transaction, shared by each action
-    /// witness in its proof bundle.
-    pub transaction_net: u64,
-    /// Sum of all per-action value commitment blindings in the transaction.
-    pub transaction_rcv: pallas::Scalar,
-    /// Whether the aggregate transaction net is negative (coinbase).
-    pub transaction_negative: bool,
-}
-
-impl ActionWitness {
-    /// `cv_net`, computed outside the circuit.
-    ///
-    /// # Errors
-    /// Returns an error if the net value does not fit `i64`, which cannot
-    /// happen for values below the supply cap.
-    pub fn cv_net(&self) -> Result<pallas::Point, crypto::Error> {
-        let net = i128::from(self.spend.note.value)
-            .checked_sub(i128::from(self.output.value))
-            .and_then(|net| i64::try_from(net).ok())
-            .ok_or(crypto::Error::Internal("net value overflow"))?;
-        let cv = ValueCommitment::commit(net, &ValueCommitTrapdoor::from_scalar(self.rcv));
-        Ok(*cv.as_point())
-    }
-
-    /// The transaction-wide net commitment repeated by each action proof.
-    pub fn transaction_cv_net(&self, negative: bool) -> Result<pallas::Point, crypto::Error> {
-        let magnitude = i64::try_from(self.transaction_net)
-            .map_err(|_| crypto::Error::Internal("transaction net exceeds i64"))?;
-        let value = if negative {
-            magnitude
-                .checked_neg()
-                .ok_or(crypto::Error::Internal("transaction net overflow"))?
-        } else {
-            magnitude
-        };
-        let cv = ValueCommitment::commit(
-            value,
-            &ValueCommitTrapdoor::from_scalar(self.transaction_rcv),
-        );
-        Ok(*cv.as_point())
-    }
-}
-
-/// The public inputs of one action.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct PublicInputs {
-    /// The tree root.
-    pub anchor: Fp,
-    /// The nullifier of the spent note.
-    pub nf_old: Fp,
-    /// The randomized verification key.
-    pub rk: pallas::Point,
-    /// The commitment of the created note.
-    pub cmx_new: Fp,
-    /// The net value commitment.
-    pub cv_net: pallas::Point,
-    /// The sum of all action net value commitments.
-    pub cv_net_total: pallas::Point,
-    /// The sign of the aggregate net value: +1 for transfers, -1 for coinbase.
-    pub net_sign: Fp,
-}
-
-impl PublicInputs {
-    /// Derives the public inputs from a witness.
-    ///
-    /// # Errors
-    /// Propagates [`ActionWitness::cv_net`] errors.
-    pub fn from_witness(anchor: Fp, witness: &ActionWitness) -> Result<Self, crypto::Error> {
-        // Field negation is defined modulo the prime and cannot overflow.
-        #[allow(clippy::arithmetic_side_effects)]
-        let net_sign = if witness.transaction_negative {
-            -Fp::one()
-        } else {
-            Fp::one()
-        };
-        Ok(Self {
-            anchor,
-            nf_old: witness.spend.nullifier(),
-            rk: witness.spend.rk(),
-            cmx_new: witness.output.commitment(),
-            cv_net: witness.cv_net()?,
-            cv_net_total: witness.transaction_cv_net(witness.transaction_negative)?,
-            net_sign,
-        })
-    }
-
-    /// The single instance column, in row order.
-    pub fn to_instance(&self) -> Vec<Vec<Fp>> {
-        let (rk_x, rk_y) = affine_coords(&self.rk);
-        let (cv_x, cv_y) = affine_coords(&self.cv_net);
-        let (net_total_x, net_total_y) = affine_coords(&self.cv_net_total);
-        vec![vec![
-            self.anchor,
-            self.nf_old,
-            rk_x,
-            rk_y,
-            self.cmx_new,
-            cv_x,
-            cv_y,
-            net_total_x,
-            net_total_y,
-            self.net_sign,
-        ]]
+fn note_values(note: &Value<NoteWitness>) -> NoteValues {
+    NoteValues {
+        value: note.map(|n| n.value),
+        psi: note.map(|n| n.psi),
+        rcm: note.map(|n| n.rcm),
     }
 }
 
@@ -375,7 +172,7 @@ impl ActionCircuit {
             &coords(&g_d_old).into(),
             &coords(&pk_d_old).into(),
             rho_old,
-            NoteWitness::values(&old),
+            note_values(&old),
         )?;
 
         // 2. membership or dummy
@@ -469,7 +266,7 @@ impl ActionCircuit {
             &coords(&g_d_new).into(),
             &coords(&pk_d_new).into(),
             nf_old,
-            NoteWitness::values(&new),
+            note_values(&new),
         )?;
         layouter.constrain_instance(note.cm.cell(), config.instance, rows::CMX)?;
         Ok(note)
@@ -574,6 +371,7 @@ fn constrain_point(
 
 #[cfg(test)]
 mod tests {
+    use crypto::commitment::{ValueCommitTrapdoor, ValueCommitment};
     use crypto::keys::{FullViewingKey, SpendingKey};
     use crypto::merkle::{MerklePath, MerkleTree, EMPTY_LEAF, MERKLE_DEPTH};
     use crypto::signature::{RandomizedVerificationKey, SpendAuthRandomizer};
@@ -596,6 +394,7 @@ mod tests {
         }
     }
 
+    #[derive(Clone)]
     struct Fixture {
         witness: ActionWitness,
         public: PublicInputs,
@@ -739,14 +538,73 @@ mod tests {
     #[test]
     fn wrong_nullifier_key_breaks_spend_authority() {
         let mut f = fixture(7, 1_000);
+        assert_eq!(prove(&f, &f.public), Ok(()));
+        let owned_note = f.witness.spend.note;
+        let original_path = f.witness.spend.path.clone();
         f.witness.spend.nk += Fp::one();
-        // nk feeds both the nullifier and ivk; recompute the public nullifier
-        // so only the spend authority constraint can fail.
-        let public = PublicInputs {
-            nf_old: f.witness.spend.nullifier(),
-            ..f.public
-        };
-        assert!(fails(&f, &public));
+        // nk feeds both the nullifier and ivk. Repair the output's dependent
+        // rho and commitment as well as the public nullifier, retaining the
+        // originally owned recipient and membership path. Output chaining or
+        // stale public inputs must not be the reason this attack fails.
+        f.witness.output.rho = f.witness.spend.nullifier();
+        let public = PublicInputs::from_witness(f.public.anchor, &f.witness).unwrap();
+        assert_ne!(public.nf_old, f.public.nf_old);
+        assert_ne!(public.cmx_new, f.public.cmx_new);
+        assert_eq!(f.witness.spend.note, owned_note);
+        assert_eq!(f.witness.spend.path, original_path);
+        assert_eq!(public.rk, f.public.rk);
+        assert_eq!(public.cv_net, f.public.cv_net);
+        assert_eq!(public.cv_net_total, f.public.cv_net_total);
+        let failures = prove(&f, &public).expect_err("foreign nk must fail ownership equality");
+        assert!(
+            failures
+                .iter()
+                .all(|failure| matches!(failure, VerifyFailure::Permutation { .. })),
+            "ownership equality must reject after successful synthesis: {failures:?}"
+        );
+    }
+
+    #[test]
+    fn each_public_instance_row_is_bound_after_successful_synthesis() {
+        // Mutating the instance directly also reaches invalid point-coordinate
+        // pairs and signs that the typed PublicInputs/point APIs cannot express.
+        // Two reproducible nonzero spends are a bounded mutation campaign, not
+        // an exhaustive statement about the relation.
+        for seed in [0xC031u64, 0xC032] {
+            let f = fixture(seed, 1_000);
+            assert_eq!(prove(&f, &f.public), Ok(()), "seed {seed}");
+            let circuit = ActionCircuit::new(f.witness.clone());
+            for row in 0..rows::COUNT {
+                let mut instance = f.public.to_instance();
+                instance[0][row] += Fp::one();
+                let failures = MockProver::run(K, &circuit, instance)
+                    .expect("public-input mutation must synthesize")
+                    .verify()
+                    .expect_err("every public instance row must be constrained");
+                assert!(
+                    failures.iter().all(|failure| matches!(
+                        failure,
+                        VerifyFailure::ConstraintNotSatisfied { .. }
+                            | VerifyFailure::Permutation { .. }
+                            | VerifyFailure::Lookup { .. }
+                    )),
+                    "seed {seed}, row {row}: expected constraint rejection, got {failures:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn invalid_public_aggregate_signs_fail_after_successful_synthesis() {
+        let f = fixture(0xC033, 1_000);
+        assert_eq!(prove(&f, &f.public), Ok(()));
+        for sign in [Fp::zero(), Fp::from(2), -Fp::one()] {
+            let public = PublicInputs {
+                net_sign: sign,
+                ..f.public
+            };
+            assert!(fails(&f, &public), "invalid or inconsistent sign {sign:?}");
+        }
     }
 
     #[test]
@@ -838,15 +696,73 @@ mod tests {
 
     #[test]
     fn identity_points_are_rejected() {
-        let mut f = fixture(16, 1_000);
-        f.witness.output.g_d = pallas::Point::identity();
-        let public = PublicInputs {
-            cmx_new: f.witness.output.commitment(),
-            ..f.public
-        };
-        // Identity points are rejected during synthesis by the ECC gadget.
-        let circuit = ActionCircuit::new(f.witness);
-        assert!(MockProver::run(K, &circuit, public.to_instance()).is_err());
+        let valid = fixture(16, 1_000);
+        assert_eq!(prove(&valid, &valid.public), Ok(()));
+        for role in ["old g_d", "old pk_d", "ak", "new g_d", "new pk_d"] {
+            let mut f = valid.clone();
+            match role {
+                "old g_d" => f.witness.spend.note.g_d = pallas::Point::identity(),
+                "old pk_d" => f.witness.spend.note.pk_d = pallas::Point::identity(),
+                "ak" => f.witness.spend.ak = pallas::Point::identity(),
+                "new g_d" => f.witness.output.g_d = pallas::Point::identity(),
+                "new pk_d" => f.witness.output.pk_d = pallas::Point::identity(),
+                _ => unreachable!(),
+            }
+            let mut tree = MerkleTree::new();
+            let position = tree.append(f.witness.spend.note.commitment()).unwrap();
+            f.witness.spend.path = tree.path(position).unwrap();
+            f.witness.output.rho = f.witness.spend.nullifier();
+            let public = PublicInputs::from_witness(tree.root(), &f.witness).unwrap();
+            // This specifically covers the host gadget's synthesis rejection.
+            // It does not claim to bypass the point type and test malicious
+            // coordinate assignments against the nonidentity gate itself.
+            let circuit = ActionCircuit::new(f.witness);
+            assert!(
+                matches!(
+                    MockProver::run(K, &circuit, public.to_instance()),
+                    Err(Error::Synthesis)
+                ),
+                "identity role {role} must fail during synthesis"
+            );
+        }
+    }
+
+    #[test]
+    fn point_roles_are_bound_by_ownership_or_output_commitment_constraints() {
+        let valid = fixture(0xC061, 1_000);
+        assert_eq!(prove(&valid, &valid.public), Ok(()));
+        let replacement = pallas::Point::random(ChaCha20Rng::seed_from_u64(0xC062));
+        for role in ["old g_d", "old pk_d", "ak", "new g_d", "new pk_d"] {
+            let mut f = valid.clone();
+            match role {
+                "old g_d" => f.witness.spend.note.g_d = replacement,
+                "old pk_d" => f.witness.spend.note.pk_d = replacement,
+                "ak" => f.witness.spend.ak = replacement,
+                "new g_d" => f.witness.output.g_d = replacement,
+                "new pk_d" => f.witness.output.pk_d = replacement,
+                _ => unreachable!(),
+            }
+            let output_role = role.starts_with("new");
+            let mut tree = MerkleTree::new();
+            let position = tree.append(f.witness.spend.note.commitment()).unwrap();
+            f.witness.spend.path = tree.path(position).unwrap();
+            f.witness.output.rho = f.witness.spend.nullifier();
+            let mut public = PublicInputs::from_witness(tree.root(), &f.witness).unwrap();
+            if output_role {
+                // A different valid recipient is legitimate when its new
+                // commitment is published, but cannot open the original cmx.
+                assert_eq!(prove(&f, &public), Ok(()), "valid replacement {role}");
+                public.cmx_new = valid.public.cmx_new;
+            }
+            let failures = prove(&f, &public)
+                .expect_err("a foreign owner or stale output commitment must fail constraints");
+            assert!(
+                failures
+                    .iter()
+                    .all(|failure| matches!(failure, VerifyFailure::Permutation { .. })),
+                "point role {role} must synthesize and fail equality: {failures:?}"
+            );
+        }
     }
 
     #[test]

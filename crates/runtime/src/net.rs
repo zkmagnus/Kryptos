@@ -4,12 +4,11 @@ use std::mem::size_of;
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
+use crate::tor::{TorNetwork, TorSettings, TorStatus};
 use p2p::address::{NetAddr, PeerKey};
 use p2p::message::{Message, MAX_MESSAGE_LEN};
 use p2p::peer::Direction;
-use p2p::transport::{
-    split, ConnectionReader, ConnectionWriter, Stream, TorNetwork, TorSettings, TorStatus,
-};
+use p2p::transport::{split, ConnectionReader, ConnectionWriter, Stream};
 use protocol::action::{Action, ACTION_LEN};
 use protocol::block::{max_block_transactions, Block, BlockHeader};
 use protocol::transaction::Transaction;
@@ -664,8 +663,8 @@ async fn read_loop(
 
 #[cfg(test)]
 mod tests {
+    use crate::tor::test_support;
     use p2p::message::Inventory;
-    use p2p::transport::test_support;
     use protocol::block::{empty_header, BlockHash};
     use protocol::bytes::Encodable;
     use protocol::transaction::Anchor;

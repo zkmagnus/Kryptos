@@ -195,7 +195,7 @@ impl fmt::UpperHex for Mpint {
     }
 }
 
-#[cfg(any(feature = "dsa", feature = "rsa"))]
+#[cfg(feature = "dsa")]
 impl TryFrom<bigint::BigUint> for Mpint {
     type Error = Error;
 
@@ -204,7 +204,7 @@ impl TryFrom<bigint::BigUint> for Mpint {
     }
 }
 
-#[cfg(any(feature = "dsa", feature = "rsa"))]
+#[cfg(feature = "dsa")]
 impl TryFrom<&bigint::BigUint> for Mpint {
     type Error = Error;
 
@@ -214,7 +214,7 @@ impl TryFrom<&bigint::BigUint> for Mpint {
     }
 }
 
-#[cfg(any(feature = "dsa", feature = "rsa"))]
+#[cfg(feature = "dsa")]
 impl TryFrom<Mpint> for bigint::BigUint {
     type Error = Error;
 
@@ -223,7 +223,7 @@ impl TryFrom<Mpint> for bigint::BigUint {
     }
 }
 
-#[cfg(any(feature = "dsa", feature = "rsa"))]
+#[cfg(feature = "dsa")]
 impl TryFrom<&Mpint> for bigint::BigUint {
     type Error = Error;
 
@@ -232,6 +232,42 @@ impl TryFrom<&Mpint> for bigint::BigUint {
             .as_positive_bytes()
             .map(bigint::BigUint::from_bytes_be)
             .ok_or(Error::Crypto)
+    }
+}
+
+// RSA 0.10 uses fixed-precision crypto-bigint integers, while optional DSA
+// still uses num-bigint-dig. Keep secret serialization buffers zeroized.
+#[cfg(feature = "rsa")]
+impl TryFrom<&rsa::BoxedUint> for Mpint {
+    type Error = Error;
+
+    fn try_from(uint: &rsa::BoxedUint) -> Result<Mpint> {
+        let bytes = Zeroizing::new(uint.to_be_bytes());
+        Mpint::from_positive_bytes(bytes.as_ref())
+    }
+}
+
+#[cfg(feature = "rsa")]
+impl TryFrom<rsa::BoxedUint> for Mpint {
+    type Error = Error;
+
+    fn try_from(uint: rsa::BoxedUint) -> Result<Mpint> {
+        let uint = Zeroizing::new(uint);
+        Mpint::try_from(&*uint)
+    }
+}
+
+#[cfg(feature = "rsa")]
+impl TryFrom<&Mpint> for rsa::BoxedUint {
+    type Error = Error;
+
+    fn try_from(mpint: &Mpint) -> Result<rsa::BoxedUint> {
+        let bytes = mpint.as_positive_bytes().ok_or(Error::Crypto)?;
+        let bits = u32::try_from(bytes.len())
+            .ok()
+            .and_then(|len| len.checked_mul(8))
+            .ok_or(Error::Crypto)?;
+        rsa::BoxedUint::from_be_slice(bytes, bits).map_err(|_| Error::Crypto)
     }
 }
 

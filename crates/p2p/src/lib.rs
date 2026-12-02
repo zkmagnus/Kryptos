@@ -3,7 +3,7 @@
 //!
 //! Every protocol state machine here is pure: it takes messages, time and
 //! randomness as inputs and returns events, so it is tested without
-//! sockets. Only [`transport`] touches the network.
+//! sockets. [`transport`] frames byte streams supplied by the application runtime.
 //!
 //! - [`message`]: the message set and its canonical encoding.
 //! - [`codec`]: length-prefixed framing of messages on a byte stream.
@@ -11,7 +11,7 @@
 //! - [`peer`]: handshake, keepalive and misbehavior scoring for one peer.
 //! - [`addrbook`]: known addresses, bans and connection candidates.
 //! - [`sync`]: locators and headers-first block download.
-//! - [`transport`]: a Tor stream running the framed application protocol,
+//! - [`transport`]: an established async stream running the framed application protocol,
 //!   split into reader and writer halves.
 #![cfg_attr(
     test,
@@ -30,7 +30,6 @@ mod error;
 pub mod message;
 pub mod peer;
 mod random;
-mod session;
 pub mod snapshot;
 pub mod sync;
 pub mod transport;

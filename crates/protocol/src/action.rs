@@ -4,10 +4,10 @@
 //! The [`ActionBody`] is the part covered by the transaction id and the
 //! signature message. The [`Action`] adds the spend authorization signature.
 
-use circuit::action::PublicInputs;
 use crypto::commitment::{NoteCommitment, ValueCommitment};
 use crypto::encoding::ENCODED_LEN;
 use crypto::signature::{RandomizedVerificationKey, SpendAuthSignature, SIGNATURE_LEN};
+use proof_types::action::PublicInputs;
 
 use crate::bytes::{Encodable, Reader, Writer};
 use crate::encryption::{EncryptedNote, ENCRYPTED_NOTE_LEN};

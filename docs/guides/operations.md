@@ -16,9 +16,15 @@ Install the native build prerequisites for your platform:
 
 | Platform | Prerequisites |
 | --- | --- |
-| Linux x86_64 / aarch64 | C and C++ compilers, CMake, and pkg-config; on Debian/Ubuntu: `build-essential cmake pkg-config libssl-dev libsqlite3-dev liblzma-dev libzstd-dev` |
-| macOS Intel / Apple Silicon | Xcode Command Line Tools and CMake; with Homebrew: `xcode-select --install` then `brew install cmake pkg-config sqlite` |
-| Windows x86_64 MSVC | Visual Studio Build Tools with the Desktop development with C++ workload and Windows SDK, plus CMake and native SQLite libraries |
+| Linux x86_64 / aarch64 | C and C++ compilers, CMake, and pkg-config; on Debian/Ubuntu: `build-essential cmake pkg-config libssl-dev liblzma-dev libzstd-dev` |
+| macOS Intel / Apple Silicon | Xcode Command Line Tools and CMake; with Homebrew: `xcode-select --install` then `brew install cmake pkg-config` |
+| Windows x86_64 MSVC | Visual Studio Build Tools with the Desktop development with C++ workload and Windows SDK, plus CMake |
+
+The `tor-dirmgr` `static` feature builds the vendored SQLite 3.54.1 source. A system
+SQLite runtime is not required for the normal build. Avoid native-library
+environment overrides that would select an unreviewed system SQLite version.
+The [SQLite/RSA migration report](../reports/sqlite-rsa-remediation-2026-12-01.md)
+records the compatibility patches, cache recovery tests, and remaining audit work.
 
 Build the node and wallet command-line binaries from the repository root:
 
@@ -59,8 +65,9 @@ node, wallet, local scanner (`scan`), and wallet API service (`wallet-api`).
 
 ## Test network over embedded Tor
 
-Tor is embedded through Arti; no daemon, SOCKS listener or router port forwarding
-is needed. Give each node and concurrent standalone client a separate datadir.
+Tor is embedded through Arti and managed by `runtime::tor`; no daemon, SOCKS
+listener or router port forwarding is needed. Give each node and concurrent
+standalone client a separate datadir.
 Arti stores private persistent state and identity keys below `<datadir>/tor/state`
 and caches below `<datadir>/tor/cache`. The service nickname is fixed. Back up the
 state directory with the node stopped; losing its identity key changes the onion
@@ -392,7 +399,7 @@ The default workspace suite does not contact public Tor. To request the ignored
 transport and real-node handshake checks explicitly:
 
 ```sh
-cargo test -p p2p --test real_tor --locked --offline -- --ignored --nocapture
+cargo test -p runtime --test onion_transport --locked --offline -- --ignored --nocapture
 cargo test -p runtime --test tor_embedded --locked --offline -- --ignored --nocapture
 ```
 
@@ -467,9 +474,17 @@ for the exact command and what the run covered. The earlier embedded Tor migrati
 checks are recorded in the [Tor verification report](../networking/tor-only-networking.md#dependencies-and-verification).
 
 Historical advisory findings and the daemon-era test results must not be confused
-with current validation. A refreshed RustSec audit of the embedded dependency
-graph is still required. CI retains `cargo audit --deny warnings`, including
-yanked release checking. A cached or older successful audit is not current coverage.
+with current validation. The [December 1, 2026 fresh RustSec audit](../reports/dependency-audit-2026-12-01.md)
+of the embedded dependency graph found five vulnerability advisories and four
+unmaintained warnings. The subsequent Dalek/URL and
+[SQLite/RSA updates](../reports/sqlite-rsa-remediation-2026-12-01.md) reduce that
+to one vulnerability and four warnings. The [final dependency maintenance
+follow-up](../reports/dependency-maintenance-2026-12-01.md) resolves those remaining
+findings: the fresh strict audit passes with zero vulnerabilities and warnings.
+This does not claim public release readiness. Refresh the audit on the final
+release candidate. CI
+retains `cargo audit --deny warnings`, including yanked release checking. A
+cached or older successful audit is not current coverage.
 
 Before a public release, maintainers must resolve failing checks, obtain the
 independent protocol and cryptography reviews required by

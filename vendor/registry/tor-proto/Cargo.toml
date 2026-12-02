@@ -423,7 +423,8 @@ version = "0.4"
 version = "1.1"
 
 [dev-dependencies.humantime]
-version = "2"
+version = "=0.1.0"
+package = "kryptos-time-compat"
 
 [dev-dependencies.itertools]
 version = "0.15.0"

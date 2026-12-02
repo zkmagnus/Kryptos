@@ -1,0 +1,30 @@
+{
+  "version": 1,
+  "packages": [
+    {
+      "name": "base16ct",
+      "version": "1.0.0",
+      "archive_sha256": "fd307490d624467aa6f74b0eabb77633d1f758a7b25f12bceb0b22e08d9726f6"
+    },
+    {
+      "name": "crypto-bigint",
+      "version": "0.7.11",
+      "archive_sha256": "914c195c4d7fbc5ed7f88d14cbf85914d5c664967658d43404b263913a477e82"
+    },
+    {
+      "name": "crypto-primes",
+      "version": "0.7.2",
+      "archive_sha256": "3633a51a39c69ebbaa4feaa694bd83d241e4093901c84a0963b19d9bb3f0cf8f"
+    },
+    {
+      "name": "pem-rfc7468",
+      "version": "1.0.0",
+      "archive_sha256": "a6305423e0e7738146434843d1694d621cce767262b2a86910beab705e4493d9"
+    },
+    {
+      "name": "serdect",
+      "version": "0.4.3",
+      "archive_sha256": "66cf8fedced2fcf12406bcb34223dffb92eaf34908ede12fed414c82b7f00b3e"
+    }
+  ]
+}

@@ -42,7 +42,7 @@ def sha256(path: Path) -> str:
 
 
 def source_snapshot(root: Path) -> dict[str, str]:
-    paths = [path for crate in ("circuit", "crypto")
+    paths = [path for crate in ("circuit", "crypto", "proof-types")
              for path in (root / "crates" / crate / "src").rglob("*.rs")]
     return {path.relative_to(root).as_posix(): sha256(path) for path in sorted(paths)}
 

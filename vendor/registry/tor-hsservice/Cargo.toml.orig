@@ -100,7 +100,7 @@ fs-mistrust = { path = "../fs-mistrust", version = "0.16.1", features = ["serde"
 futures = "0.3.34"
 growable-bloom-filter = "2.1.1"
 hex = "0.4"
-humantime = "2"
+humantime = { package = "kryptos-time-compat", version = "=0.1.0" }
 itertools = "0.15.0"
 k12 = "0.5.1"
 metrics = { version = "0.24.6", optional = true }

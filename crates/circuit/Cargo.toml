@@ -8,6 +8,7 @@ license.workspace = true
 
 [dependencies]
 crypto.workspace = true
+proof-types.workspace = true
 halo2_proofs.workspace = true
 halo2_gadgets.workspace = true
 pasta_curves.workspace = true

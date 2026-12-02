@@ -11,19 +11,64 @@ For each spend the circuit constrains `pk_d = [ivk] g_d`, with
 of `g_d` and `pk_d`, plus `value`, `rho`, `psi`, and `rcm`. Membership, nullifier,
 randomized authorization, rho chaining and transaction balance remain proven.
 
-| Actions | Proof bytes (excluding the `RHA1` envelope marker) |
+| Actions | Proof bytes (excluding the `KRYP` envelope marker) |
 | --- | ---: |
 | 2 | 8,736 |
 | 4 | 14,496 |
 | 8 | 26,016 |
 | 16 | 49,056 |
 
-Transaction encodings retain their active versions; encrypted notes use version 1. The withdrawn
-`RHA2` proofs are rejected; existing data must not be relabeled or
-reinterpreted as this format. The retained
-the withdrawn ownership experiment and
+Transaction encodings retain their active versions; encrypted notes use version 1.
+The legacy `RHA1`, `RHA2`, `RHV1`, and `RHV2` proof envelopes are rejected;
+existing data must not be relabeled or reinterpreted as this format.
+The withdrawn ownership experiment and
 [K18 readiness audit](../reports/k18-runner-readiness.md) describe the former
 relation, not the resource requirements of this circuit.
+
+## Proof envelope marker (2026-11-30)
+
+Proof bytes, the envelope, the action-class length table, and plain action
+inputs live in the engine-independent `proof-types` crate. `protocol::proof`
+and the existing `circuit::proof` paths re-export the format types. Constructing
+or decoding these types does not verify a proof. The envelope parser retains
+its existing framing checks; transaction shape and engine verification still
+enforce the exact class length and cryptographic validity separately.
+
+Key generation, proving, individual verification, and batch verification stay
+in `circuit`. Proving uses `ProvingKey::prove` or `prove_envelope`; verification
+uses `VerifyingKey::verify` or `verify_envelope`. These engine operations are
+no longer methods on the byte containers. The circuit constraints, public-input
+row order, transcript, marker, size table, and deterministic proof/VK pins are
+unchanged by this separation.
+
+`protocol` has no default proof-engine feature. Its parsing, transaction shape,
+fee rules, and signature checks build without `circuit`, `halo2_proofs`, or
+`halo2_gadgets`. The optional `proof-engine` feature provides the builder and
+proof-verification adapters; `chain`, `wallet`, and `runtime` request it
+explicitly. Standalone P2P and storage builds do not request it. Protocol tests
+enable it through a development dependency. Run
+`python3 scripts/checks/check_crate_boundaries.py` to check the isolated graphs;
+a workspace build alone cannot detect feature leakage from the full node.
+
+The selected action-proof envelope is `KRYP || action_proof`, using the four
+ASCII bytes `4b 52 59 50`. This replaces the former `RHA1` marker with the
+Kryptos marker. Envelope parsing rejects missing or incorrect markers and an
+empty proof body. The action proof must still have the
+exact length assigned to its action class and pass proof verification.
+
+The marker changes serialized transactions and complete block-body commitments.
+The circuit relation, public inputs, Halo2 proof bytes, VK, fees, nullifier
+rules, and note encryption are unaffected. Transaction IDs and signature
+messages exclude the proof envelope, so they are unaffected for the same
+effecting data; a digest of the full transaction encoding changes.
+
+The chain rules digest already binds the proof marker and refuses databases
+created with the former marker. This selects a new launch profile for both
+networks; it does not define a height-based conversion or activate a migration
+on a running public network. Preserve old databases and backups with their
+matching software rather than rewriting stored markers or rules metadata.
+Independent reviews before network activation remain required by
+[CONTRIBUTING.md](../../CONTRIBUTING.md).
 
 ## Generator domains and regression history
 
@@ -86,3 +131,7 @@ The malicious ownership witnesses must synthesize before their constraints are
 checked. Identity points have a separate synthesis-rejection test. A foreign
 Pallas recipient is tested with a consistent commitment, tree and public inputs
 so that its ownership relation is the failing condition.
+
+See the [soundness invariant and test map](../development/soundness-invariants.md)
+for the circuit, protocol, and state checks that jointly enforce transaction
+validity, the existing adversarial tests, and the remaining coverage work.

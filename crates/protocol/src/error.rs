@@ -33,7 +33,11 @@ pub enum Error {
     /// A cryptographic error from the lower layer.
     #[error(transparent)]
     Crypto(#[from] crypto::Error),
+    /// A proof envelope has an invalid encoding.
+    #[error(transparent)]
+    Proof(#[from] proof_types::Error),
     /// A proving or verifying error from the circuit layer.
+    #[cfg(feature = "proof-engine")]
     #[error(transparent)]
     Circuit(#[from] circuit::Error),
 }

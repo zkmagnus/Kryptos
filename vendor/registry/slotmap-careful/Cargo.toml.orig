@@ -12,7 +12,7 @@ categories = ["data-structures"]
 repository = "https://gitlab.torproject.org/tpo/core/arti.git/"
 
 [dependencies]
-paste = "1.0.15"
+paste = { package = "pastey", version = "=0.2.3" }
 serde = "1.0"
 slotmap = { version = "1.1.1", features = ["serde"] }
 thiserror = "2"

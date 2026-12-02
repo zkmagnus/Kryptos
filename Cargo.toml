@@ -4,8 +4,10 @@ exclude = ["fuzz"]
 default-members = ["crates/runtime"]
 members = [
     "crates/crypto",
+    "crates/proof-types",
     "crates/circuit",
     "crates/protocol",
+    "crates/chain-types",
     "crates/chain",
     "crates/storage",
     "crates/p2p",
@@ -15,6 +17,7 @@ members = [
 
 [patch.crates-io]
 randomx-bindings-sys = { path = "vendor/patches/randomx-bindings-sys" }
+kryptos-time-compat = { path = "vendor/patches/kryptos-time-compat" }
 
 [workspace.package]
 version = "0.1.0"
@@ -25,8 +28,10 @@ license = "GPL-3.0-or-later"
 [workspace.dependencies]
 # internal
 crypto = { path = "crates/crypto" }
+proof-types = { path = "crates/proof-types" }
 circuit = { path = "crates/circuit" }
 protocol = { path = "crates/protocol" }
+chain-types = { path = "crates/chain-types" }
 chain = { path = "crates/chain" }
 storage = { path = "crates/storage" }
 p2p = { path = "crates/p2p" }
@@ -69,21 +74,37 @@ serde_json = "1"
 # networking
 sha3 = "0.10"
 data-encoding = "2"
-arti-client = { version = "=0.48.0", default-features = false, features = ["tokio", "native-tls", "compression", "onion-service-client", "onion-service-service", "onion-service-cli-extra", "vanguards"] }
+# Direct orchestration of Tor managers; directory zlib is unconditional.
+# Omit optional XZ/Zstd codecs and retain bundled SQLite and full vanguards.
 tor-hsservice = "=0.48.0"
 tor-hscrypto = "=0.48.0"
 tor-rtcompat = { version = "=0.48.0", features = ["tokio", "native-tls"] }
 tor-cell = "=0.48.0"
 tor-config = "=0.48.0"
 tor-guardmgr = "=0.48.0"
-tor-proto = "=0.48.0"
+tor-proto = { version = "=0.48.0", features = ["tokio"] }
 tor-llcrypto = "=0.48.0"
+tor-chanmgr = "=0.48.0"
+tor-circmgr = { version = "=0.48.0", features = ["hs-client", "hs-service", "vanguards"] }
+tor-dirmgr = { version = "=0.48.0", default-features = false, features = ["mmap", "static"] }
+tor-dircommon = "=0.48.0"
+# Upstream path-variable helpers; this feature does not depend on the facade crate.
+tor-config-path = { version = "=0.48.0", features = ["arti-client"] }
+tor-keymgr = { version = "=0.48.0", default-features = false, features = ["keymgr", "onion-service-cli-extra"] }
+tor-memquota = "=0.48.0"
+tor-persist = { version = "=0.48.0", features = ["state-dir"] }
+tor-netdir = "=0.48.0"
+tor-netdoc = "=0.48.0"
+tor-protover = "=0.48.0"
+tor-hsclient = { version = "=0.48.0", features = ["keymgr"] }
+pwd-grp = "=1.0.2"
 rustls = { version = "=0.23.46", default-features = false, features = ["std", "aws_lc_rs"] }
 tokio-rustls = { version = "=0.26.4", default-features = false, features = ["aws_lc_rs"] }
 futures-util = { version = "0.3", features = ["std", "async-await"] }
 fs-mistrust = "=0.16.1"
 safelog = "=0.10.1"
-tokio = { version = "1", default-features = false, features = ["rt", "net", "io-util", "time", "sync", "process"] }
+# Each crate opts into the Tokio capabilities it uses.
+tokio = { version = "1", default-features = false }
 
 # testing
 rand = "0.8"

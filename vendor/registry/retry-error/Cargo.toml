@@ -48,7 +48,8 @@ name = "retry_error"
 path = "src/lib.rs"
 
 [dependencies.humantime]
-version = "2"
+version = "=0.1.0"
+package = "kryptos-time-compat"
 
 [dev-dependencies.anyhow]
 version = "1.0.104"

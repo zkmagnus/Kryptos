@@ -1,0 +1,26 @@
+[package]
+name = "kryptos-rsa-migration-regressions"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+# Isolate focused dependency regressions from application feature selection.
+[workspace]
+
+[dev-dependencies]
+base64ct = { version = "1", features = ["alloc"] }
+rsa = { version = "=0.10.0", features = ["pkcs1v15"] }
+rand = "0.10.3"
+rand_core_06 = { package = "rand_core", version = "=0.6.4" }
+ssh-key = { package = "ssh-key-fork-arti", version = "=0.6.7", features = ["rsa", "std"] }
+signature_2 = { package = "signature", version = "=2.2.0" }
+tor-key-forge = "=0.48.0"
+tor-llcrypto = "=0.48.0"
+tempfile = "3"
+
+[patch.crates-io]
+kryptos-time-compat = { path = "../../../vendor/patches/kryptos-time-compat" }
+
+[profile.test]
+opt-level = 1
+debug = 0

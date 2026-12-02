@@ -1,26 +1,64 @@
 # Embedded Tor networking
 
-Kryptos uses `arti-client = 0.48.0` and `tor-hsservice = 0.48.0` in the
-application process. Peer and remote RPC destinations must be valid Tor v3 onion
+Kryptos embeds the Arti 0.48.0 Tor components directly in the application
+process. The `arti-client` crate and legacy backend are removed. Peer and remote
+RPC destinations must be valid Tor v3 onion
 endpoints. There is no external Tor daemon, SOCKS proxy, process supervision,
 torrc generation, hostname-file lookup, direct transport, or local DNS fallback.
 The compiler and toolchain are pinned to Rust 1.100.0. P2P additionally requires
 the application TLS session described below; Arti's relay TLS is a separate layer.
 
-The [preflight](../reports/embedded-arti-preflight.md) records the source audit and verified
-upstream APIs. The workspace upgrade was authorized after the audit identified
-Arti's Rust 1.92 minimum. Dependency versions and sources are locked and vendored.
+`runtime::tor` owns the embedded client and onion-service lifecycle, settings,
+readiness, retry, shutdown, and P2P TLS sessions. The engine integration lives in
+`crates/runtime/src/tor/engine.rs` and `tor/engine/`, with supervision in
+`tor/network.rs` and TLS in `tor/session.rs`.
+`p2p::transport` receives boxed asynchronous streams and provides bounded message
+framing. The P2P crate retains `tor-hscrypto` for onion-address parsing; the Arti
+engine and TLS dependencies belong to the runtime crate.
+
+The historical [preflight](../reports/embedded-arti-preflight.md) records the
+original source audit and upstream APIs. The [direct-engine migration
+record](../reports/tor-direct-engine-2026-12-01.md) covers the current integration
+and public-network validation results and limits. Dependency versions and sources are
+locked and vendored.
+
+## Minimal Arti scope
+
+The workspace selects the lower-level Tor managers, Tokio, the native relay TLS
+backend, onion-service client and server support, key-manager access, Vanguards,
+and bundled SQLite. The engine owns a shared `KeyMgr` for both the onion service
+and the onion-key TLS signer. The required `tor-keymgr` key-access feature is
+named `onion-service-cli-extra`; it does not add the removed client façade.
+Bridges/pluggable transports, Arti RPC, alternate async runtimes, GeoIP, and
+service PoW are excluded.
+
+The optional `compression` feature is omitted. In this pinned Arti version it
+adds XZ/LZMA and Zstandard directory codecs; mandatory zlib/deflate support remains
+enabled. Directory requests advertise only the supported encodings. This removes
+the XZ/Zstd native codec builds but may increase direct directory download sizes.
+It does not change P2P message framing or add application payload compression.
+
+The embedded client sets `preemptive_circuits.disable_at_threshold = 0` to avoid
+speculative exit-port and DNS circuits for unused clearnet traffic. Clearing the
+default port predictions alone would leave Arti's implicit DNS prediction active.
+Onion-service circuit pools, circuit timeout probes, and Full Vanguards retain
+their independent tasks and policies. No anonymity path is shortened.
+
+Kryptos does not directly request Tokio's `process` feature. Arti's executor
+dependency still enables it transitively, so this declaration cleanup does not
+remove process support from the compiled dependency graph.
 
 ## Changes by crate
 
 | Area | Behavior |
 | --- | --- |
 | `p2p::address` | `NetAddr::TorV3([u8; 32])`, with Arti `HsId` text parsing and formatting; no duplicate SHA3/base32 implementation. |
-| `p2p::transport`, `session` | Shared embedded Tor client, isolated streams, bounded admission, onion-key-authenticated TLS 1.3 with X25519 and application framing. |
+| `p2p::transport` | Engine-independent boxed asynchronous streams, bounded application framing, and frame-byte accounting. |
+| `runtime::tor::{network, session}` | Shared embedded Tor client, isolated streams, bounded admission, persistent identity, readiness/retry/shutdown, and onion-key-authenticated TLS 1.3 with X25519. |
 | `p2p::message`, `peer` | Version/genesis/nonce/services handshake includes an optional onion endpoint claim. An inbound claim remains unverified until dial-back. |
 | `p2p::addrbook` | Onion identity bans/scores, own-address exclusion, persisted retry state and verified anchors. |
 | `runtime::node`, `net`, `tor` | Virtual-port dispatch replaces P2P sockets. Arti status gates dialing and advertisement; failures suspend traffic and trigger backoff. |
-| `runtime::rpc`, `cli` | The authenticated line-oriented control service is available over the node's onion service and an optional `127.0.0.1` listener. No HTTP/JSON-RPC or wallet daemon listener is provided. |
+| `runtime::rpc`, `cli` | The authenticated line-oriented control service accepts `api <JSON>` version 1 node operations over the node's onion service and an optional `127.0.0.1` listener. Legacy text operations are removed. No HTTP/JSON-RPC or wallet daemon listener is provided. |
 | `wallet`, `crypto`, circuit/transaction crates, `protocol`, `chain`, `storage` | No application network access added; consensus, block encoding and cryptographic algorithms are unchanged. |
 
 Snow was already removed in the previous transport migration. It is not used
@@ -38,7 +76,8 @@ the local onion identity across all ports.
 Before application traffic, P2P requires TLS 1.3 with X25519,
 256-bit AEAD, ALPN `kryptos-p2p/1`, and a raw public key pinned to the destination
 onion identity. There is no plaintext fallback. This is a P2P
-transport compatibility break; RPC retains its existing protocol. See
+transport compatibility break; RPC keeps its authenticated control framing
+and accepts version 1 JSON operations only. See
 [TLS sessions over Tor](tls-over-tor.md) for authentication and rollout limits.
 
 The application protocol is version 1. Its subsequent one-round-trip handshake verifies
@@ -55,16 +94,20 @@ inbound connections are limited and evicted by connection behavior.
 
 ## Lifecycle, isolation and storage
 
-One shared client is created for each node/client process. Outgoing peer streams
-receive distinct isolation groups through `StreamPrefs::new_isolation_group()`.
-Only parsed onion targets are passed to `connect_with_prefs`; no generic host or
-IP dial path exists. Isolation separates circuits, not necessarily every guard
+One shared engine is created for each node/client process. Outgoing peer streams
+receive a fresh `StreamIsolation` token under the engine's owner isolation
+token. Only parsed onion targets are passed to the onion connector; no generic
+host or IP dial path exists. Isolation separates circuits, not necessarily every guard
 relay. `DataStream` implements Tokio's I/O traits directly, so no compatibility
-adapter is needed. P2P wraps that stream in its required TLS session. Framed
-writes are flushed and message bounds are preserved.
+adapter is needed. The runtime establishes the required P2P TLS session and hands
+the boxed stream to `p2p::transport`. Framed writes are flushed and message bounds
+are preserved. Accepted streams retain their rendezvous-listener lifetime token
+through TLS and framing until the application drops the stream.
 
-Client readiness uses `bootstrap_status`, `bootstrap_events` and
-`ready_for_traffic()`. Service readiness is checked separately through the running
+Client readiness combines channel usability with directory usability at the
+current time. Event wakeups and a timer detect changes, including directory
+expiry without a new event. Every outgoing onion dial requires a timely
+directory. Service readiness is checked separately through the running
 service's status API. Advertisement requires client readiness and Arti
 `State::is_fully_reachable()`: either `Running` or `DegradedReachable`. The latter
 means Arti believes the service is reachable despite reduced introduction-point
@@ -99,8 +142,8 @@ client progress at 100% does not prove that the onion service is published or th
 a peer handshake succeeded.
 
 Storage is rooted at `<datadir>/tor`, with `state` and `cache` subdirectories.
-Arti 0.48.0 places its native keystore at `<datadir>/tor/state/keystore`
-(`arti-client/src/client.rs`, `create_keymgr`). It stores OpenSSH-format key
+The direct engine preserves the native keystore at
+`<datadir>/tor/state/keystore`. It stores OpenSSH-format key
 files without passphrase protection. Arti owns its internal layout; back up the
 whole state directory rather than selecting undocumented filenames. Directory
 creation and access use `fs-mistrust` checks, ignoring environment variables that
@@ -202,9 +245,10 @@ consensus block limits are not changed to hide transport constraints.
 
 ## Dependencies and verification
 
-Direct Arti packages are pinned to `=0.48.0` and licensed `MIT OR Apache-2.0`.
-Supporting direct dependencies include `futures-util` (MIT OR Apache-2.0) and
-`fs-mistrust` (MIT OR Apache-2.0). `tokio-socks` and its local authentication patch
+The runtime's direct Arti engine packages and P2P's onion-address parser are
+pinned to `=0.48.0` and licensed `MIT OR Apache-2.0`. Supporting runtime
+dependencies include `futures-util` (MIT OR Apache-2.0) and `fs-mistrust`
+(MIT OR Apache-2.0). `tokio-socks` and its local authentication patch
 are removed from the active dependency graph. Production P2P no longer depends directly on `sha3` or `data-encoding`;
 they remain as dev dependencies for independent malformed-address test vectors
 and as transitive dependencies elsewhere. Tokio/Arti may depend on `socket2` internally, but workspace code must not.
@@ -214,14 +258,23 @@ and license details.
 The CI source guard requires zero production `TcpStream::connect` calls and zero
 `TcpListener::bind` calls outside `runtime::rpc::bind_local`. That single binder
 must enforce IPv4 localhost. It also rejects local resolver/UDP APIs and retired
-direct transport dependencies. Test-only fixtures are excluded explicitly. The
+direct transport dependencies. It also rejects direct Arti engine, TLS, and engine
+integration dependencies in the `p2p` manifest, including dependency aliases;
+`tor-hscrypto` remains permitted for onion-address parsing. Test-only fixtures are excluded explicitly. The
 guard checks source policy; it is not a substitute for review of aliases, macro
 expansion or upstream Arti internals. Explorer same-origin fetch and CSP
 restrictions remain checked.
 
+### Historical façade validation
+
+The results below predate removal of the `arti-client` façade. They record the
+earlier integration and do not validate the current direct-only engine. See the
+[migration record](../reports/tor-direct-engine-2026-12-01.md) for current build
+commands and direct-engine public-network results and limits.
+
 The isolated Arti API compile probe and workspace dependency resolution succeeded
 offline; resolution with an empty Cargo home found every source inside this repo.
-The resolved workspace graph contains 589 packages, including the ten workspace
+At that stage, the resolved workspace graph contained 589 packages, including the ten workspace
 crates. No selected package requires LGPL licensing exclusively; `r-efi` lists
 LGPL as one alternative alongside MIT and Apache-2.0. Those checks do not
 demonstrate Tor connectivity. Network unit/integration tests
@@ -266,11 +319,11 @@ is not required.
 Two optional public-Tor tests can be requested explicitly:
 
 ```sh
-cargo test -p p2p --test real_tor --locked --offline -- --ignored --nocapture
+cargo test -p runtime --test onion_transport --locked --offline -- --ignored --nocapture
 cargo test -p runtime --test tor_embedded --locked --offline -- --ignored --nocapture
 ```
 
-`p2p/tests/real_tor.rs` starts two embedded onion services with independent
+`runtime/tests/onion_transport.rs` starts two embedded onion services with independent
 temporary keystores and exchanges framed Ping/Pong messages. The runtime test
 `two_embedded_nodes_connect_using_addnode_over_real_tor` starts two real nodes,
 configures the second with the first node's onion address through `addnode`, and
@@ -278,8 +331,9 @@ checks completion of the application peer handshake. Neither test verifies minin
 or block synchronization. Cargo's `--offline` restricts dependency retrieval;
 these explicitly requested tests still contact the public Tor network at runtime.
 
-Both tests remain `#[ignore]` in the default suite and were explicitly run on
-**2026-11-16**. The latest public-Tor runs **both passed**:
+The transport test moved from `p2p/tests/real_tor.rs` when runtime took ownership
+of the Tor integration. Both tests remain `#[ignore]` in the default suite and were explicitly run on
+**2026-11-16**. The recorded public-Tor runs on that date **both passed**:
 
 | Test | Result and elapsed test time |
 | --- | --- |
@@ -333,6 +387,6 @@ mining, throughput with large blocks and persistent restart behavior remain
 separate operational checks, as do Docker image execution and bridge integration.
 
 The Docker build command selects the production `runtime` binary with default
-features and excludes dev dependencies. Its normal/build feature graph was checked:
+features and excludes dev dependencies. The earlier integration's normal/build feature graph was checked:
 `test-support`, `hs-pow-full` and `tokio-socks` are absent. The image itself has not
 been built or run here.

@@ -57,6 +57,8 @@ Run shell examples from the repository root unless an example says otherwise.
 - [Repository scripts and checks](../scripts/README.md)
 - [Dependency maintenance](development/dependency-maintenance.md)
 - [Production Pallas proof validation](development/production-proof-validation.md)
+- [Soundness invariants and test coverage](development/soundness-invariants.md)
+- [Independent protocol and cryptography review handoff](development/independent-cryptography-review.md)
 - [Implementation notes](development/implementation-notes.md)
 - [Reorganization policy and release hardening](development/release-hardening.md)
 
@@ -82,6 +84,9 @@ Run shell examples from the repository root unless an example says otherwise.
 - [Cryptography audit fixes](reports/crypto-audit-fixes.md)
 - [Crypto build vector corrections](reports/crypto-build-vector.md)
 - [Dependency audit](reports/dependency-audit.md)
+- [Fresh dependency audit, December 1, 2026](reports/dependency-audit-2026-12-01.md)
+- [Final dependency maintenance remediation, December 1, 2026](reports/dependency-maintenance-2026-12-01.md)
+- [SQLite and RSA remediation, December 1, 2026](reports/sqlite-rsa-remediation-2026-12-01.md)
 - [Embedded Arti migration preflight](reports/embedded-arti-preflight.md)
 - [Pallas ownership restoration](reports/pallas-ownership-restoration.md)
 - [Halo2 borrowed-evaluator validation](reports/halo2-borrowed-evaluator-validation.md)

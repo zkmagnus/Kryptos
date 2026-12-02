@@ -21,90 +21,7 @@ fn params() -> Params<vesta::Affine> {
     Params::new(K)
 }
 
-/// Marker for version 1 of the serialized action proof envelope.
-pub const ACTION_PROOF_MAGIC: &[u8; 4] = b"RHA1";
-
-/// Transaction proof envelope containing the action proof.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ActionProofEnvelope(Vec<u8>);
-
-impl ActionProofEnvelope {
-    /// Wraps a transfer proof with the version 1 marker.
-    pub fn new(action: &Proof) -> Result<Self, Error> {
-        if action.as_bytes().is_empty() {
-            return Err(Error::CountMismatch);
-        }
-        let capacity = ACTION_PROOF_MAGIC
-            .len()
-            .checked_add(action.as_bytes().len())
-            .ok_or(Error::InvalidProof)?;
-        let mut bytes = Vec::with_capacity(capacity);
-        bytes.extend_from_slice(ACTION_PROOF_MAGIC);
-        bytes.extend_from_slice(action.as_bytes());
-        Ok(Self(bytes))
-    }
-
-    /// Creates the transaction proof from its action witnesses.
-    pub fn create(
-        action_pk: &ProvingKey,
-        action_witnesses: &[ActionWitness],
-        action_public: &[PublicInputs],
-        rng: impl RngCore + CryptoRng,
-    ) -> Result<Self, Error> {
-        Self::new(&Proof::create(
-            action_pk,
-            action_witnesses,
-            action_public,
-            rng,
-        )?)
-    }
-
-    /// Parses the canonical transaction proof envelope.
-    pub fn from_bytes(bytes: Vec<u8>) -> Result<Self, Error> {
-        if bytes.len() <= ACTION_PROOF_MAGIC.len()
-            || &bytes[..ACTION_PROOF_MAGIC.len()] != ACTION_PROOF_MAGIC
-        {
-            return Err(Error::InvalidProof);
-        }
-        Ok(Self(bytes))
-    }
-
-    /// The canonical serialized proof envelope.
-    pub fn as_bytes(&self) -> &[u8] {
-        &self.0
-    }
-
-    /// Returns the action proof carried by the envelope.
-    pub fn proof(&self) -> Result<Proof, Error> {
-        if self.0.len() <= ACTION_PROOF_MAGIC.len()
-            || &self.0[..ACTION_PROOF_MAGIC.len()] != ACTION_PROOF_MAGIC
-        {
-            return Err(Error::InvalidProof);
-        }
-        Ok(Proof::from_bytes(
-            self.0[ACTION_PROOF_MAGIC.len()..].to_vec(),
-        ))
-    }
-
-    /// Verifies the action proof carried by this envelope.
-    pub fn verify(&self, vk: &VerifyingKey, action_public: &[PublicInputs]) -> Result<(), Error> {
-        self.proof()?.verify(vk, action_public)
-    }
-}
-
-/// The exact proof length for a bundle of `actions` actions, or `None` if
-/// the count is not an allowed action class. Proof length is a
-/// deterministic function of the circuit and the instance count; the
-/// values are checked against real proofs in `tests/prove.rs`.
-pub fn proof_len(actions: usize) -> Option<usize> {
-    match actions {
-        2 => Some(8_736),
-        4 => Some(14_496),
-        8 => Some(26_016),
-        16 => Some(49_056),
-        _ => None,
-    }
-}
+pub use proof_types::{proof_len, ActionProofEnvelope, Proof, ACTION_PROOF_MAGIC};
 
 /// The proving key with its parameters.
 #[derive(Debug)]
@@ -132,6 +49,54 @@ impl ProvingKey {
             vk: self.pk.get_vk().clone(),
         }
     }
+
+    /// Proves every action. `public` must line up with `witnesses`.
+    ///
+    /// # Errors
+    /// Returns [`Error::CountMismatch`] when counts differ or are outside
+    /// the supported action classes, or a proving system error.
+    pub fn prove(
+        &self,
+        witnesses: &[ActionWitness],
+        public: &[PublicInputs],
+        rng: impl RngCore + CryptoRng,
+    ) -> Result<Proof, Error> {
+        if witnesses.is_empty()
+            || witnesses.len() != public.len()
+            || proof_len(witnesses.len()).is_none()
+        {
+            return Err(Error::CountMismatch);
+        }
+        let circuits: Vec<ActionCircuit> =
+            witnesses.iter().cloned().map(ActionCircuit::new).collect();
+        let mut transcript = Blake2bWrite::<_, vesta::Affine, Challenge255<_>>::init(Vec::new());
+        with_instances(public, |instances| {
+            create_proof(
+                &self.params,
+                &self.pk,
+                &circuits,
+                instances,
+                rng,
+                &mut transcript,
+            )
+        })?;
+        Ok(Proof::from_bytes(transcript.finalize()))
+    }
+
+    /// Creates a transaction proof envelope from its action witnesses.
+    ///
+    /// # Errors
+    /// Propagates action-count, proving, and envelope-encoding errors.
+    pub fn prove_envelope(
+        &self,
+        witnesses: &[ActionWitness],
+        public: &[PublicInputs],
+        rng: impl RngCore + CryptoRng,
+    ) -> Result<ActionProofEnvelope, Error> {
+        Ok(ActionProofEnvelope::new(
+            &self.prove(witnesses, public, rng)?,
+        )?)
+    }
 }
 
 /// The verifying key with its parameters.
@@ -156,68 +121,36 @@ impl VerifyingKey {
     pub fn pinned_description(&self) -> String {
         format!("{:#?}", self.vk.pinned())
     }
-}
-
-/// A proof over one or more actions.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Proof(Vec<u8>);
-
-impl Proof {
-    /// Wraps proof bytes received from the network.
-    pub fn from_bytes(bytes: Vec<u8>) -> Self {
-        Self(bytes)
-    }
-
-    /// The proof bytes.
-    pub fn as_bytes(&self) -> &[u8] {
-        &self.0
-    }
-
-    /// Proves every action. `public` must line up with `witnesses`.
-    ///
-    /// # Errors
-    /// Returns [`Error::CountMismatch`] on unequal or empty inputs, or a
-    /// proving system error.
-    pub fn create(
-        pk: &ProvingKey,
-        witnesses: &[ActionWitness],
-        public: &[PublicInputs],
-        rng: impl RngCore + CryptoRng,
-    ) -> Result<Self, Error> {
-        if witnesses.is_empty() || witnesses.len() != public.len() {
-            return Err(Error::CountMismatch);
-        }
-        let circuits: Vec<ActionCircuit> =
-            witnesses.iter().cloned().map(ActionCircuit::new).collect();
-        let mut transcript = Blake2bWrite::<_, vesta::Affine, Challenge255<_>>::init(Vec::new());
-        with_instances(public, |instances| {
-            create_proof(
-                &pk.params,
-                &pk.pk,
-                &circuits,
-                instances,
-                rng,
-                &mut transcript,
-            )
-        })?;
-        Ok(Self(transcript.finalize()))
-    }
 
     /// Verifies the proof against the public inputs of every action.
     ///
     /// # Errors
-    /// Returns [`Error::InvalidProof`] if verification fails.
-    pub fn verify(&self, vk: &VerifyingKey, public: &[PublicInputs]) -> Result<(), Error> {
+    /// Returns [`Error::CountMismatch`] for empty or unsupported action classes,
+    /// or [`Error::InvalidProof`] when verification or canonical length fails.
+    pub fn verify(&self, proof: &Proof, public: &[PublicInputs]) -> Result<(), Error> {
         if public.is_empty() {
             return Err(Error::CountMismatch);
         }
-        let strategy = SingleVerifier::new(&vk.params);
+        check_canonical_proof_len(proof, public.len())?;
+        let strategy = SingleVerifier::new(&self.params);
         let mut transcript =
-            Blake2bRead::<_, vesta::Affine, Challenge255<_>>::init(self.0.as_slice());
+            Blake2bRead::<_, vesta::Affine, Challenge255<_>>::init(proof.as_bytes());
         with_instances(public, |instances| {
-            verify_proof(&vk.params, &vk.vk, strategy, instances, &mut transcript)
+            verify_proof(&self.params, &self.vk, strategy, instances, &mut transcript)
         })
         .map_err(|_| Error::InvalidProof)
+    }
+
+    /// Verifies the action proof carried by a transaction envelope.
+    ///
+    /// # Errors
+    /// Propagates envelope-decoding and proof-verification errors.
+    pub fn verify_envelope(
+        &self,
+        envelope: &ActionProofEnvelope,
+        public: &[PublicInputs],
+    ) -> Result<(), Error> {
+        self.verify(&envelope.proof()?, public)
     }
 }
 
@@ -250,11 +183,13 @@ impl ProofBatch {
     /// Queues a proof with the public inputs of its actions.
     ///
     /// # Errors
-    /// Returns [`Error::CountMismatch`] on empty public inputs.
+    /// Returns [`Error::CountMismatch`] on empty or unsupported action counts,
+    /// or [`Error::InvalidProof`] when the proof length is not canonical.
     pub fn add(&mut self, proof: &Proof, public: &[PublicInputs]) -> Result<(), Error> {
         if public.is_empty() {
             return Err(Error::CountMismatch);
         }
+        check_canonical_proof_len(proof, public.len())?;
         let instances = public.iter().map(PublicInputs::to_instance).collect();
         self.inner.add_proof(instances, proof.as_bytes().to_vec());
         self.count = self.count.saturating_add(1);
@@ -273,6 +208,15 @@ impl ProofBatch {
             Err(Error::InvalidProof)
         }
     }
+}
+
+/// Ensures a proof uses the exact encoding length assigned to its action class.
+fn check_canonical_proof_len(proof: &Proof, actions: usize) -> Result<(), Error> {
+    let expected = proof_len(actions).ok_or(Error::CountMismatch)?;
+    if proof.as_bytes().len() != expected {
+        return Err(Error::InvalidProof);
+    }
+    Ok(())
 }
 
 impl Default for ProofBatch {
@@ -353,15 +297,15 @@ mod tests {
     fn action_proof_envelope_rejects_old_markers() {
         let proof = Proof::from_bytes(vec![1, 2, 3]);
         let envelope = ActionProofEnvelope::new(&proof).unwrap();
-        assert!(envelope.as_bytes().starts_with(b"RHA1"));
+        assert!(envelope.as_bytes().starts_with(b"KRYP"));
         let decoded = ActionProofEnvelope::from_bytes(envelope.as_bytes().to_vec()).unwrap();
         assert_eq!(decoded.proof().unwrap(), proof);
-        for old in [b"RHA2", b"RHV1", b"RHV2"] {
+        for old in [b"RHA1", b"RHA2", b"RHV1", b"RHV2"] {
             let mut bytes = envelope.as_bytes().to_vec();
             bytes[..old.len()].copy_from_slice(old);
             assert!(matches!(
                 ActionProofEnvelope::from_bytes(bytes),
-                Err(Error::InvalidProof)
+                Err(proof_types::Error::InvalidProof)
             ));
         }
     }

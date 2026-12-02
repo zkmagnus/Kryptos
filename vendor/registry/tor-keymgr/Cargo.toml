@@ -122,7 +122,8 @@ features = [
 version = "0.2.1"
 
 [dependencies.humantime]
-version = "2"
+version = "=0.1.0"
+package = "kryptos-time-compat"
 
 [dependencies.inventory]
 version = "0.3.25"
@@ -197,7 +198,8 @@ version = "0.3.0"
 version = "1"
 
 [dev-dependencies.paste]
-version = "1.0.15"
+version = "=0.2.3"
+package = "pastey"
 
 [dev-dependencies.serde_json]
 version = "1.0.154"

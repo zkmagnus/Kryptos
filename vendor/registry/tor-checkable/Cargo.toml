@@ -56,7 +56,8 @@ name = "tor_checkable"
 path = "src/lib.rs"
 
 [dependencies.humantime]
-version = "2"
+version = "=0.1.0"
+package = "kryptos-time-compat"
 
 [dependencies.itertools]
 version = "0.15.0"
@@ -74,7 +75,8 @@ version = "0.48.0"
 version = "0.3.0"
 
 [dev-dependencies.humantime]
-version = "2"
+version = "=0.1.0"
+package = "kryptos-time-compat"
 
 [dev-dependencies.tor-basic-utils]
 version = "0.48.0"

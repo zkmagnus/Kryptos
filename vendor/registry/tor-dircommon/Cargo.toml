@@ -85,7 +85,8 @@ version = "1.5.0"
 optional = true
 
 [dependencies.humantime]
-version = "2"
+version = "=0.1.0"
+package = "kryptos-time-compat"
 
 [dependencies.humantime-serde]
 version = "1.1.1"

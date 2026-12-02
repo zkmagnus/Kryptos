@@ -22,7 +22,7 @@ use subtle::{Choice, ConstantTimeEq};
 #[cfg(feature = "memquota-memcost")]
 use {derive_deftly::Deftly, tor_memquota_cost::derive_deftly_template_HasMemoryCost};
 
-use crate::util::{ct::CtByteArray, rng::RngCompat};
+use crate::util::ct::CtByteArray;
 
 pub use rsa::Error;
 
@@ -209,14 +209,14 @@ impl From<[u8; 20]> for RsaIdentity {
 /// This implementation is a simple wrapper so that we can define new
 /// methods and traits on the type.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct PublicKey(rsa::RsaPublicKey);
+pub struct PublicKey(rsa::PublicKey);
 
 /// An RSA private key.
 ///
 /// This is not so useful at present, since Arti currently only has
 /// client support, and Tor clients never actually need RSA private
 /// keys.
-pub struct KeyPair(rsa::RsaPrivateKey);
+pub struct KeyPair(rsa::PrivateKey);
 
 impl KeyPair {
     /// Generate a new random RSA keypair.
@@ -235,11 +235,9 @@ impl KeyPair {
         // to be able to figure out what to do with a error that we expect to never happen.
         // Returning tor_error::Bug clearly indicates that the caller won't be able to do anything
         // in particular about this error, without hiding a panic anywhere unexpected.
-        Ok(Self(
-            rsa::RsaPrivateKey::new(&mut RngCompat::new(csprng), 1024).map_err(|_| {
-                tor_error::internal!("Generating RSA key failed, despite fixed exponent and size")
-            })?,
-        ))
+        Ok(Self(rsa::PrivateKey::new(csprng, 1024).map_err(|_| {
+            tor_error::internal!("Generating RSA key failed, despite fixed exponent and size")
+        })?))
     }
     /// Return the public component of this key.
     pub fn to_public_key(&self) -> PublicKey {
@@ -247,10 +245,10 @@ impl KeyPair {
     }
     /// Construct a PrivateKey from DER pkcs1 encoding.
     pub fn from_der(der: &[u8]) -> Option<Self> {
-        Some(KeyPair(rsa::RsaPrivateKey::from_pkcs1_der(der).ok()?))
+        Some(KeyPair(rsa::PrivateKey::from_pkcs1_der(der).ok()?))
     }
     /// Return a reference to the underlying key type.
-    pub fn as_key(&self) -> &rsa::RsaPrivateKey {
+    pub fn as_key(&self) -> &rsa::PrivateKey {
         &self.0
     }
     /// Sign a message using this keypair.
@@ -267,12 +265,12 @@ impl PublicKey {
     /// number as 'e'.
     pub fn exponent_is(&self, e: u32) -> bool {
         use rsa::traits::PublicKeyParts;
-        *self.0.e() == rsa::BigUint::new(vec![e])
+        *self.0.e() == rsa::BoxedUint::from(u64::from(e))
     }
     /// Return the number of bits in the modulus for this key.
     pub fn bits(&self) -> usize {
         use rsa::traits::PublicKeyParts;
-        self.0.n().bits()
+        self.0.n().bit_width() as usize
     }
     /// Try to check a signature (as used in Tor.)  The signed hash
     /// should be in 'hashed', and the alleged signature in 'sig'.
@@ -292,31 +290,18 @@ impl PublicKey {
     /// (This function expects an RsaPublicKey, as used by Tor.  It
     /// does not expect or accept a PublicKeyInfo.)
     pub fn from_der(der: &[u8]) -> Option<Self> {
-        Some(PublicKey(rsa::RsaPublicKey::from_pkcs1_der(der).ok()?))
+        Some(PublicKey(rsa::PublicKey::from_pkcs1_der(der).ok()?))
     }
     /// Encode this public key into the DER format as used by Tor.
     ///
     /// The result is an RsaPublicKey, not a PublicKeyInfo.
     pub fn to_der(&self) -> Vec<u8> {
-        use der_parser::ber::BerObject;
-        use rsa::traits::PublicKeyParts;
-
-        let mut n = self.0.n().to_bytes_be();
-        // prepend 0 if high bit is 1 to ensure correct signed encoding
-        if n[0] & 0b10000000 != 0 {
-            n.insert(0, 0_u8);
-        }
-        let n = BerObject::from_int_slice(&n);
-
-        let mut e = self.0.e().to_bytes_be();
-        // prepend 0 if high bit is 1 to ensure correct signed encoding
-        if e[0] & 0b10000000 != 0 {
-            e.insert(0, 0_u8);
-        }
-        let e = BerObject::from_int_slice(&e);
-
-        let asn1 = BerObject::from_seq(vec![n, e]);
-        asn1.to_vec().expect("RSA key not encodable as DER")
+        use rsa::pkcs1::EncodeRsaPublicKey;
+        self.0
+            .to_pkcs1_der()
+            .expect("RSA key not encodable as DER")
+            .as_bytes()
+            .to_vec()
     }
 
     /// Compute the RsaIdentity for this public key.
@@ -328,7 +313,7 @@ impl PublicKey {
     }
 
     /// Return a reference to the underlying key type.
-    pub fn as_key(&self) -> &rsa::RsaPublicKey {
+    pub fn as_key(&self) -> &rsa::PublicKey {
         &self.0
     }
 }
@@ -339,14 +324,14 @@ impl<'a> From<&'a KeyPair> for PublicKey {
     }
 }
 
-impl From<rsa::RsaPrivateKey> for KeyPair {
-    fn from(value: rsa::RsaPrivateKey) -> Self {
+impl From<rsa::PrivateKey> for KeyPair {
+    fn from(value: rsa::PrivateKey) -> Self {
         Self(value)
     }
 }
 
-impl From<rsa::RsaPublicKey> for PublicKey {
-    fn from(value: rsa::RsaPublicKey) -> Self {
+impl From<rsa::PublicKey> for PublicKey {
+    fn from(value: rsa::PublicKey) -> Self {
         Self(value)
     }
 }

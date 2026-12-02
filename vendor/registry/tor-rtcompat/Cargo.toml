@@ -179,7 +179,8 @@ optional = true
 package = "native-tls"
 
 [dependencies.paste]
-version = "1.0.15"
+version = "=0.2.3"
+package = "pastey"
 
 [dependencies.pin-project]
 version = "1"

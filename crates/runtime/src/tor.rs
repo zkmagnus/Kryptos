@@ -1,7 +1,20 @@
-//! Embedded onion-service configuration.
+//! Embedded Tor ownership: configuration, lifecycle, readiness, and authenticated streams.
+//!
+//! Arti is the internal Tor engine. P2P framing receives opaque async streams
+//! and does not own the client, onion service, or network identity keys.
+
+mod engine;
+mod network;
+mod session;
+
+pub use network::{
+    Incoming, TorNetwork, TorSettings, TorStatus, CONNECT_TIMEOUT, HANDSHAKE_TIMEOUT,
+};
+
+#[cfg(any(test, feature = "test-support"))]
+pub use network::test_support;
 
 use p2p::address::{NetAddr, PeerKey};
-use p2p::transport::{TorSettings, TorStatus};
 use tokio::sync::watch;
 
 /// Virtual onion-service ports. Tor runs inside the application process.

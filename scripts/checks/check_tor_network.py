@@ -12,6 +12,17 @@ import tomllib
 
 ROOT = Path(__file__).resolve().parents[2]
 RPC = Path('crates/runtime/src/rpc.rs')
+P2P_MANIFEST = Path('crates/p2p/Cargo.toml')
+RUNTIME_TRANSPORT_DEPS = frozenset((
+    'arti-client', 'tor-hsservice', 'tor-rtcompat', 'tor-cell', 'tor-config',
+    'tor-guardmgr', 'tor-proto', 'tor-llcrypto', 'rustls', 'tokio-rustls',
+    'tor-chanmgr', 'tor-circmgr', 'tor-dirmgr', 'tor-dircommon',
+    'tor-config-path', 'tor-keymgr', 'tor-memquota', 'tor-persist',
+    'tor-netdir', 'tor-netdoc', 'tor-protover', 'tor-hsclient',
+))
+CHAIN_ENGINE_DEPS = frozenset((
+    'chain', 'storage', 'redb', 'randomx-bindings', 'randomx-bindings-sys',
+))
 RAW_LITERAL = re.compile(r'(?:br|r)(#*)"')
 CHAR_LITERAL = re.compile(r"'(?:\\(?:u\{[^}]+\}|x[0-9a-fA-F]{2}|.)|[^'\\])'")
 
@@ -133,6 +144,26 @@ def dependencies(manifest):
             yield from dependencies(value)
 
 
+def inspect_dependencies(relative, manifest, workspace=None):
+    errors = []
+    for table in dependencies(manifest):
+        for name, spec in table.items():
+            package = spec.get('package', name) if isinstance(spec, dict) else name
+            if isinstance(spec, dict) and spec.get('workspace') and workspace:
+                inherited = workspace.get(name)
+                if isinstance(inherited, dict):
+                    package = inherited.get('package', name)
+            if package in ('arti-client', 'snow', 'socket2', 'tokio-socks', 'libtor', 'torut'):
+                errors.append(f'{relative}: forbidden direct dependency {package}')
+            if (relative.parts[:1] == ('crates',)
+                    and relative != Path('crates/runtime/Cargo.toml')
+                    and package in RUNTIME_TRANSPORT_DEPS):
+                errors.append(f'{relative}: {package} belongs to runtime::tor')
+            if relative == P2P_MANIFEST and package in CHAIN_ENGINE_DEPS:
+                errors.append(f'{relative}: {package} belongs to the chain engine, not P2P framing')
+    return errors
+
+
 def main():
     errors = []
     # Regression checks: multiline calls cannot evade the guard; tests/comments
@@ -141,17 +172,46 @@ def main():
     assert not inspect(Path('src/x.rs'), '#[cfg(test)] mod tests { TcpStream::connect("x"); }')
     assert inspect(Path('src/x.rs'), '#[cfg(not(test))] fn x() { TcpStream::connect("x"); }')
     assert not inspect(Path('src/x.rs'), '// TcpStream::connect("x");\nlet s = "UdpSocket";')
+    # The engine boundary covers renamed and target-specific dependencies while
+    # allowing P2P's onion-address parser and the runtime's engine dependencies.
+    assert inspect_dependencies(P2P_MANIFEST, {'target': {'cfg(unix)': {
+        'dependencies': {'renamed': {'package': 'arti-client', 'version': '0.48'}}}}})
+    assert inspect_dependencies(P2P_MANIFEST, {
+        'dependencies': {'renamed': {'workspace': True}}}, {
+        'renamed': {'package': 'arti-client', 'version': '0.48'}})
+    assert not inspect_dependencies(P2P_MANIFEST, {
+        'dependencies': {'tor-hscrypto': {'workspace': True}}})
+    assert not inspect_dependencies(P2P_MANIFEST, {
+        'dependencies': {'chain-types': {'workspace': True}}})
+    for package in CHAIN_ENGINE_DEPS:
+        assert inspect_dependencies(P2P_MANIFEST, {
+            'dependencies': {package: {'version': '0.1'}}})
+        assert inspect_dependencies(P2P_MANIFEST, {'target': {'cfg(unix)': {
+            'build-dependencies': {'renamed': {'package': package, 'version': '0.1'}}}}})
+        assert inspect_dependencies(P2P_MANIFEST, {
+            'dependencies': {'renamed': {'workspace': True}}}, {
+            'renamed': {'package': package, 'version': '0.1'}})
+    assert inspect_dependencies(Path('crates/runtime/Cargo.toml'), {
+        'dependencies': {'arti-client': {'workspace': True}}})
+    assert inspect_dependencies(Path('Cargo.toml'), {
+        'workspace': {'dependencies': {'alias': {'package': 'arti-client', 'version': '0.48'}}}})
+    for package in RUNTIME_TRANSPORT_DEPS:
+        assert inspect_dependencies(P2P_MANIFEST, {
+            'dependencies': {'alias': {'package': package, 'version': '0.48'}}})
+        assert inspect_dependencies(Path('crates/wallet/Cargo.toml'), {
+            'dependencies': {'alias': {'workspace': True}}}, {
+            'alias': {'package': package, 'version': '0.48'}})
+    assert inspect_dependencies(Path('Cargo.toml'), {
+        'workspace': {'dependencies': {'old': {'package': 'tokio-socks'}}}})
     for path in sorted((ROOT / 'crates').rglob('*.rs')):
         relative = path.relative_to(ROOT)
         if any(part in ('tests', 'benches') for part in relative.parts):
             continue
         errors.extend(inspect(relative, path.read_text()))
+    root_manifest = tomllib.loads((ROOT / 'Cargo.toml').read_text())
+    workspace = root_manifest.get('workspace', {}).get('dependencies', {})
     for path in [ROOT / 'Cargo.toml', *(ROOT / 'crates').glob('*/Cargo.toml')]:
-        for table in dependencies(tomllib.loads(path.read_text())):
-            for name, spec in table.items():
-                package = spec.get('package', name) if isinstance(spec, dict) else name
-                if package in ('snow', 'socket2', 'tokio-socks', 'libtor', 'torut'):
-                    errors.append(f'{path.relative_to(ROOT)}: forbidden direct dependency {package}')
+        errors.extend(inspect_dependencies(path.relative_to(ROOT), tomllib.loads(path.read_text()), workspace))
     if (ROOT / 'crates/p2p/src/noise.rs').exists():
         errors.append('retired Noise implementation still exists')
     if errors:

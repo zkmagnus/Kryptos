@@ -140,7 +140,7 @@ impl ChainParams {
     /// key. Later epochs derive a 32-byte key from that root and the epoch id.
     pub fn randomx_key_at(&self, height: u32) -> Vec<u8> {
         let interval = self.randomx_key_rotation_interval.max(1);
-        let epoch = u64::from(height / interval);
+        let epoch = u64::from(height.checked_div(interval).unwrap_or(0));
         if epoch == 0 {
             return self.randomx_key.to_vec();
         }

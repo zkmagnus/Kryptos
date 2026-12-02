@@ -108,7 +108,8 @@ features = ["macos_kqueue"]
 default-features = false
 
 [dependencies.paste]
-version = "1.0.15"
+version = "=0.2.3"
+package = "pastey"
 
 [dependencies.postage]
 version = "0.5.0"

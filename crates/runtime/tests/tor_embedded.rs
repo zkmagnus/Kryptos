@@ -2,36 +2,47 @@
 //! Run the real-network test explicitly with `cargo test -p runtime --test tor_embedded -- --ignored --nocapture`.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-#[path = "../../p2p/tests/support/arti_trace.rs"]
+#[path = "support/arti_trace.rs"]
 mod arti_trace;
 
-use std::sync::Arc;
-use std::time::Duration;
+use std::{path::Path, sync::Arc, time::Duration};
 
 use chain::pow::RandomXPow;
 use circuit::proof::ProvingKey;
 use crypto::keys::SpendingKey;
 use p2p::address::NetAddr;
-use p2p::transport::{test_support, TorNetwork};
 use protocol::block::Block;
 use rand::SeedableRng;
 use rand_chacha::ChaCha20Rng;
 use runtime::config::{Config, DEFAULT_P2P_PORT};
 use runtime::miner::Template;
 use runtime::node::{spawn_with_network, Event, Handle, NotReady, Request, Response};
+use runtime::tor::{test_support, TorNetwork};
 use tokio::sync::oneshot;
 use wallet::keys::WalletKeys;
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[test]
 #[ignore = "requires public Tor connectivity and two onion service bootstraps"]
-async fn two_embedded_nodes_connect_using_addnode_over_real_tor() {
+fn two_embedded_nodes_connect_using_addnode_over_real_tor() {
     arti_trace::init().unwrap();
+    // Tor task cancellation can flush state during runtime shutdown. Preserve
+    // both directories until that shutdown finishes, even if an assertion fails.
     let first_dir = tempfile::tempdir().unwrap();
     let second_dir = tempfile::tempdir().unwrap();
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(4)
+        .enable_all()
+        .build()
+        .unwrap();
+    runtime.block_on(connect_using_addnode(first_dir.path(), second_dir.path()));
+    drop(runtime);
+}
+
+async fn connect_using_addnode(first_dir: &Path, second_dir: &Path) {
     let (first_tor, first_incoming) =
-        TorNetwork::start(first_dir.path(), true, &[DEFAULT_P2P_PORT]).unwrap();
+        TorNetwork::start(first_dir, true, &[DEFAULT_P2P_PORT]).unwrap();
     let (second_tor, second_incoming) =
-        TorNetwork::start(second_dir.path(), true, &[DEFAULT_P2P_PORT]).unwrap();
+        TorNetwork::start(second_dir, true, &[DEFAULT_P2P_PORT]).unwrap();
     tokio::time::timeout(Duration::from_mins(15), async {
         tokio::join!(wait_for_service(&first_tor), wait_for_service(&second_tor));
     })
@@ -40,7 +51,7 @@ async fn two_embedded_nodes_connect_using_addnode_over_real_tor() {
     let identity = first_tor.status().borrow().onion.unwrap();
     let first = spawn_with_network(
         Config {
-            datadir: first_dir.path().to_path_buf(),
+            datadir: first_dir.to_path_buf(),
             cleanup_datadir: false,
             offline: false,
             p2p: true,
@@ -53,7 +64,7 @@ async fn two_embedded_nodes_connect_using_addnode_over_real_tor() {
     .unwrap();
     let second = spawn_with_network(
         Config {
-            datadir: second_dir.path().to_path_buf(),
+            datadir: second_dir.to_path_buf(),
             cleanup_datadir: false,
             offline: false,
             p2p: true,

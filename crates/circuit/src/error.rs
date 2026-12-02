@@ -10,12 +10,22 @@ pub enum Error {
     /// A witness could not be turned into public inputs.
     #[error(transparent)]
     Crypto(#[from] crypto::Error),
-    /// The number of witnesses and public inputs differ, or is zero.
-    #[error("witness and public input counts must match and be non-zero")]
+    /// The witness and public input counts differ, are zero, or use an
+    /// unsupported action class.
+    #[error("witness and public input counts must match a supported non-zero action class")]
     CountMismatch,
     /// The proof did not verify.
     #[error("proof verification failed")]
     InvalidProof,
+}
+
+impl From<proof_types::Error> for Error {
+    fn from(error: proof_types::Error) -> Self {
+        match error {
+            proof_types::Error::CountMismatch => Self::CountMismatch,
+            proof_types::Error::InvalidProof => Self::InvalidProof,
+        }
+    }
 }
 
 impl From<halo2_proofs::plonk::Error> for Error {
@@ -27,6 +37,18 @@ impl From<halo2_proofs::plonk::Error> for Error {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn shared_encoding_errors_keep_the_engine_error_boundary() {
+        assert_eq!(
+            Error::from(proof_types::Error::CountMismatch),
+            Error::CountMismatch
+        );
+        assert_eq!(
+            Error::from(proof_types::Error::InvalidProof),
+            Error::InvalidProof
+        );
+    }
 
     #[test]
     fn halo2_errors_convert_to_their_message() {

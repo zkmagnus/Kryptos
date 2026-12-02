@@ -2,6 +2,10 @@
 
 Restoration date: 2026-11-27.
 
+The encoding and test results below describe the restoration snapshot.
+On 2026-11-30 the selected action-proof envelope marker changed from `RHA1`
+to `KRYP`; see the [current protocol rule](../protocol/circuit.md#proof-envelope-marker-2026-11-30).
+
 ## Active design
 
 Notes again commit to diversified Pallas recipient keys (`g_d`, `pk_d`).

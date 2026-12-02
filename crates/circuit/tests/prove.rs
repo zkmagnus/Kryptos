@@ -10,7 +10,7 @@
 use std::time::Instant;
 
 use circuit::action::{ActionWitness, NoteWitness, PublicInputs, SpendWitness};
-use circuit::proof::{proof_len, Proof, ProofBatch, ProvingKey};
+use circuit::proof::{proof_len, ActionProofEnvelope, Proof, ProofBatch, ProvingKey};
 use circuit::{Error, Fp};
 use crypto::keys::{Diversifier, FullViewingKey, SpendingKey};
 use crypto::merkle::MerkleTree;
@@ -70,6 +70,41 @@ fn action(rng: &mut ChaCha20Rng, value: u64) -> (ActionWitness, PublicInputs) {
     (witness, public)
 }
 
+/// Typed, on-curve public-input mutations. Raw independent x/y changes are
+/// covered by the action circuit's `MockProver` regression.
+#[allow(clippy::arithmetic_side_effects)] // field and curve operations are modular
+fn public_input_mutations(public: &PublicInputs) -> [(&'static str, PublicInputs); 12] {
+    let generator = pallas::Point::generator();
+    let mut mutated = [*public; 12];
+    mutated[0].anchor += Fp::one();
+    mutated[1].nf_old += Fp::one();
+    mutated[2].rk += generator;
+    mutated[3].rk = -public.rk;
+    mutated[4].cmx_new += Fp::one();
+    mutated[5].cv_net += generator;
+    mutated[6].cv_net = -public.cv_net;
+    mutated[7].cv_net_total += generator;
+    mutated[8].cv_net_total = -public.cv_net_total;
+    mutated[9].net_sign = Fp::zero();
+    mutated[10].net_sign = Fp::from(2);
+    mutated[11].net_sign = -public.net_sign;
+    let labels = [
+        "anchor",
+        "nullifier",
+        "rk",
+        "rk y",
+        "output commitment",
+        "cv_net",
+        "cv_net y",
+        "aggregate",
+        "aggregate y",
+        "sign zero",
+        "sign two",
+        "sign flipped",
+    ];
+    core::array::from_fn(|i| (labels[i], mutated[i]))
+}
+
 #[test]
 fn two_action_proof_roundtrips_and_rejects_wrong_inputs() {
     let mut rng = ChaCha20Rng::seed_from_u64(1);
@@ -98,7 +133,7 @@ fn two_action_proof_roundtrips_and_rejects_wrong_inputs() {
     let p2 = PublicInputs::from_witness(p2.anchor, &w2).unwrap();
 
     let started = Instant::now();
-    let proof = Proof::create(&pk, &[w1, w2], &[p1, p2], &mut rng).unwrap();
+    let proof = pk.prove(&[w1, w2], &[p1, p2], &mut rng).unwrap();
     let proved = started.elapsed();
     let proof_digest = crypto::encoding::to_hex(&crypto::hash::blake2b_short(
         crypto::hash::PIN,
@@ -112,7 +147,10 @@ fn two_action_proof_roundtrips_and_rejects_wrong_inputs() {
     );
 
     let started = Instant::now();
-    assert!(proof.verify(&vk, &[p1, p2]).is_ok());
+    assert!(vk.verify(&proof, &[p1, p2]).is_ok());
+    let envelope = ActionProofEnvelope::new(&proof).unwrap();
+    assert_eq!(envelope.proof().unwrap(), proof);
+    assert!(vk.verify_envelope(&envelope, &[p1, p2]).is_ok());
     eprintln!("verify: {:?}", started.elapsed());
     assert_eq!(proof_len(2), Some(proof.as_bytes().len()));
 
@@ -134,24 +172,41 @@ fn two_action_proof_roundtrips_and_rejects_wrong_inputs() {
         ..p1
     };
     assert!(matches!(
-        proof.verify(&vk, &[wrong, p2]),
+        vk.verify(&proof, &[wrong, p2]),
         Err(Error::InvalidProof)
     ));
     assert!(matches!(
-        proof.verify(&vk, &[p2, p1]),
+        vk.verify(&proof, &[p2, p1]),
         Err(Error::InvalidProof)
     ));
-    assert!(matches!(proof.verify(&vk, &[]), Err(Error::CountMismatch)));
+    assert!(matches!(vk.verify(&proof, &[]), Err(Error::CountMismatch)));
+
+    // Reuse one genuine proof for bounded single/batch differential checks.
+    for (label, mutated) in public_input_mutations(&p1) {
+        assert_ne!(mutated, p1, "mutation must change {label}");
+        assert!(
+            matches!(vk.verify(&proof, &[mutated, p2]), Err(Error::InvalidProof)),
+            "single verifier must reject changed {label}"
+        );
+        let mut batch = ProofBatch::new();
+        batch.add(&proof, &[p1, p2]).unwrap();
+        batch.add(&proof, &[mutated, p2]).unwrap();
+        assert!(
+            matches!(batch.verify(&vk), Err(Error::InvalidProof)),
+            "batch verifier must reject changed {label} alongside a valid proof"
+        );
+    }
+    assert!(vk.verify(&proof, &[p1, p2]).is_ok());
 
     let tampered = Proof::from_bytes({
         let mut bytes = proof.as_bytes().to_vec();
         bytes[10] ^= 1;
         bytes
     });
-    assert!(tampered.verify(&vk, &[p1, p2]).is_err());
+    assert!(vk.verify(&tampered, &[p1, p2]).is_err());
 
     let truncated = Proof::from_bytes(proof.as_bytes()[..proof.as_bytes().len() - 1].to_vec());
-    assert!(truncated.verify(&vk, &[p1, p2]).is_err());
+    assert!(vk.verify(&truncated, &[p1, p2]).is_err());
     eprintln!("two_action_semantic_checks=passed");
     assert_eq!(
         proof_digest,
@@ -165,11 +220,15 @@ fn mismatched_counts_are_rejected_before_proving() {
     let pk = ProvingKey::build().unwrap();
     let (w, p) = action(&mut rng, 7);
     assert!(matches!(
-        Proof::create(&pk, std::slice::from_ref(&w), &[p, p], &mut rng),
+        pk.prove(std::slice::from_ref(&w), &[p, p], &mut rng),
         Err(Error::CountMismatch)
     ));
     assert!(matches!(
-        Proof::create(&pk, &[], &[], &mut rng),
+        pk.prove(&[], &[], &mut rng),
+        Err(Error::CountMismatch)
+    ));
+    assert!(matches!(
+        pk.prove(std::slice::from_ref(&w), std::slice::from_ref(&p), &mut rng),
         Err(Error::CountMismatch)
     ));
 }
@@ -212,10 +271,10 @@ fn proof_size_per_action_class() {
         let (witnesses, public): (Vec<_>, Vec<_>) =
             (0..class).map(|_| action(&mut rng, 10)).unzip();
         let started = Instant::now();
-        let proof = Proof::create(&pk, &witnesses, &public, &mut rng).unwrap();
+        let proof = pk.prove(&witnesses, &public, &mut rng).unwrap();
         let proved = started.elapsed();
         let started = Instant::now();
-        proof.verify(&vk, &public).unwrap();
+        vk.verify(&proof, &public).unwrap();
         eprintln!(
             "class {class:>2}: {} bytes, prove {proved:?}, verify {:?}",
             proof.as_bytes().len(),

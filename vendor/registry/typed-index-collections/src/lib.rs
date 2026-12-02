@@ -154,12 +154,10 @@
 //!   containers and [`Decode`] and [`BorrowDecode`] traits for
 //!   [`Box`]`<`[`TiSlice`]`>` and [`TiVec`].
 //!
-//!   **Note**: This feature uses `bincode` version `2.0.1`.
-//!   Please be aware that the `bincode` crate is currently marked as
-//!   unmaintained ([RUSTSEC-2025-0141]).
-//!   While the advisory specifically mentions version `1.3.3` as complete,
-//!   version `2.0.1` (released March 2025, long before before the incident)
-//!   remains available and unyanked.
+//!   **Kryptos integration patch**: This optional feature uses the maintained
+//!   `bincode-next` 3.2 implementation under the `bincode` dependency alias.
+//!   Standard Bincode 2 wire bytes are covered by the repository regression
+//!   consumer. Application consensus and transaction encodings do not use it.
 //!
 //! # Similar crates
 //!

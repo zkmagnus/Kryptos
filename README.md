@@ -50,6 +50,13 @@ workspace's minimum version. Native build prerequisites are:
 cargo build --release --locked --offline
 ```
 
+Normal builds use Kryptos's direct integration with the Arti 0.48.0 Tor
+components. The `arti-client` crate and legacy backend are removed; no Tor
+backend feature flags are needed. This changes the engine integration only:
+peer and remote RPC traffic still use Tor onion services. See the
+[migration record](docs/reports/tor-direct-engine-2026-12-01.md) for the design
+and public-network validation results and limits.
+
 The `runtime` package in `crates/runtime/` produces one binary, `kryptos`.
 Local wallet scanning uses `kryptos scan`; the authenticated stdin/stdout wallet
 service uses `kryptos wallet-api`. The package is the default workspace member,
@@ -85,12 +92,48 @@ dependency advisories. Validation limits and public-release requirements are
 listed in the operations guide. See [CONTRIBUTING.md](CONTRIBUTING.md) for protocol review
 requirements and [SECURITY.md](SECURITY.md) for private vulnerability reporting.
 
+## Run a mainnet node
+
+With the binary available as `./kryptos` and an existing mainnet wallet at
+`dev.dat`, run:
+
+```sh
+./kryptos run \
+  --network main \
+  --datadir kryptos-data \
+  --p2p-port 19000 \
+  --wallet dev.dat \
+  --rpc 127.0.0.1:18444 \
+  --mining-threads 1
+```
+
+After the Cargo release build above, use `./target/release/kryptos` in place of
+`./kryptos` unless you have copied the binary to the current directory. The node
+prompts for the wallet password and uses its current receiving address for mining
+rewards. The final command line has no trailing backslash.
+
+- `--p2p-port 19000` selects the onion service's virtual P2P port. It does not
+  open a public TCP P2P listener; external peers connect through Tor.
+- `--rpc 127.0.0.1:18444` enables RPC only on the local machine. Remote RPC
+  clients use the node's onion endpoint and must authenticate. When no token is
+  supplied, the node creates or reuses `kryptos-data/rpc.token`.
+- `--mining-threads 1` selects one mining worker.
+
+For a fresh data directory without saved peers, also supply
+`--connect <peer-v3-hostname>.onion:19000`, replacing the placeholder with a real
+mainnet peer endpoint and its configured P2P port. No public bootstrap peers are
+built in. Mining waits for Tor readiness, at least one authenticated outbound
+peer, completed initial synchronization, and five seconds of stable readiness.
+See [mining readiness](docs/guides/mining-readiness.md) for details.
+
 ## Node control
 
 The node exposes one authenticated, line-oriented control endpoint. The CLI
-uses it for status, wallet synchronization, and transaction submission; local
-connections bind to `127.0.0.1`, while remote connections use the node's onion
-service. The token is stored in `rpc.token`.
+and wallet use its version 1 JSON API for status, wallet synchronization, and
+transaction submission and recovery. After the token handshake, node operations
+must use `api <JSON>`; the original text operation commands have been removed.
+Local connections bind to `127.0.0.1`, while remote connections use the node's
+onion service. The token is stored in `rpc.token`.
 
 See the [API data reference](docs/api/api-data.md) and its
 [JSON command catalog](docs/api/api-data.json) for requests, response fields,

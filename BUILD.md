@@ -23,14 +23,16 @@ bindgen or libclang.
 sudo apt update
 sudo apt install --yes \
   build-essential cmake pkg-config \
-  libssl-dev libsqlite3-dev liblzma-dev libzstd-dev \
+  libssl-dev \
   ca-certificates git curl python3
 ```
 
 This is the native dependency set used by the Linux build configuration. OpenSSL
 supports Arti's relay TLS backend. P2P TLS builds AWS-LC through
-Rustls using the native build tools above. The SQLite and compression packages
-cover native dependency builds. Repository verification scripts require
+Rustls using the native build tools above. The `tor-dirmgr` `static` feature compiles
+the checked-in SQLite 3.54.1 source; no system SQLite development package is
+required. Tor directory downloads retain zlib/deflate support; optional XZ/Zstd
+codecs and their native build packages are excluded. Repository verification scripts require
 **Python 3.11 or newer** (`check_tor_network.py` uses `tomllib`). Check
 `python3 --version` on older Ubuntu releases; the native Rust build itself does
 not require running those Python scripts.
@@ -41,13 +43,12 @@ Install Xcode Command Line Tools, then CMake and pkg-config through Homebrew:
 
 ```sh
 xcode-select --install
-brew install cmake pkg-config sqlite
-export PKG_CONFIG_PATH="$(brew --prefix sqlite)/lib/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
+brew install cmake pkg-config
 ```
 
 Use a Rust host toolchain matching the machine: Apple Silicon or Intel. Arti uses
-platform TLS on macOS. SQLite is a native dependency with the selected features;
-the path above makes its Homebrew package discoverable. See the portability job in
+platform TLS on macOS. SQLite builds from the vendored C source with the selected
+Arti features. See the portability job in
 [CI](.github/workflows/ci.yml) for the maintained platform build matrix.
 
 ### Windows x86_64 MSVC
@@ -56,21 +57,10 @@ Install Visual Studio Build Tools with the **Desktop development with C++**
 workload and Windows SDK, plus CMake. Open a Developer PowerShell with the MSVC
 tools available.
 
-Also provide an MSVC-compatible SQLite development installation, including its
-header, import library, and runtime DLL. The current Arti dependency configuration
-does not enable bundled SQLite. The vendored `libsqlite3-sys` supports vcpkg
-discovery; alternatively, set the paths explicitly. For example, replace
-`C:\deps\sqlite` below with your actual installation directory:
-
-```powershell
-$env:SQLITE3_INCLUDE_DIR = "C:\deps\sqlite\include"
-$env:SQLITE3_LIB_DIR = "C:\deps\sqlite\lib"
-$env:PATH = "C:\deps\sqlite\bin;$env:PATH"
-```
-
-The import library must match the MSVC x86_64 target; a `sqlite3` command-line
-executable alone is insufficient. The native discovery code checks for SQLite
-3.34.1 or newer through pkg-config when available.
+Arti enables bundled SQLite, compiled with the selected MSVC toolchain. A separate
+SQLite header, import library, or runtime DLL is not required. Do not set
+`SQLITE3_LIB_DIR` or `LIBSQLITE3_SYS_USE_PKG_CONFIG` to bypass the bundled source;
+such overrides require a separate security review of the selected native library.
 
 Use the `x86_64-pc-windows-msvc` Rust host toolchain. The build commands below use
 POSIX syntax unless a PowerShell alternative is shown.
@@ -137,6 +127,12 @@ the commands here also prepare an offline fuzzing environment.
 The `runtime` package produces one executable, `kryptos`, containing the node,
 wallet commands, local scanner (`scan`), and stdin/stdout wallet service
 (`wallet-api`).
+
+Normal builds use the direct Tor engine integration. The `arti-client` crate
+and legacy backend are removed, so no Tor backend feature selection is needed.
+The lower-level Arti 0.48.0 components remain embedded, and peer/remote RPC
+traffic remains Tor-only. See the [migration record](docs/reports/tor-direct-engine-2026-12-01.md)
+for the integration and public-network validation limits.
 
 Choose one of the following CPU configurations. Two Cargo build jobs are a useful
 starting point for limiting simultaneous compiler processes; reduce this to one
@@ -301,7 +297,7 @@ The ordinary suite does not require public Tor connectivity. The public-network
 tests are ignored by default and can be requested separately:
 
 ```sh
-RUSTFLAGS="" CARGO_BUILD_JOBS=2 cargo test -p p2p --test real_tor --locked --offline -- --ignored --nocapture
+RUSTFLAGS="" CARGO_BUILD_JOBS=2 cargo test -p runtime --test onion_transport --locked --offline -- --ignored --nocapture
 RUSTFLAGS="" CARGO_BUILD_JOBS=2 cargo test -p runtime --test tor_embedded --locked --offline -- --ignored --nocapture
 ```
 

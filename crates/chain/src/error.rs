@@ -43,3 +43,12 @@ pub enum Error {
     #[error("mempool rejected the transaction: {0}")]
     Rejected(crate::mempool::Rejection),
 }
+
+impl From<chain_types::Error> for Error {
+    fn from(error: chain_types::Error) -> Self {
+        match error {
+            chain_types::Error::InvalidTarget => Self::InvalidTarget,
+            chain_types::Error::ChainWorkOverflow => Self::ChainWorkOverflow,
+        }
+    }
+}

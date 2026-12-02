@@ -42,6 +42,12 @@ impl BlockHash {
     }
 }
 
+impl core::borrow::Borrow<[u8; SHORT_OUTPUT_LEN]> for BlockHash {
+    fn borrow(&self) -> &[u8; SHORT_OUTPUT_LEN] {
+        self.as_bytes()
+    }
+}
+
 impl core::fmt::Debug for BlockHash {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         write!(f, "BlockHash({self})")
@@ -130,14 +136,17 @@ pub fn max_block_transactions() -> usize {
     else {
         return 0;
     };
-    MAX_BLOCK_SIZE.saturating_sub(HEADER_LEN + core::mem::size_of::<u32>()) / minimum
+    MAX_BLOCK_SIZE
+        .saturating_sub(HEADER_LEN.saturating_add(core::mem::size_of::<u32>()))
+        .checked_div(minimum)
+        .unwrap_or(0)
 }
 
 /// Conservative action-list allocation bound implied by full-action bytes.
 /// Proofs and transaction headers consume additional space, so valid blocks
 /// always contain fewer actions than this byte-derived envelope permits.
 pub fn max_block_actions() -> usize {
-    MAX_BLOCK_SIZE.saturating_sub(HEADER_LEN + core::mem::size_of::<u32>())
+    MAX_BLOCK_SIZE.saturating_sub(HEADER_LEN.saturating_add(core::mem::size_of::<u32>()))
         / crate::action::ACTION_LEN
 }
 

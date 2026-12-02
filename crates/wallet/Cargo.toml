@@ -11,7 +11,7 @@ circuit.workspace = true
 argon2.workspace = true
 crypto.workspace = true
 chacha20poly1305.workspace = true
-protocol.workspace = true
+protocol = { workspace = true, features = ["proof-engine"] }
 redb.workspace = true
 zeroize.workspace = true
 thiserror.workspace = true

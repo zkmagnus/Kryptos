@@ -8,12 +8,12 @@
 //! with its version marker. Input selection and change computation stay
 //! in the wallet.
 
-use circuit::action::{ActionWitness, NoteWitness, SpendWitness};
-use circuit::proof::{ActionProofEnvelope, ProvingKey};
+use circuit::proof::ProvingKey;
 use crypto::commitment::{ValueCommitTrapdoor, ValueCommitment};
 use crypto::keys::{Diversifier, FullViewingKey, SpendAuthorizingKey, SpendingKey};
 use crypto::merkle::{MerklePath, EMPTY_LEAF, MERKLE_DEPTH};
 use crypto::signature::{BindingSigningKey, RandomizedSigningKey, SpendAuthRandomizer};
+use proof_types::action::{ActionWitness, NoteWitness, SpendWitness};
 use rand_core::{CryptoRng, RngCore};
 
 use crate::action::{Action, ActionBody};
@@ -245,7 +245,7 @@ impl Builder {
         if spent_minus_created.to_i64()? != balance {
             return Err(Error::Unbalanced);
         }
-        let proof = ActionProofEnvelope::create(pk, &witnesses, &public, &mut *rng)?;
+        let proof = pk.prove_envelope(&witnesses, &public, &mut *rng)?;
 
         let binding_key = BindingSigningKey::from_trapdoors(prepared.iter().map(|p| &p.rcv))?;
         let binding_signature = binding_key.sign(rng, &sighash);
@@ -413,8 +413,8 @@ mod tests {
     /// The branch every test transaction is signed for.
     const BRANCH: BranchId = BranchId::new(1);
 
-    use circuit::action::PublicInputs;
     use crypto::merkle::MerkleTree;
+    use proof_types::action::PublicInputs;
     use rand::SeedableRng;
     use rand_chacha::ChaCha20Rng;
 
@@ -522,7 +522,7 @@ mod tests {
         eprintln!("payment_semantic_checks=passed");
         assert_eq!(
             digest,
-            "ae320ce35da21db2d52d8249558d6bd62641befe502d078636ef5b1f3b97bd60"
+            "c6eb0730faa5100f508c2d8bfa4034043b5373bdddc487d23e145c76cb9f9762"
         );
     }
 

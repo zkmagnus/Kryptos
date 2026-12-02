@@ -1,20 +1,21 @@
 //! Versioned JSON requests over the authenticated control connection.
 //!
 //! The outer `ok` frame acknowledges delivery of an envelope, whose `error`
-//! field describes application failures. This keeps legacy clients compatible.
+//! field describes application failures separately from delivery framing.
 
 use std::collections::BTreeMap;
 
 use protocol::block::{Block, BlockHash, BlockHeader};
 use protocol::bytes::Encodable;
 use protocol::compact::CompactBlock;
+use protocol::nullifier::Nullifier;
 use protocol::transaction::{Transaction, TxId};
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use serde_json::{json, Value};
 use tokio::sync::mpsc;
 
 use crate::api::{ApiError, ApiReply, ApiRequest, API_VERSION, MAX_SAFE_INTEGER};
-use crate::node::{Event, Request, Response};
+use crate::node::{Event, Request, Response, TxStatus};
 use crate::{Error, Result};
 
 use super::Control;
@@ -140,6 +141,9 @@ impl BlockData {
     /// # Errors
     /// Fails on invalid bytes or inconsistent metadata; it does not validate consensus.
     pub fn decode(&self) -> Result<Block> {
+        if self.hex.len() > protocol::consensus::MAX_BLOCK_SIZE.saturating_mul(2) {
+            return Err(malformed());
+        }
         let block = Block::from_slice(&crypto::encoding::from_hex(&self.hex)?)?;
         if block.hash().to_string() != self.hash || block.header().height != self.height {
             return Err(malformed());
@@ -190,6 +194,99 @@ impl HeaderData {
             return Err(malformed());
         }
         Ok(header)
+    }
+}
+
+/// A canonical header and the note frontier needed to begin wallet scanning.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct ScanCheckpointData {
+    /// Header whose commitment root authenticates the frontier.
+    pub header: HeaderData,
+    /// Encoded commitment-tree frontier as hexadecimal.
+    pub frontier_hex: String,
+    /// Number of leaves, encoded as a canonical decimal string.
+    pub tree_size: String,
+}
+
+impl ScanCheckpointData {
+    /// Decodes the checkpoint and checks its header, frontier root, and size.
+    ///
+    /// # Errors
+    /// Fails on malformed bytes or inconsistent checkpoint metadata.
+    pub fn decode(&self) -> Result<(BlockHeader, storage::tree::CommitmentTree)> {
+        let header = self.header.decode()?;
+        let tree = storage::tree::CommitmentTree::from_slice(&crypto::encoding::from_hex(
+            &self.frontier_hex,
+        )?)?;
+        if tree.root() != header.commitment_root
+            || self.header.commitment_root
+                != crypto::encoding::to_hex(&header.commitment_root.to_bytes())
+            || self.tree_size != tree.size().to_string()
+        {
+            return Err(malformed());
+        }
+        Ok((header, tree))
+    }
+}
+
+/// Whether a canonical spent-note marker is present in the chain.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct SpentStatus {
+    /// Queried nullifier as canonical lowercase hexadecimal.
+    pub nullifier: String,
+    /// Whether that nullifier has been spent in the canonical chain.
+    pub spent: bool,
+}
+
+/// Transaction location without requiring the retained transaction body.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct TransactionStatusData {
+    /// Queried transaction identifier.
+    pub txid: String,
+    /// `unknown`, `pooled`, or `confirmed`.
+    pub status: String,
+    /// Canonical block hash, when confirmed.
+    pub block_hash: Option<String>,
+    /// Canonical block height, when confirmed.
+    pub height: Option<u32>,
+    /// Transaction index in that block, when confirmed.
+    pub index: Option<u32>,
+    /// Confirmations at the response tip; zero unless confirmed.
+    pub confirmations: u32,
+}
+
+impl TransactionStatusData {
+    /// Checks the location metadata and returns the transaction's state.
+    ///
+    /// # Errors
+    /// Fails on an invalid identifier, unknown state, or inconsistent location.
+    pub fn decode(&self) -> Result<TxStatus> {
+        if !valid_hash(&self.txid) {
+            return Err(malformed());
+        }
+        match self.status.as_str() {
+            "unknown" | "pooled"
+                if self.block_hash.is_none()
+                    && self.height.is_none()
+                    && self.index.is_none()
+                    && self.confirmations == 0 =>
+            {
+                Ok(if self.status == "pooled" {
+                    TxStatus::Pooled
+                } else {
+                    TxStatus::Unknown
+                })
+            }
+            "confirmed"
+                if self.block_hash.as_deref().is_some_and(valid_hash) && self.confirmations > 0 =>
+            {
+                match (self.height, self.index) {
+                    (Some(height), Some(index)) => Ok(TxStatus::Confirmed { height, index }),
+                    _ => Err(malformed()),
+                }
+            }
+            _ => Err(malformed()),
+        }
     }
 }
 
@@ -407,6 +504,46 @@ impl<C: Control> ApiClient<C> {
         header.decode()?;
         Ok(header)
     }
+    /// Reads a retained canonical frontier for starting wallet scanning.
+    ///
+    /// # Errors
+    /// Returns node or transport errors, or rejects an inconsistent checkpoint.
+    pub async fn scan_checkpoint(&mut self, height: u32) -> Result<ScanCheckpointData> {
+        let checkpoint: ScanCheckpointData = self
+            .call("scan_checkpoint", json!({"height":height}))
+            .await?;
+        if checkpoint.header.height != height {
+            return Err(malformed());
+        }
+        checkpoint.decode()?;
+        Ok(checkpoint)
+    }
+    /// Checks whether a nullifier is spent in the canonical chain.
+    ///
+    /// # Errors
+    /// Returns node or transport errors, or rejects a mismatched nullifier.
+    pub async fn spent(&mut self, nullifier: Nullifier) -> Result<SpentStatus> {
+        let nullifier = crypto::encoding::to_hex(&nullifier.to_bytes());
+        let status: SpentStatus = self.call("spent", json!({"nullifier":nullifier})).await?;
+        if status.nullifier != nullifier {
+            return Err(malformed());
+        }
+        Ok(status)
+    }
+    /// Reads a transaction's state even when its block body has been pruned.
+    ///
+    /// # Errors
+    /// Returns node or transport errors, or rejects inconsistent transaction metadata.
+    pub async fn transaction_status(&mut self, txid: TxId) -> Result<TransactionStatusData> {
+        let status: TransactionStatusData = self
+            .call("transaction_status", json!({"txid":txid.to_string()}))
+            .await?;
+        if status.txid != txid.to_string() {
+            return Err(malformed());
+        }
+        status.decode()?;
+        Ok(status)
+    }
     /// Reads a pooled or confirmed transaction.
     pub async fn transaction(&mut self, txid: TxId) -> Result<TransactionData> {
         let transaction: TransactionData = self
@@ -460,12 +597,16 @@ impl<C: Control> ApiClient<C> {
         count: u32,
         tip_hash: BlockHash,
     ) -> Result<CompactRange> {
-        let range: CompactRange = self
+        let result: Value = self
             .call(
                 "compact_range",
                 json!({"start":start,"count":count,"tip_hash":tip_hash.to_string()}),
             )
             .await?;
+        if !within_serialized_limit(&result, crate::api::MAX_COMPACT_RANGE_BYTES) {
+            return Err(malformed());
+        }
+        let range: CompactRange = serde_json::from_value(result).map_err(|_| malformed())?;
         if range.start != start
             || range.tip_hash != tip_hash.to_string()
             || range.count == 0
@@ -475,21 +616,29 @@ impl<C: Control> ApiClient<C> {
         {
             return Err(malformed());
         }
+        let mut actual_bytes = 0usize;
         for (index, item) in range.blocks.iter().enumerate() {
             let expected = u32::try_from(index)
                 .ok()
                 .and_then(|index| start.checked_add(index));
-            if expected != Some(item.height) || item.height > range.tip_height {
+            if expected != Some(item.height)
+                || item.height > range.tip_height
+                || item.hex.len() > protocol::consensus::MAX_BLOCK_SIZE.saturating_mul(2)
+            {
                 return Err(malformed());
             }
-            let compact = CompactBlock::from_slice(&crypto::encoding::from_hex(&item.hex)?)?;
+            let bytes = crypto::encoding::from_hex(&item.hex)?;
+            actual_bytes = actual_bytes
+                .checked_add(bytes.len())
+                .ok_or_else(malformed)?;
+            let compact = CompactBlock::from_slice(&bytes)?;
             if compact.height != item.height || compact.hash.to_string() != item.hash {
                 return Err(malformed());
             }
         }
         let next = start.checked_add(range.count);
         let expected_next = next.filter(|height| *height <= range.tip_height);
-        if range.next_start != expected_next {
+        if range.next_start != expected_next || range.bytes != actual_bytes {
             return Err(malformed());
         }
         Ok(range)
@@ -509,6 +658,25 @@ impl<C: Control> ApiClient<C> {
         }
         Ok(result)
     }
+}
+
+fn within_serialized_limit(value: &impl Serialize, limit: usize) -> bool {
+    struct Budget(usize);
+
+    impl std::io::Write for Budget {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.0 = self.0.checked_sub(bytes.len()).ok_or_else(|| {
+                std::io::Error::new(std::io::ErrorKind::InvalidData, "JSON byte limit exceeded")
+            })?;
+            Ok(bytes.len())
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    serde_json::to_writer(Budget(limit), value).is_ok()
 }
 
 fn malformed() -> Error {
@@ -537,6 +705,411 @@ mod tests {
                 result["id"] = json!(request.id);
             }
             Ok(result.to_string())
+        }
+    }
+
+    struct CheckedReply {
+        method: &'static str,
+        params: Value,
+        reply: Reply,
+    }
+
+    impl Control for CheckedReply {
+        async fn call(&mut self, line: &str) -> Result<String> {
+            let request: ApiRequest = serde_json::from_str(request_json(line).unwrap()).unwrap();
+            assert_eq!(request.version, API_VERSION);
+            assert_eq!(request.method, self.method);
+            assert_eq!(request.params, self.params);
+            self.reply.call(line).await
+        }
+    }
+
+    fn client_reply(
+        method: &'static str,
+        params: Value,
+        result: &Value,
+    ) -> ApiClient<CheckedReply> {
+        ApiClient::new(CheckedReply {
+            method,
+            params,
+            reply: Reply(json!({"version":1,"result":result})),
+        })
+    }
+
+    fn checkpoint(tree: &storage::tree::CommitmentTree, height: u32) -> ScanCheckpointData {
+        let header = protocol::block::empty_header(height, BlockHash::ZERO, tree.root());
+        ScanCheckpointData {
+            header: serde_json::from_value(crate::api::header_json(&header)).unwrap(),
+            frontier_hex: crypto::encoding::to_hex(&tree.to_vec()),
+            tree_size: tree.size().to_string(),
+        }
+    }
+
+    fn checkpoint_tree() -> storage::tree::CommitmentTree {
+        let mut tree = storage::tree::CommitmentTree::empty();
+        for value in [11u64, 23, 41] {
+            let commitment = crypto::commitment::NoteCommitment::from_bytes(
+                &crypto::encoding::base_to_bytes(&crypto::pallas::Base::from(value)),
+            )
+            .unwrap();
+            tree.append(&commitment).unwrap();
+        }
+        tree
+    }
+
+    fn transaction_status(txid: TxId, status: &str) -> TransactionStatusData {
+        TransactionStatusData {
+            txid: txid.to_string(),
+            status: status.into(),
+            block_hash: None,
+            height: None,
+            index: None,
+            confirmations: 0,
+        }
+    }
+
+    fn compact_page() -> CompactRange {
+        let blocks: Vec<_> = (7u32..=8)
+            .map(|height| {
+                let hash = BlockHash::from_bytes([u8::try_from(height).unwrap(); 32]);
+                let block = CompactBlock {
+                    height,
+                    hash,
+                    actions: vec![],
+                };
+                CompactItem {
+                    height,
+                    hash: hash.to_string(),
+                    hex: crypto::encoding::to_hex(&block.to_vec()),
+                }
+            })
+            .collect();
+        CompactRange {
+            start: 7,
+            count: 2,
+            tip_hash: BlockHash::from_bytes([8; 32]).to_string(),
+            tip_height: 8,
+            bytes: blocks.iter().map(|block| block.hex.len() / 2).sum(),
+            blocks,
+            next_start: None,
+        }
+    }
+
+    #[test]
+    fn block_data_rejects_oversized_hex_before_binary_decoding() {
+        let block = chain::genesis::genesis(&chain::params::ChainParams::test());
+        let mut data = BlockData {
+            hash: block.hash().to_string(),
+            height: block.header().height,
+            hex: crypto::encoding::to_hex(&block.to_vec()),
+            canonical: true,
+        };
+        assert_eq!(data.decode().unwrap(), block);
+        data.hex = "g".repeat(protocol::consensus::MAX_BLOCK_SIZE.saturating_mul(2) + 2);
+        assert!(matches!(data.decode(),
+            Err(Error::Api(error)) if error.code == "invalid_response"));
+    }
+
+    #[tokio::test]
+    async fn compact_range_client_accepts_complete_and_continuation_pages() {
+        let page = compact_page();
+        let mut continued = page.clone();
+        continued.blocks.pop();
+        continued.count = 1;
+        continued.bytes = continued.blocks[0].hex.len() / 2;
+        continued.next_start = Some(8);
+        let tip_hash = BlockHash::from_bytes([8; 32]);
+        for page in [page, continued] {
+            let expected = serde_json::to_value(&page).unwrap();
+            let mut client = client_reply(
+                "compact_range",
+                json!({"start":7,"count":2,"tip_hash":tip_hash.to_string()}),
+                &expected,
+            );
+            assert_eq!(
+                serde_json::to_value(client.compact_range(7, 2, tip_hash).await.unwrap()).unwrap(),
+                expected
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn compact_range_client_rejects_inaccurate_decoded_byte_counts() {
+        let page = compact_page();
+        let tip_hash = BlockHash::from_bytes([8; 32]);
+        for bytes in [0, page.bytes - 1, page.bytes + 1] {
+            let mut response = page.clone();
+            response.bytes = bytes;
+            let mut client = client_reply(
+                "compact_range",
+                json!({"start":7,"count":2,"tip_hash":tip_hash.to_string()}),
+                &serde_json::to_value(response).unwrap(),
+            );
+            assert!(matches!(client.compact_range(7, 2, tip_hash).await,
+                Err(Error::Api(error)) if error.code == "invalid_response"));
+        }
+    }
+
+    #[tokio::test]
+    async fn compact_range_client_checks_result_budget_before_binary_decoding() {
+        let tip_hash = BlockHash::from_bytes([8; 32]);
+        for hex_length in [
+            crate::api::MAX_COMPACT_RANGE_BYTES,
+            protocol::consensus::MAX_BLOCK_SIZE.saturating_mul(2) + 2,
+        ] {
+            let mut response = compact_page();
+            response.blocks.truncate(1);
+            response.count = 1;
+            response.next_start = Some(8);
+            response.blocks[0].hex = "g".repeat(hex_length);
+            response.bytes = hex_length / 2;
+            assert!(response.bytes <= crate::api::MAX_COMPACT_RANGE_BYTES);
+            let mut client = client_reply(
+                "compact_range",
+                json!({"start":7,"count":2,"tip_hash":tip_hash.to_string()}),
+                &serde_json::to_value(response).unwrap(),
+            );
+            // Invalid hex would produce a crypto error if allocation/decoding ran first.
+            assert!(matches!(client.compact_range(7, 2, tip_hash).await,
+                Err(Error::Api(error)) if error.code == "invalid_response"));
+        }
+    }
+
+    #[tokio::test]
+    async fn compact_range_client_counts_all_serialized_result_fields() {
+        let tip_hash = BlockHash::from_bytes([8; 32]);
+        let mut result = serde_json::to_value(compact_page()).unwrap();
+        result["padding"] = json!("x".repeat(crate::api::MAX_COMPACT_RANGE_BYTES));
+        let mut client = client_reply(
+            "compact_range",
+            json!({"start":7,"count":2,"tip_hash":tip_hash.to_string()}),
+            &result,
+        );
+        assert!(matches!(client.compact_range(7, 2, tip_hash).await,
+            Err(Error::Api(error)) if error.code == "invalid_response"));
+    }
+
+    #[tokio::test]
+    async fn checkpoint_client_verifies_empty_and_nonempty_frontiers() {
+        for tree in [storage::tree::CommitmentTree::empty(), checkpoint_tree()] {
+            let expected = checkpoint(&tree, 7);
+            let mut client = client_reply(
+                "scan_checkpoint",
+                json!({"height":7}),
+                &serde_json::to_value(&expected).unwrap(),
+            );
+            let result = client.scan_checkpoint(7).await.unwrap();
+            let (header, decoded) = result.decode().unwrap();
+            assert_eq!(header, expected.header.decode().unwrap());
+            assert_eq!(decoded, tree);
+            assert_eq!(result.tree_size, tree.size().to_string());
+        }
+    }
+
+    #[tokio::test]
+    async fn checkpoint_client_rejects_unrelated_or_inconsistent_scan_state() {
+        let tree = checkpoint_tree();
+        let expected = checkpoint(&tree, 7);
+        let mut invalid = Vec::new();
+        for size in ["0", "03", "+3", "3.0", "18446744073709551616"] {
+            let mut response = expected.clone();
+            response.tree_size = size.into();
+            invalid.push(response);
+        }
+        for frontier in ["", "ff", "0000"] {
+            let mut response = expected.clone();
+            response.frontier_hex = frontier.into();
+            invalid.push(response);
+        }
+        let mut response = expected.clone();
+        response.frontier_hex =
+            crypto::encoding::to_hex(&storage::tree::CommitmentTree::empty().to_vec());
+        response.tree_size = "0".into();
+        invalid.push(response);
+        let mut response = expected.clone();
+        response.header.commitment_root = "00".repeat(32);
+        invalid.push(response);
+        let mut response = expected.clone();
+        response.header.hash = "00".repeat(32);
+        invalid.push(response);
+        let mut response = expected.clone();
+        response.header.height = 8;
+        invalid.push(response);
+        let mut response = expected.clone();
+        response.header.hex.clear();
+        invalid.push(response);
+        for response in invalid {
+            assert!(response.decode().is_err(), "{response:?}");
+            let mut client = client_reply(
+                "scan_checkpoint",
+                json!({"height":7}),
+                &serde_json::to_value(response).unwrap(),
+            );
+            assert!(client.scan_checkpoint(7).await.is_err());
+        }
+        // An internally valid checkpoint from another height is also unsafe.
+        let other_height = checkpoint(&tree, 8);
+        assert!(other_height.decode().is_ok());
+        let mut client = client_reply(
+            "scan_checkpoint",
+            json!({"height":7}),
+            &serde_json::to_value(other_height).unwrap(),
+        );
+        assert!(matches!(client.scan_checkpoint(7).await,
+            Err(Error::Api(error)) if error.code == "invalid_response"));
+    }
+
+    #[tokio::test]
+    async fn spent_client_binds_each_answer_to_the_canonical_nullifier() {
+        let nullifier = Nullifier::from_base(&crypto::pallas::Base::from(0xabu64));
+        let encoded = crypto::encoding::to_hex(&nullifier.to_bytes());
+        for spent in [false, true] {
+            let mut client = client_reply(
+                "spent",
+                json!({"nullifier":encoded}),
+                &json!({"nullifier":encoded,"spent":spent}),
+            );
+            assert_eq!(client.spent(nullifier).await.unwrap().spent, spent);
+        }
+        for unrelated in [
+            "00".repeat(32),
+            encoded.to_uppercase(),
+            "ff".repeat(32),
+            String::new(),
+        ] {
+            let mut client = client_reply(
+                "spent",
+                json!({"nullifier":encoded}),
+                &json!({"nullifier":unrelated,"spent":true}),
+            );
+            assert!(matches!(client.spent(nullifier).await,
+                Err(Error::Api(error)) if error.code == "invalid_response"));
+        }
+    }
+
+    #[tokio::test]
+    async fn transaction_status_client_decodes_all_states_without_a_body() {
+        let txid = TxId::from_bytes([0xab; 32]);
+        let mut cases = vec![
+            (transaction_status(txid, "unknown"), TxStatus::Unknown),
+            (transaction_status(txid, "pooled"), TxStatus::Pooled),
+        ];
+        for (height, index, confirmations) in [(0, 0, 1), (42, 2, 7)] {
+            let mut confirmed = transaction_status(txid, "confirmed");
+            confirmed.block_hash = Some("cd".repeat(32));
+            confirmed.height = Some(height);
+            confirmed.index = Some(index);
+            confirmed.confirmations = confirmations;
+            cases.push((confirmed, TxStatus::Confirmed { height, index }));
+        }
+        for (response, expected) in cases {
+            assert_eq!(response.decode().unwrap(), expected);
+            let mut client = client_reply(
+                "transaction_status",
+                json!({"txid":txid.to_string()}),
+                &serde_json::to_value(response).unwrap(),
+            );
+            assert_eq!(
+                client
+                    .transaction_status(txid)
+                    .await
+                    .unwrap()
+                    .decode()
+                    .unwrap(),
+                expected
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn transaction_status_client_rejects_conflicting_or_incomplete_locations() {
+        let txid = TxId::from_bytes([0xab; 32]);
+        let mut invalid = Vec::new();
+        for status in ["unknown", "pooled"] {
+            let response = serde_json::to_value(transaction_status(txid, status)).unwrap();
+            for (field, value) in [
+                ("block_hash", json!("cd".repeat(32))),
+                ("height", json!(0)),
+                ("index", json!(0)),
+                ("confirmations", json!(1)),
+            ] {
+                let mut inconsistent = response.clone();
+                inconsistent[field] = value;
+                invalid.push(inconsistent);
+            }
+        }
+        let confirmed = json!({"txid":txid.to_string(),"status":"confirmed",
+            "block_hash":"cd".repeat(32),"height":42,"index":2,"confirmations":1});
+        for (field, value) in [
+            ("block_hash", Value::Null),
+            ("block_hash", json!("not-a-hash")),
+            ("block_hash", json!("gg".repeat(32))),
+            ("height", Value::Null),
+            ("index", Value::Null),
+            ("confirmations", json!(0)),
+            ("status", json!("rejected")),
+            ("txid", json!("bad-id")),
+        ] {
+            let mut inconsistent = confirmed.clone();
+            inconsistent[field] = value;
+            invalid.push(inconsistent);
+        }
+        for response in invalid {
+            let decoded: TransactionStatusData = serde_json::from_value(response.clone()).unwrap();
+            assert!(decoded.decode().is_err(), "{response}");
+            let mut client = client_reply(
+                "transaction_status",
+                json!({"txid":txid.to_string()}),
+                &response,
+            );
+            assert!(matches!(client.transaction_status(txid).await,
+                Err(Error::Api(error)) if error.code == "invalid_response"));
+        }
+        // Valid status metadata must still refer to the requested transaction.
+        let unrelated = transaction_status(TxId::from_bytes([0xcd; 32]), "unknown");
+        assert_eq!(unrelated.decode().unwrap(), TxStatus::Unknown);
+        let mut client = client_reply(
+            "transaction_status",
+            json!({"txid":txid.to_string()}),
+            &serde_json::to_value(unrelated).unwrap(),
+        );
+        assert!(matches!(client.transaction_status(txid).await,
+            Err(Error::Api(error)) if error.code == "invalid_response"));
+    }
+
+    #[tokio::test]
+    async fn wallet_query_clients_preserve_stable_node_errors() {
+        let txid = TxId::from_bytes([0xab; 32]);
+        let nullifier = Nullifier::from_base(&crypto::pallas::Base::from(0xabu64));
+        for (method, params, code, retryable) in [
+            ("scan_checkpoint", json!({"height":7}), "not_found", false),
+            (
+                "spent",
+                json!({"nullifier":crypto::encoding::to_hex(&nullifier.to_bytes())}),
+                "busy",
+                true,
+            ),
+            (
+                "transaction_status",
+                json!({"txid":txid.to_string()}),
+                "unavailable",
+                true,
+            ),
+        ] {
+            let mut client = ApiClient::new(CheckedReply {
+                method,
+                params,
+                reply: Reply(json!({"version":1,"error":{
+                    "code":code,"message":"query could not complete","retryable":retryable
+                }})),
+            });
+            let result = match method {
+                "scan_checkpoint" => client.scan_checkpoint(7).await.map(|_| ()),
+                "spent" => client.spent(nullifier).await.map(|_| ()),
+                _ => client.transaction_status(txid).await.map(|_| ()),
+            };
+            assert!(matches!(result,
+                Err(Error::Api(error)) if error.code == code && error.retryable == retryable));
         }
     }
 
@@ -582,6 +1155,15 @@ mod tests {
         assert!(read_only(
             r#"{"version":1,"id":1,"method":"info","params":{}}"#
         ));
+        for (method, params) in [
+            ("scan_checkpoint", json!({"height":7})),
+            ("spent", json!({"nullifier":"00".repeat(32)})),
+            ("transaction_status", json!({"txid":"ab".repeat(32)})),
+        ] {
+            assert!(read_only(
+                &json!({"version":1,"id":1,"method":method,"params":params}).to_string()
+            ));
+        }
         for method in ["submit", "stop", "unknown"] {
             assert!(!read_only(
                 &json!({"version":1,"id":1,"method":method,"params":{}}).to_string()

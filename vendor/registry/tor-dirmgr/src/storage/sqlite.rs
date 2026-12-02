@@ -1532,6 +1532,177 @@ pub(crate) mod test {
         Ok(())
     }
 
+    // Kryptos migration regressions: the cache format stays compatible when
+    // moving from system SQLite/rusqlite 0.40 to the fixed bundled backend.
+    #[test]
+    #[cfg(feature = "static")]
+    fn bundled_sqlite_meets_security_floor() {
+        assert!(
+            rusqlite::version_number() >= 3_054_000,
+            "the bundled SQLite runtime must be at least 3.54.0; got {}",
+            rusqlite::version()
+        );
+    }
+
+    #[test]
+    fn legacy_schema_data_survives_upgrade_and_reopen() -> Result<()> {
+        let tmp = tempdir().unwrap();
+        let sql_path = tmp.path().join("dir.sqlite3");
+        let digest = [0x42_u8; 32];
+        let text = "microdescriptor retained across the SQLite migration";
+        let listed = now_utc();
+        {
+            let conn = rusqlite::Connection::open(&sql_path)?;
+            conn.execute_batch(INSTALL_V0_SCHEMA)?;
+            conn.execute(INSERT_MD, params![hex::encode(digest), listed, text])?;
+        }
+        let mistrust = fs_mistrust::Mistrust::new_dangerously_trust_everyone();
+        {
+            let store = SqliteStore::from_path_and_mistrust(tmp.path(), &mistrust, false)?;
+            let schema: u32 = store.conn.query_row(
+                "SELECT version FROM TorSchemaMeta WHERE name = 'TorDirStorage'",
+                [],
+                |row| row.get(0),
+            )?;
+            assert_eq!(schema, SCHEMA_VERSION);
+            assert_eq!(store.microdescs(&[digest])?.get(&digest).unwrap(), text);
+        }
+        // A later process can read the upgraded cache without another migration.
+        let reopened = SqliteStore::from_path_and_mistrust(tmp.path(), &mistrust, true)?;
+        assert!(reopened.is_readonly());
+        assert_eq!(reopened.microdescs(&[digest])?.get(&digest).unwrap(), text);
+        let integrity: String = reopened
+            .conn
+            .query_row("PRAGMA integrity_check", [], |row| row.get(0))?;
+        assert_eq!(integrity, "ok");
+        Ok(())
+    }
+
+    #[test]
+    fn committed_wal_cache_is_recovered_and_survives_reopen() -> Result<()> {
+        let original = tempdir().unwrap();
+        let recovered = tempdir().unwrap();
+        let mistrust = fs_mistrust::Mistrust::new_dangerously_trust_everyone();
+        let digest = [0x57_u8; 32];
+        let text = "committed microdescriptor recovered from the sibling WAL";
+        {
+            let mut writer =
+                SqliteStore::from_path_and_mistrust(original.path(), &mistrust, false)?;
+            writer.conn.pragma_update(None, "journal_mode", "WAL")?;
+            writer.conn.pragma_update(None, "wal_autocheckpoint", 0)?;
+            writer.store_microdescs(&[(text, &digest)], now_utc().into())?;
+            let wal = original.path().join("dir.sqlite3-wal");
+            assert!(wal.metadata().unwrap().len() > 0);
+            // No transaction is active while copying this consistent pair. Keep
+            // the writer alive so SQLite cannot checkpoint/remove the WAL on
+            // close, simulating the durable files left after process loss.
+            for filename in ["dir.sqlite3", "dir.sqlite3-wal"] {
+                std::fs::copy(
+                    original.path().join(filename),
+                    recovered.path().join(filename),
+                )
+                .unwrap();
+            }
+        }
+        {
+            let store = SqliteStore::from_path_and_mistrust(recovered.path(), &mistrust, false)?;
+            assert_eq!(store.microdescs(&[digest])?.get(&digest).unwrap(), text);
+            let integrity: String = store
+                .conn
+                .query_row("PRAGMA integrity_check", [], |row| row.get(0))?;
+            assert_eq!(integrity, "ok");
+        }
+        let reopened = SqliteStore::from_path_and_mistrust(recovered.path(), &mistrust, true)?;
+        assert_eq!(reopened.microdescs(&[digest])?.get(&digest).unwrap(), text);
+        Ok(())
+    }
+
+    #[test]
+    fn invalid_database_is_rejected_without_overwrite() -> Result<()> {
+        let tmp = tempdir().unwrap();
+        let sql_path = tmp.path().join("dir.sqlite3");
+        let original = b"not a SQLite database\n";
+        std::fs::write(&sql_path, original).unwrap();
+        let mistrust = fs_mistrust::Mistrust::new_dangerously_trust_everyone();
+        assert!(SqliteStore::from_path_and_mistrust(tmp.path(), &mistrust, false).is_err());
+        assert_eq!(std::fs::read(sql_path).unwrap(), original);
+        Ok(())
+    }
+
+    // This fixture was produced by the old system SQLite 3.46.1 library,
+    // rather than by the bundled library under test. Zero-filled spans are
+    // omitted from the text representation; hashes pin the decoded DB/WAL.
+    fn old_system_sqlite_cache(with_wal: bool) -> TempDir {
+        let fixture: serde_json::Value =
+            serde_json::from_str(include_str!("../../testdata/sqlite-3.46.1-cache.json")).unwrap();
+        assert_eq!(fixture["sqlite_version"], "3.46.1");
+        let tmp = tempdir().unwrap();
+        let variant = if with_wal { "wal" } else { "plain" };
+        for file in fixture[variant].as_array().unwrap() {
+            let len = usize::try_from(file["length"].as_u64().unwrap()).unwrap();
+            let mut bytes = vec![0; len];
+            for span in file["spans"].as_array().unwrap() {
+                let start = usize::try_from(span[0].as_u64().unwrap()).unwrap();
+                let data = hex::decode(span[1].as_str().unwrap()).unwrap();
+                bytes[start..start + data.len()].copy_from_slice(&data);
+            }
+            assert_eq!(
+                hex::encode(tor_llcrypto::d::Sha256::digest(&bytes)),
+                file["sha256"].as_str().unwrap()
+            );
+            if file["name"] == "dir.sqlite3" {
+                assert_eq!(&bytes[96..100], &3_046_001_u32.to_be_bytes());
+            }
+            std::fs::write(tmp.path().join(file["name"].as_str().unwrap()), bytes).unwrap();
+        }
+        tmp
+    }
+
+    #[test]
+    fn old_system_sqlite_cache_survives_upgrade_and_reopen() -> Result<()> {
+        check_old_system_sqlite_cache(false, [0x42; 32], "legacy-system-cache")
+    }
+
+    #[test]
+    fn old_system_sqlite_committed_wal_is_recovered() -> Result<()> {
+        check_old_system_sqlite_cache(true, [0x57; 32], "legacy-system-wal-cache")
+    }
+
+    fn check_old_system_sqlite_cache(with_wal: bool, digest: [u8; 32], text: &str) -> Result<()> {
+        let tmp = old_system_sqlite_cache(with_wal);
+        if with_wal {
+            // The committed descriptor must be in the WAL alone: opening just
+            // its base database must not find the expected row.
+            let base = tempdir().unwrap();
+            let path = base.path().join("dir.sqlite3");
+            std::fs::copy(tmp.path().join("dir.sqlite3"), &path).unwrap();
+            let conn = rusqlite::Connection::open(&path)?;
+            let count: u32 =
+                conn.query_row("SELECT COUNT(*) FROM Microdescs", [], |row| row.get(0))?;
+            assert_eq!(count, 0);
+        }
+        let mistrust = fs_mistrust::Mistrust::new_dangerously_trust_everyone();
+        {
+            let store = SqliteStore::from_path_and_mistrust(tmp.path(), &mistrust, false)?;
+            assert!(!store.is_readonly());
+            let schema: u32 = store.conn.query_row(
+                "SELECT version FROM TorSchemaMeta WHERE name = 'TorDirStorage'",
+                [],
+                |row| row.get(0),
+            )?;
+            assert_eq!(schema, SCHEMA_VERSION);
+            assert_eq!(store.microdescs(&[digest])?.get(&digest).unwrap(), text);
+            let integrity: String = store
+                .conn
+                .query_row("PRAGMA integrity_check", [], |row| row.get(0))?;
+            assert_eq!(integrity, "ok");
+        }
+        let reopened = SqliteStore::from_path_and_mistrust(tmp.path(), &mistrust, true)?;
+        assert!(reopened.is_readonly());
+        assert_eq!(reopened.microdescs(&[digest])?.get(&digest).unwrap(), text);
+        Ok(())
+    }
+
     #[test]
     fn bad_blob_fname() -> Result<()> {
         let (_tmp_dir, store) = new_empty()?;

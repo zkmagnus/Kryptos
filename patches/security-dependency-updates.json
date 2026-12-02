@@ -1,0 +1,96 @@
+{
+  "version": 1,
+  "packages": [
+    {
+      "name": "curve25519-dalek",
+      "before": {
+        "version": "5.0.0",
+        "archive_sha256": "b5eed333089e2e1c1ac8c6c0398e5e2497b4c9926ca6d0365ed1e099afa5bc23",
+        "vendor_checksum_sha256": "4e935b6589cd28dd59a54847e5f5d2a61f52631e3010e318e43b6a261580601a"
+      },
+      "after": {
+        "version": "5.1.0",
+        "archive_sha256": "94c1aa5a9b7626ed65ac0cf5ea9d4f1547af89017fbac20bd4de40022fff516f",
+        "vendor_checksum_sha256": "046567ce717bab32733efd17bf28d7505645d1a4e6d833243d7b24fdcdc554fc"
+      }
+    },
+    {
+      "name": "url",
+      "before": {
+        "version": "2.5.8",
+        "archive_sha256": "ff67a8a4397373c3ef660812acab3268222035010ab8680ec4215f38ba3d0eed",
+        "vendor_checksum_sha256": "38473f67c86c2c5c6db9730742bfc4d3296e1f687bdd4b94c76bfa92dd1137a1"
+      },
+      "after": {
+        "version": "2.5.9",
+        "archive_sha256": "f00cd2407bb42c0ef17be88d4cf020f5cceffd121665bac9b8b9493a369b3b1a",
+        "vendor_checksum_sha256": "30341fa80fbbedf7a87be65a29e9e4160635bfd2361d2845b912df9d9d823987"
+      }
+    },
+    {
+      "name": "form_urlencoded",
+      "before": {
+        "version": "1.2.2",
+        "archive_sha256": "cb4cb245038516f5f85277875cdaa4f7d2c9a0fa0468de06ed190163b1581fcf",
+        "vendor_checksum_sha256": "6e299d59fe2dd83a6babc23c9ec15a449996412b1fadcfc4846b898110a1a331"
+      },
+      "after": {
+        "version": "1.2.3",
+        "archive_sha256": "afa489199eaffb1211795df1c6236ce1ad0d41a6fa45250add73e3b02420f06e",
+        "vendor_checksum_sha256": "5b4316134243e5311c833eae374ef93022791df4a2416e2d188c280306222821"
+      }
+    },
+    {
+      "name": "rsa",
+      "before": {
+        "version": "0.9.10",
+        "archive_sha256": "b8573f03f5883dcaebdfcf4725caa1ecb9c15b2ef50c43a07b816e06799bb12d",
+        "vendor_checksum_sha256": "f0aa94a8b75a60501ce6fe4f903474ed55a233845a839d7cba0421ee4e8d41f1"
+      },
+      "after": {
+        "version": "0.10.0",
+        "archive_sha256": "23e77fd77e0dea28b3011fd62d15445b7de7959333b0276d930e03be0f755699",
+        "vendor_checksum_sha256": "813cb6afc8c71a9d9a630e048c45f5eed50026b3a6d8d925a51166fd2c204189"
+      }
+    },
+    {
+      "name": "rusqlite",
+      "before": {
+        "version": "0.40.2",
+        "archive_sha256": "23f2a97da3e3873c73cb2a2e71b35c40ff95e0b1eefa8d72d8499a6928c3b5b3",
+        "vendor_checksum_sha256": "8b8f0178cd61d8d9728d3217b066a35fae8bd960cbf9b7dcb67021a7ac80b252"
+      },
+      "after": {
+        "version": "0.41.1",
+        "archive_sha256": "da9bba6f3506135e120a6586df05be18b48d18896600646a4bec8f993d91a594",
+        "vendor_checksum_sha256": "bdc27578c0bc2cf651cef3f26fb06313a0b49f67688f4943dfbbb4e3b4ffbdbb"
+      }
+    },
+    {
+      "name": "libsqlite3-sys",
+      "before": {
+        "version": "0.38.2",
+        "archive_sha256": "f1d20bef17f513b9b3004532233187769cd072d790971f4e4da0e346eb6401e8",
+        "vendor_checksum_sha256": "5e48d60556807f0ade3f3d1b1dcabd4abe2dfa6009e3a6fa2d56b05af041dc51"
+      },
+      "after": {
+        "version": "0.39.1",
+        "archive_sha256": "14a5f01b87b92705d07b433c06f96cbc764637d81a0bffb5734ce17cf0f9a2b3",
+        "vendor_checksum_sha256": "619219e7ec284877d3118e8234b72b49d309b29102364e8745dcadbc8ec49297"
+      }
+    },
+    {
+      "name": "pkcs1",
+      "before": {
+        "version": "0.7.5",
+        "archive_sha256": "c8ffb9f10fa047879315e6625af03c164b16962a5368d724ed16323b68ace47f",
+        "vendor_checksum_sha256": "c42184210751962ee3cd44ec896536fb8002bc8835cc5deea338617bcf03a54e"
+      },
+      "after": {
+        "version": "0.8.0",
+        "archive_sha256": "6250dd7321adbe93d12b750aee0ced159fd13e77f625edcdf1cb6f83cd99f650",
+        "vendor_checksum_sha256": "4b65d9157a795ba9a321c54b31574faa445edd4975bade30e240b45b48fa61cf"
+      }
+    }
+  ]
+}

@@ -16,10 +16,35 @@ clap.workspace = true
 rpassword.workspace = true
 circuit.workspace = true
 crypto.workspace = true
-protocol.workspace = true
+protocol = { workspace = true, features = ["proof-engine"] }
 storage.workspace = true
 chain.workspace = true
 p2p.workspace = true
+tor-chanmgr.workspace = true
+tor-circmgr.workspace = true
+tor-dirmgr.workspace = true
+tor-dircommon.workspace = true
+tor-config-path.workspace = true
+tor-keymgr.workspace = true
+tor-memquota.workspace = true
+tor-persist.workspace = true
+tor-netdir.workspace = true
+tor-netdoc.workspace = true
+tor-protover.workspace = true
+tor-hsclient.workspace = true
+tracing.workspace = true
+tor-hsservice.workspace = true
+tor-rtcompat.workspace = true
+tor-cell.workspace = true
+tor-config.workspace = true
+tor-guardmgr.workspace = true
+tor-proto.workspace = true
+tor-llcrypto.workspace = true
+rustls.workspace = true
+tokio-rustls.workspace = true
+futures-util.workspace = true
+fs-mistrust.workspace = true
+tor-hscrypto.workspace = true
 wallet.workspace = true
 serde.workspace = true
 serde_json.workspace = true
@@ -28,12 +53,22 @@ rand.workspace = true
 rand_core = { workspace = true, features = ["getrandom"] }
 subtle.workspace = true
 zeroize.workspace = true
-tokio = { workspace = true, features = ["rt-multi-thread", "macros", "signal"] }
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "net", "io-util", "time", "sync", "signal"] }
 tempfile.workspace = true
 
+[target.'cfg(unix)'.dependencies]
+pwd-grp.workspace = true
+
+[features]
+# Explicit in-memory Tor fixtures; disabled in normal production builds.
+test-support = ["p2p/test-support"]
+
 [dev-dependencies]
+# Enable the same explicit fixtures for unit and integration tests only.
+runtime = { path = ".", default-features = false, features = ["test-support"] }
 tracing.workspace = true
 rand_chacha.workspace = true
+tokio = { workspace = true, features = ["test-util"] }
 p2p = { workspace = true, features = ["test-support"] }
 
 [lints]

@@ -159,8 +159,8 @@ features = ["std"]
 version = "0.10.7"
 
 [dependencies.rsa]
-version = "0.9.10"
-features = ["sha2"]
+version = "0.10.0"
+features = ["pkcs1v15"]
 
 [dependencies.safelog]
 version = "0.10.1"

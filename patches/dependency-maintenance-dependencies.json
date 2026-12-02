@@ -1,0 +1,85 @@
+{
+  "version": 1,
+  "packages": [
+    {
+      "name": "bincode-next",
+      "version": "3.2.0",
+      "archive_sha256": "d262d0b897a7057038a9a42ba67ff34427760a66911d8c6f24bb2a7b6bec3e70"
+    },
+    {
+      "name": "ecdsa",
+      "version": "0.17.0",
+      "archive_sha256": "c0681a4fc24c767085329728d8dfba959af91228aa4610cca4f8ce317ba46ae0"
+    },
+    {
+      "name": "elliptic-curve",
+      "version": "0.14.3",
+      "archive_sha256": "900f37e7e18d74a2347389af6cd69e3a30d5cc9e697f40004865679aa75e9c7c"
+    },
+    {
+      "name": "ff",
+      "version": "0.14.0",
+      "archive_sha256": "a1f686ab92a9fb0eaf188f6c6c87b89490baa6fdb0db4544ba4dc47f7942489f"
+    },
+    {
+      "name": "group",
+      "version": "0.14.0",
+      "archive_sha256": "7fd1a1c7a5206c5b7a3f5a0d7ccd3ff85d0c8f5133d62a02680255b0004af5f4"
+    },
+    {
+      "name": "p256",
+      "version": "0.14.0",
+      "archive_sha256": "d2c9239b2dbc807adbbe147e8cf72ea7450c3a0aabe62cb8e75ff4ec22e1f72a"
+    },
+    {
+      "name": "p384",
+      "version": "0.14.0",
+      "archive_sha256": "d17b851e6b3e378ab4ecb07fa2ed23f4d15f075735f8fec9fa1e7bdce5f8301f"
+    },
+    {
+      "name": "p521",
+      "version": "0.14.0",
+      "archive_sha256": "4ad64cc32c2dc466317c12ee5853e61f159f9eab1fe7efade0395dc2e7b43449"
+    },
+    {
+      "name": "pastey",
+      "version": "0.2.3",
+      "archive_sha256": "2ee67f1008b1ba2321834326597b8e186293b049a023cdef258527550b9935b4"
+    },
+    {
+      "name": "primefield",
+      "version": "0.14.0",
+      "archive_sha256": "c555a6e4eb7d4e158fcb028c835c3b8642206ddc279b5c6b202ef9a8bdb592f4"
+    },
+    {
+      "name": "primeorder",
+      "version": "0.14.0",
+      "archive_sha256": "5c9f42978c78a00e3d68f69fc03e57a234debae69da4020a4fb588fcdcd07b06"
+    },
+    {
+      "name": "rapidhash",
+      "version": "4.5.1",
+      "archive_sha256": "5da7e78a036ce858e8d55b7e7dc8ba3a88b78350fd2155d3591bbd966b58589e"
+    },
+    {
+      "name": "rfc6979",
+      "version": "0.6.0",
+      "archive_sha256": "b4a459cddafb3fe76b31fd8f1108007566c40301feb64dc7b54656eb7388172b"
+    },
+    {
+      "name": "sec1",
+      "version": "0.8.1",
+      "archive_sha256": "d56d437c2f19203ce5f7122e507831de96f3d2d4d3be5af44a0b0a09d8a80e4d"
+    },
+    {
+      "name": "unty-next",
+      "version": "0.1.2",
+      "archive_sha256": "16062d030850f35054e37746427b9febb74a2f24c9c6dd6fa2d0c13c5f53221e"
+    },
+    {
+      "name": "wnaf",
+      "version": "0.14.1",
+      "archive_sha256": "795ca18b3fdb5e62bf982199278341ddcf7ebf7d32e25e212ad05d496e95f6fa"
+    }
+  ]
+}

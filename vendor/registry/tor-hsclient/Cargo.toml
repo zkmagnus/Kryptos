@@ -233,7 +233,8 @@ version = "0.1.44"
 version = "0.3.0"
 
 [dev-dependencies.humantime]
-version = "2"
+version = "=0.1.0"
+package = "kryptos-time-compat"
 
 [dev-dependencies.tokio-crate]
 version = "1.54.1"

@@ -10,8 +10,9 @@ use runtime::node::{Handle, Request, Response};
 use wallet::wallet::Wallet;
 
 use p2p::address::NetAddr;
-use p2p::transport::{Incoming, Stream, TorNetwork};
+use p2p::transport::Stream;
 use runtime::config::Config;
+use runtime::tor::{Incoming, TorNetwork};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -36,7 +37,7 @@ fn identity() -> NetAddr {
 impl TorFixture {
     pub fn new() -> Self {
         Self {
-            client: p2p::transport::test_support::network(identity(), &[]).0,
+            client: runtime::tor::test_support::network(identity(), &[]).0,
             identities: Mutex::new(HashMap::new()),
             ports: Mutex::new(HashMap::new()),
         }
@@ -63,7 +64,7 @@ impl TorFixture {
         } else {
             Vec::new()
         };
-        let (network, incoming) = p2p::transport::test_support::network(identity, &ports);
+        let (network, incoming) = runtime::tor::test_support::network(identity, &ports);
         runtime::node::spawn_with_network(config, network, incoming)
             .await
             .unwrap()
@@ -87,7 +88,7 @@ impl ScriptedService {
     pub fn new() -> Self {
         let identity = identity();
         let (network, incoming) =
-            p2p::transport::test_support::network(identity, &[runtime::config::DEFAULT_P2P_PORT]);
+            runtime::tor::test_support::network(identity, &[runtime::config::DEFAULT_P2P_PORT]);
         Self {
             network,
             incoming,

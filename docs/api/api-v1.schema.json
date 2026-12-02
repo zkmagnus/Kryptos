@@ -83,6 +83,19 @@
       ],
       "additionalProperties": false
     },
+    "NullifierParams": {
+      "type": "object",
+      "properties": {
+        "nullifier": {
+          "$ref": "#/$defs/Hash"
+        }
+      },
+      "required": [
+        "nullifier"
+      ],
+      "additionalProperties": false,
+      "description": "A canonical 32-byte Pallas base-field nullifier. The node checks field canonicality after hex decoding and normalizes accepted hex to lowercase."
+    },
     "MempoolParams": {
       "type": "object",
       "properties": {
@@ -336,10 +349,82 @@
               "$ref": "#/$defs/RequestId"
             },
             "method": {
+              "const": "scan_checkpoint"
+            },
+            "params": {
+              "$ref": "#/$defs/HeightParams"
+            }
+          },
+          "required": [
+            "version",
+            "id",
+            "method",
+            "params"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "version": {
+              "const": 1
+            },
+            "id": {
+              "$ref": "#/$defs/RequestId"
+            },
+            "method": {
               "const": "transaction"
             },
             "params": {
               "$ref": "#/$defs/TransactionParams"
+            }
+          },
+          "required": [
+            "version",
+            "id",
+            "method",
+            "params"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "version": {
+              "const": 1
+            },
+            "id": {
+              "$ref": "#/$defs/RequestId"
+            },
+            "method": {
+              "const": "transaction_status"
+            },
+            "params": {
+              "$ref": "#/$defs/TransactionParams"
+            }
+          },
+          "required": [
+            "version",
+            "id",
+            "method",
+            "params"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "version": {
+              "const": 1
+            },
+            "id": {
+              "$ref": "#/$defs/RequestId"
+            },
+            "method": {
+              "const": "spent"
+            },
+            "params": {
+              "$ref": "#/$defs/NullifierParams"
             }
           },
           "required": [
@@ -628,6 +713,44 @@
       ],
       "additionalProperties": false
     },
+    "ScanCheckpointResult": {
+      "type": "object",
+      "properties": {
+        "header": {
+          "$ref": "#/$defs/HeaderResult"
+        },
+        "frontier_hex": {
+          "$ref": "#/$defs/Hex"
+        },
+        "tree_size": {
+          "$ref": "#/$defs/DecimalU64"
+        }
+      },
+      "required": [
+        "header",
+        "frontier_hex",
+        "tree_size"
+      ],
+      "additionalProperties": false,
+      "description": "Canonical header and retained CommitmentTree append frontier. The node checks header identity, height, and frontier root; the client also validates the decimal leaf count. No block body is required. Missing heights return not_found; unavailable retained headers/frontiers return data_unavailable."
+    },
+    "SpentResult": {
+      "type": "object",
+      "properties": {
+        "nullifier": {
+          "$ref": "#/$defs/Hash"
+        },
+        "spent": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "nullifier",
+        "spent"
+      ],
+      "additionalProperties": false,
+      "description": "The normalized lowercase nullifier and whether it is spent on the current canonical chain. Pending mempool spends are excluded."
+    },
     "TransactionResult": {
       "type": "object",
       "properties": {
@@ -695,6 +818,111 @@
         "confirmations"
       ],
       "additionalProperties": false
+    },
+    "TransactionStatusResult": {
+      "type": "object",
+      "properties": {
+        "txid": {
+          "$ref": "#/$defs/Hash"
+        },
+        "status": {
+          "enum": [
+            "unknown",
+            "pooled",
+            "confirmed"
+          ]
+        },
+        "block_hash": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Hash"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "height": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Height"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "index": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Height"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "confirmations": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295
+        }
+      },
+      "required": [
+        "txid",
+        "status",
+        "block_hash",
+        "height",
+        "index",
+        "confirmations"
+      ],
+      "additionalProperties": false,
+      "oneOf": [
+        {
+          "properties": {
+            "status": {
+              "enum": [
+                "unknown",
+                "pooled"
+              ]
+            },
+            "block_hash": {
+              "type": "null"
+            },
+            "height": {
+              "type": "null"
+            },
+            "index": {
+              "type": "null"
+            },
+            "confirmations": {
+              "const": 0
+            }
+          }
+        },
+        {
+          "properties": {
+            "status": {
+              "const": "confirmed"
+            },
+            "block_hash": {
+              "$ref": "#/$defs/Hash"
+            },
+            "height": {
+              "$ref": "#/$defs/Height"
+            },
+            "index": {
+              "$ref": "#/$defs/Height"
+            },
+            "confirmations": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 4294967295
+            }
+          }
+        }
+      ],
+      "description": "Transaction presence from the mempool or canonical transaction-location index without loading transaction bytes. Confirmed records remain queryable when bodies are pruned. Unknown is a successful result, not a not_found error, and means only that this node did not find the transaction in either place."
     },
     "MempoolEntry": {
       "type": "object",

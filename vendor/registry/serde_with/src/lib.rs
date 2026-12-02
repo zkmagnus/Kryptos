@@ -278,12 +278,12 @@ pub mod base58;
 #[cfg(feature = "base64")]
 #[cfg_attr(docsrs, doc(cfg(feature = "base64")))]
 pub mod base64;
-#[cfg(feature = "chrono_0_4")]
-#[cfg_attr(docsrs, doc(cfg(feature = "chrono_0_4")))]
+#[cfg(any())]
+#[cfg_attr(docsrs, doc(cfg(any())))]
 pub mod chrono_0_4;
 /// Legacy export of the [`chrono_0_4`] module.
-#[cfg(feature = "chrono")]
-#[cfg_attr(docsrs, doc(cfg(feature = "chrono")))]
+#[cfg(any())]
+#[cfg_attr(docsrs, doc(cfg(any())))]
 pub mod chrono {
     pub use crate::chrono_0_4::*;
     pub use chrono_0_4::*;
@@ -976,7 +976,7 @@ pub struct BytesOrString;
 /// It is a signed duration, thus can be de/serialized as an `i64` instead of a `u64`.
 ///
 /// ```rust
-/// # #[cfg(all(feature = "macros", feature = "chrono_0_4"))] {
+/// # #[cfg(all(feature = "macros", any()))] {
 /// # use serde::{Deserialize, Serialize};
 /// # use serde_json::json;
 /// # use serde_with::{serde_as, DurationSeconds};
@@ -1119,7 +1119,7 @@ pub struct DurationSeconds<
 /// It is a signed duration, thus can be de/serialized as an `i64` instead of a `u64`.
 ///
 /// ```rust
-/// # #[cfg(all(feature = "macros", feature = "chrono_0_4"))] {
+/// # #[cfg(all(feature = "macros", any()))] {
 /// # use serde::{Deserialize, Serialize};
 /// # use serde_json::json;
 /// # use serde_with::{serde_as, DurationSecondsWithFrac};
@@ -1318,7 +1318,7 @@ pub struct DurationNanoSecondsWithFrac<
 /// Like [`SystemTime`], it is a signed timestamp, thus can be de/serialized as an `i64`.
 ///
 /// ```rust
-/// # #[cfg(all(feature = "macros", feature = "chrono_0_4"))] {
+/// # #[cfg(all(feature = "macros", any()))] {
 /// # use serde::{Deserialize, Serialize};
 /// # use serde_json::json;
 /// # use serde_with::{serde_as, TimestampSeconds};
@@ -1473,7 +1473,7 @@ pub struct TimestampSeconds<
 /// Like [`SystemTime`], it is a signed timestamp, thus can be de/serialized as an `i64`.
 ///
 /// ```rust
-/// # #[cfg(all(feature = "macros", feature = "chrono_0_4"))] {
+/// # #[cfg(all(feature = "macros", any()))] {
 /// # use serde::{Deserialize, Serialize};
 /// # use serde_json::json;
 /// # use serde_with::{serde_as, TimestampSecondsWithFrac};

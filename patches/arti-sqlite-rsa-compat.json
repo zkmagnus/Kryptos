@@ -1,0 +1,112 @@
+{
+  "version": 1,
+  "packages": [
+    {
+      "name": "tor-dirmgr",
+      "version": "0.48.0",
+      "archive_sha256": "86f7ac56b491b26a6f2b73f0f16fa7a0c66b507163e0f0ed850334b86169b326"
+    },
+    {
+      "name": "tor-llcrypto",
+      "version": "0.48.0",
+      "archive_sha256": "2d0ec60b9eb029431cc291445b8da36f64c2ed50c6456f6d2c41124089f5852f"
+    },
+    {
+      "name": "tor-key-forge",
+      "version": "0.48.0",
+      "archive_sha256": "1be620a97a815e7dfb7d720445e9318537f2c17b31c1efbad60812fe61095c5b"
+    },
+    {
+      "name": "ssh-key-fork-arti",
+      "version": "0.6.7",
+      "archive_sha256": "433782176b73ea7907763dc314c4a17438a231864d4aa683ba47c07c1cf0a388"
+    }
+  ],
+  "patch_sha256": "92214ee6320c3c8e312298d70bfa1f059bced5564e9d5f8a3ceef5c7bc081682",
+  "files": {
+    "registry/tor-dirmgr/.cargo-checksum.json": {
+      "before_sha256": "d1fb41e691820b9e76167484b907ea3a370a2f109d2886e3c1f596a1a3b6900d",
+      "after_sha256": "f18e0f54ca81c0ed477c31d81302cfd0f3c102d9b1b5877dacee2c5c28f538e8"
+    },
+    "registry/tor-dirmgr/Cargo.toml": {
+      "before_sha256": "c197681fbe8bad527dc8325083faa6f7ed2ce2d3cc1da8f8bc9a309fa431ff0c",
+      "after_sha256": "b65e915bfa4d20b59a17a8253f7455c3f49f068a09096167ae13089bf9e22997"
+    },
+    "registry/tor-dirmgr/Cargo.toml.orig": {
+      "before_sha256": "a282818a7450e19fa0e64c62b34f04df3caae6de7b2a811e00a7aacdf5644a60",
+      "after_sha256": "7cc73a326495d4ed6e6f60ee8191d26db9c0a678d3df95318d9de03009d69693"
+    },
+    "registry/tor-dirmgr/src/storage/sqlite.rs": {
+      "before_sha256": "6d127e92804dbef9f23d6693eea5c16ffe2c7116111d1f18b47ee712919da133",
+      "after_sha256": "2124194db1ff20d7d4816ddb2ac56de8948af2c1d2448d47bae05e214fd4c95f"
+    },
+    "registry/tor-dirmgr/testdata/generate_sqlite_legacy_fixture.py": {
+      "before_sha256": null,
+      "after_sha256": "15c698ebe67a61b90cf3e99760fd86ceecdc82c27df59c9fd010d51de3927a51"
+    },
+    "registry/tor-dirmgr/testdata/sqlite-3.46.1-cache.json": {
+      "before_sha256": null,
+      "after_sha256": "11c15d208b4304806f95a8156532100663b67772f26c675ab4fdede18f808504"
+    },
+    "registry/tor-llcrypto/.cargo-checksum.json": {
+      "before_sha256": "fccd709da256b4e2d467fcdee9bd77bb18b76d290051c6081efb14615295db12",
+      "after_sha256": "02c953f705d450977ebf4f24ae13357955d962d6a6ece28257052ae3e80d8b93"
+    },
+    "registry/tor-llcrypto/Cargo.toml": {
+      "before_sha256": "0eedeb0c5adc70b0af467f5b3729933630b73a4aa4a1769b849c2d2a73a2e748",
+      "after_sha256": "9d2c7f8bcfc10844f59c29322b16ddc50f348df29f561ea697b26a92379d407d"
+    },
+    "registry/tor-llcrypto/Cargo.toml.orig": {
+      "before_sha256": "718c8eb4dd87d2619d038938f9ef971f938fb4d1cf3591050512341e565e338f",
+      "after_sha256": "cc85ecd63ba2aa834b00bb0e9bdb10f3764ffcd16796bc78d785dfff1f5beed6"
+    },
+    "registry/tor-llcrypto/src/pk/rsa.rs": {
+      "before_sha256": "4267539faeb5e866dc323978119b75c8ac51feed5fd15288e9a2cb883b3cc874",
+      "after_sha256": "602c208f6e5382cea9bdc8ccb45b053451c3c6ac728e519c16110f3bb2c208b6"
+    },
+    "registry/tor-key-forge/.cargo-checksum.json": {
+      "before_sha256": "59983dae1ef90133d5ae112355794fbfa85aa66fdebc6497f1f911299cd939fb",
+      "after_sha256": "9fe0a179b19b35c54d65fc9cf3aee0ce728d34fd0559dd0e7ac912aa61d23095"
+    },
+    "registry/tor-key-forge/Cargo.toml": {
+      "before_sha256": "f65ff69c0041b36f72558b5b2cf6486049a5c2d27afcdfb1023b6ac91908c6ed",
+      "after_sha256": "4b036d039c2dfc3e71241c4feedd7d54c07d1ad7f01afd4476e20e433928f128"
+    },
+    "registry/tor-key-forge/Cargo.toml.orig": {
+      "before_sha256": "34c4acb6cf37e658356084a156eb66854bb6337cce24556c2970462135672f81",
+      "after_sha256": "eebac9bad866be18c5fefccfd79b70e34c21e21bf5e5628768474b7f72c294ae"
+    },
+    "registry/tor-key-forge/src/ssh.rs": {
+      "before_sha256": "da48612caf20680aa87123dda0aa3782490afd04f67fe5b66b9040f3db1e3f07",
+      "after_sha256": "27749b066d7a57a47a47a58135441521de10d0c948c82fdd9ce2afd3d411da15"
+    },
+    "registry/ssh-key-fork-arti/.cargo-checksum.json": {
+      "before_sha256": "03b2f8be3ff13d405570525ee285baca10256c8c9e92ffffbfb969e6d789e69e",
+      "after_sha256": "bdb519a5ee33aea76cd52332244e1d417279a06069b9ec9ac55ce66b21aafe13"
+    },
+    "registry/ssh-key-fork-arti/Cargo.toml": {
+      "before_sha256": "e12da4e0f520158b69ac1789442063d068de85c57951d6c96cc15ace45a98636",
+      "after_sha256": "e826a700ecf06accff4557032ed5d9b902234daa8c4f4aa55cc0444b4e0b1b2e"
+    },
+    "registry/ssh-key-fork-arti/Cargo.toml.orig": {
+      "before_sha256": "e09f3ef102f4bfc233007c1906ea0553a3b23796a5fee7c33ecacc9a1e99ccd8",
+      "after_sha256": "343fd74005615f4fca8a59686d39e4702d99dcbc8fca9dbf56be0dec9f710fe4"
+    },
+    "registry/ssh-key-fork-arti/src/mpint.rs": {
+      "before_sha256": "28ea66b7c6c62c07692a00ef344a2b0c2360c8eb38faef50edd1f9f6cdd24d0a",
+      "after_sha256": "01c6bc11d9a57f93a81cb9a95e71c4745da20cbdba658d77995cb46aa2d865cc"
+    },
+    "registry/ssh-key-fork-arti/src/private/rsa.rs": {
+      "before_sha256": "64fb95186ac19b51ad36145583109bccae4e31e467d88dbf582885b150d74f3e",
+      "after_sha256": "b53fe813379feab02027a15efd659cefeea481df4d63474555916393415ac39f"
+    },
+    "registry/ssh-key-fork-arti/src/public/rsa.rs": {
+      "before_sha256": "a8e9a072e99a91add833597137aac34b4354ff64927edb24f75c65d58d2896b0",
+      "after_sha256": "0bbb853efa854eb38b7533c30667e69484499fac5ee67ed38583b31144edf30e"
+    },
+    "registry/ssh-key-fork-arti/src/signature.rs": {
+      "before_sha256": "57184902b974a19083e6f77bf2ca6e1b720c2a0fc059a4f99993b62525e609e0",
+      "after_sha256": "f22a992d2d1bf986dda585d853ff26c33e830fe9e92074e6407d4577e6f2fec8"
+    }
+  }
+}

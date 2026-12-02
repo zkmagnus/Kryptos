@@ -1,7 +1,7 @@
 //! The event loop. One task owns every piece of state and reacts to
 //! events from connections, the clock, the miner and the RPC.
 
-use p2p::transport::{Incoming, TorNetwork, TorSettings, TorStatus};
+use crate::tor::{Incoming, TorNetwork, TorSettings, TorStatus};
 use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::net::SocketAddr;
@@ -275,15 +275,6 @@ pub enum Request {
     Status,
     /// A block by height.
     Block(u32),
-    /// A compact block by height, for light clients.
-    Compact(u32),
-    /// The coinbase of the main-chain block at a height, which wallets
-    /// scanning full blocks need to scan commitments in block order.
-    Coinbase(u32),
-    /// The hash of the block at a height, for cheap reorg checks.
-    Hash(u32),
-    /// Canonical header and commitment frontier for a wallet birthday.
-    ScanCheckpoint(u32),
     /// Submit a transaction.
     Submit(Box<Transaction>),
     /// Whether a nullifier is spent.
@@ -296,8 +287,6 @@ pub enum Request {
     BlockByHash(BlockHash),
     /// Every connected peer.
     Peers,
-    /// Where a transaction is: pool, chain, or nowhere.
-    TransactionStatus(TxId),
     /// Stop the node after answering.
     Stop,
     /// Import a block submitted by an in-process miner.
@@ -388,14 +377,6 @@ pub enum Response {
     },
     /// A block, if present.
     Block(Option<Box<Block>>),
-    /// A compact block, if present.
-    Compact(Option<Box<LightBlock>>),
-    /// A coinbase transaction, if its block is present.
-    Coinbase(Option<Box<Transaction>>),
-    /// A block hash, if present.
-    Hash(Option<BlockHash>),
-    /// A canonical header and its retained commitment-tree frontier.
-    ScanCheckpoint(Option<(BlockHeader, storage::tree::CommitmentTree)>),
     /// The submitted transaction's id.
     Submitted(TxId),
     /// Whether a nullifier is spent.
@@ -408,8 +389,6 @@ pub enum Response {
     Peers(Vec<PeerSummary>),
     /// What became of a submitted in-process block.
     BlockSubmitted(Submission),
-    /// Where a transaction is.
-    TransactionStatus(TxStatus),
     /// The node is stopping.
     Stopping,
     /// The request failed.
@@ -4179,6 +4158,11 @@ impl Node {
                 }
                 Ok(api::header_json(&header))
             }
+            Query::ScanCheckpoint { height } => api_scan_checkpoint(self.chain.store(), height),
+            Query::Spent { nullifier } => api_spent(self.chain.store(), nullifier),
+            Query::TransactionStatus { txid } => {
+                api_transaction_status(self.chain.store(), &self.mempool, txid)
+            }
             Query::Transaction { txid } => {
                 if let Some(transaction) = self.mempool.get(&txid) {
                     return Ok(json!({"txid":txid.to_string(),"status":"pooled",
@@ -4356,17 +4340,6 @@ impl Node {
             Request::BlockByHash(hash) => Ok(Response::Block(
                 self.chain.store().block(&hash)?.map(Box::new),
             )),
-            Request::TransactionStatus(txid) => {
-                let status = if self.mempool.contains(&txid) {
-                    TxStatus::Pooled
-                } else {
-                    match self.chain.store().transaction_location(&txid)? {
-                        Some((height, index)) => TxStatus::Confirmed { height, index },
-                        None => TxStatus::Unknown,
-                    }
-                };
-                Ok(Response::TransactionStatus(status))
-            }
             Request::Peers => Ok(Response::Peers(
                 self.peers
                     .iter()
@@ -4402,41 +4375,6 @@ impl Node {
                 Ok(Response::BlockSubmitted(self.on_block(None, &block)?))
             }
             Request::Block(height) => Ok(Response::Block(self.block_at(height)?.map(Box::new))),
-            Request::Compact(height) => {
-                let Some(block) = self.block_at(height)? else {
-                    return Ok(Response::Compact(None));
-                };
-                let compact = LightBlock::from_block(&block)?;
-                Ok(Response::Compact(Some(Box::new(compact))))
-            }
-            Request::Coinbase(height) => Ok(Response::Coinbase(
-                self.block_at(height)?
-                    .and_then(|b| b.transactions().first().cloned())
-                    .map(Box::new),
-            )),
-            Request::Hash(height) => Ok(Response::Hash(self.chain.store().hash_at(height)?)),
-            Request::ScanCheckpoint(height) => {
-                let store = self.chain.store();
-                let Some(hash) = store.hash_at(height)? else {
-                    return Ok(Response::ScanCheckpoint(None));
-                };
-                let Some(header) = store.header(&hash)? else {
-                    return Ok(Response::ScanCheckpoint(None));
-                };
-                let Some(tree) = store.commitment_tree_at(&hash)? else {
-                    return Ok(Response::ScanCheckpoint(None));
-                };
-                if header.height != height
-                    || header.hash() != hash
-                    || tree.root() != header.commitment_root
-                {
-                    return Err(chain::Error::InvalidBlock(
-                        "wallet checkpoint does not match canonical header",
-                    )
-                    .into());
-                }
-                Ok(Response::ScanCheckpoint(Some((header, tree))))
-            }
             Request::Submit(_) => Ok(Response::Failed(
                 "submission must use the bounded authorization worker".into(),
             )),
@@ -4445,6 +4383,77 @@ impl Node {
             }
         }
     }
+}
+
+fn api_scan_checkpoint(
+    store: &Store,
+    height: u32,
+) -> core::result::Result<serde_json::Value, crate::api::ApiError> {
+    use crate::api::ApiError;
+    let hash = store
+        .hash_at(height)
+        .map_err(api_local_error)?
+        .ok_or_else(|| ApiError::not_found("checkpoint height is not present"))?;
+    let header = store
+        .header(&hash)
+        .map_err(api_local_error)?
+        .ok_or_else(|| ApiError::data_unavailable("canonical checkpoint header is unavailable"))?;
+    let tree = store
+        .commitment_tree_at(&hash)
+        .map_err(api_local_error)?
+        .ok_or_else(|| ApiError::data_unavailable("checkpoint frontier is not retained"))?;
+    if header.height != height || header.hash() != hash || tree.root() != header.commitment_root {
+        return Err(ApiError::internal(
+            "checkpoint frontier does not match the canonical header",
+        ));
+    }
+    Ok(serde_json::json!({
+        "header":crate::api::header_json(&header),
+        "frontier_hex":to_hex(&tree.to_vec()),"tree_size":tree.size().to_string(),
+    }))
+}
+
+fn api_transaction_status(
+    store: &Store,
+    mempool: &Mempool,
+    txid: TxId,
+) -> core::result::Result<serde_json::Value, crate::api::ApiError> {
+    use crate::api::ApiError;
+    let pooled = mempool.contains(&txid);
+    if !pooled {
+        if let Some((height, index)) = store.transaction_location(&txid).map_err(api_local_error)? {
+            let hash = store
+                .hash_at(height)
+                .map_err(api_local_error)?
+                .ok_or_else(|| ApiError::internal("transaction height has no canonical block"))?;
+            let tip = store
+                .tip()
+                .map_err(api_local_error)?
+                .ok_or_else(|| ApiError::internal("canonical tip is unavailable"))?;
+            if height > tip.height {
+                return Err(ApiError::internal("transaction index is inconsistent"));
+            }
+            return Ok(serde_json::json!({
+                "txid":txid.to_string(),"status":"confirmed","block_hash":hash.to_string(),
+                "height":height,"index":index,
+                "confirmations":tip.height.saturating_sub(height).saturating_add(1),
+            }));
+        }
+    }
+    Ok(serde_json::json!({
+        "txid":txid.to_string(),"status":if pooled { "pooled" } else { "unknown" },
+        "block_hash":null,"height":null,"index":null,"confirmations":0,
+    }))
+}
+
+fn api_spent(
+    store: &Store,
+    nullifier: Nullifier,
+) -> core::result::Result<serde_json::Value, crate::api::ApiError> {
+    Ok(serde_json::json!({
+        "nullifier":to_hex(&nullifier.to_bytes()),
+        "spent":store.contains_nullifier(&nullifier).map_err(api_local_error)?,
+    }))
 }
 
 fn api_local_error(error: impl std::fmt::Display) -> crate::api::ApiError {
@@ -4514,8 +4523,8 @@ mod tests {
     use std::sync::Arc;
     use std::time::Duration;
 
+    use crate::tor::test_support;
     use chain::params::Upgrade;
-    use p2p::transport::test_support;
     use protocol::consensus::BranchId;
 
     use super::*;
@@ -4711,6 +4720,162 @@ mod tests {
             "invalid_params"
         );
         node.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn application_api_migration_methods_work_through_structured_control() {
+        use crate::rpc::api::ApiClient;
+        use crate::rpc::Connection;
+        let node = spawn(Config::test()).await.unwrap();
+        let mut client = ApiClient::new(Connection::Embedded(node.events()));
+        let info = client.info().await.unwrap();
+        for method in ["scan_checkpoint", "spent", "transaction_status"] {
+            assert!(info.capabilities.iter().any(|name| name == method));
+        }
+        let checkpoint = client.scan_checkpoint(0).await.unwrap();
+        let (header, tree) = checkpoint.decode().unwrap();
+        assert_eq!(header.hash().to_string(), info.genesis_hash);
+        assert_eq!(tree.size(), 0);
+        let nullifier = Nullifier::from_base(&crypto::pallas::Base::from(7));
+        assert!(!client.spent(nullifier).await.unwrap().spent);
+        assert_eq!(
+            client
+                .transaction_status(TxId::from_bytes([7; 32]))
+                .await
+                .unwrap()
+                .decode()
+                .unwrap(),
+            TxStatus::Unknown
+        );
+        assert!(matches!(client.scan_checkpoint(1).await,
+            Err(Error::Api(error)) if error.code == "not_found" && !error.retryable));
+        // Native in-process requests remain available alongside the structured API.
+        assert!(matches!(
+            node.request(Request::Status).await.unwrap(),
+            Response::Status { height: 0, .. }
+        ));
+        node.shutdown().await;
+    }
+
+    fn apply_api_fixture_block(
+        store: &Store,
+        tree: &mut storage::tree::CommitmentTree,
+        transactions: Vec<Transaction>,
+    ) -> Block {
+        let tip = store.tip().unwrap().unwrap();
+        for action in transactions.iter().flat_map(Transaction::actions) {
+            tree.append(action.body().cmx()).unwrap();
+        }
+        let nullifiers: Vec<_> = transactions
+            .iter()
+            .flat_map(Transaction::nullifiers)
+            .copied()
+            .collect();
+        let transition = store
+            .preview_nullifier_transition(tip.hash, &nullifiers)
+            .unwrap();
+        let mut header = protocol::block::empty_header(
+            tip.height.checked_add(1).unwrap(),
+            tip.hash,
+            tree.root(),
+        );
+        header.history_root = store.header_frontier(&tip.hash).unwrap().unwrap().root();
+        header.tx_root = protocol::block::tx_root(transactions.iter().map(Transaction::txid));
+        header.body_root = protocol::body_tree::body_root(&transactions).unwrap();
+        header.nullifier_root = transition.root();
+        header.state_root = protocol::state::state_root(
+            &store.chain_id().unwrap(),
+            header.height,
+            tree.root(),
+            tree.size(),
+            transition.root(),
+            transition.count(),
+        );
+        let block = Block::new(header, transactions);
+        store
+            .apply_with_nullifier_transition(&block, tree, &[1; 32], &transition)
+            .unwrap();
+        block
+    }
+
+    #[test]
+    fn application_api_migration_reads_survive_proof_pruning_and_frontier_gc() {
+        use crate::rpc::api::{ScanCheckpointData, TransactionStatusData};
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path().join("api.redb")).unwrap();
+        let (genesis, mut tree) = chain::genesis::genesis_with_tree(&ChainParams::test());
+        store.set_chain_id(genesis.hash().as_bytes()).unwrap();
+        store.apply(&genesis, &tree, &[0; 32]).unwrap();
+        let transaction = unsigned_test_transfer(tree.root());
+        let txid = transaction.txid();
+        let nullifier = *transaction.nullifiers().next().unwrap();
+        assert_eq!(api_spent(&store, nullifier).unwrap()["spent"], false);
+        let historical = apply_api_fixture_block(&store, &mut tree, vec![transaction]);
+        apply_api_fixture_block(&store, &mut tree, Vec::new());
+        apply_api_fixture_block(&store, &mut tree, Vec::new());
+        let spent = api_spent(&store, nullifier).unwrap();
+        assert_eq!(spent["spent"], true);
+        assert_eq!(spent["nullifier"], to_hex(&nullifier.to_bytes()));
+        let mempool = Mempool::new(1);
+        let before = api_transaction_status(&store, &mempool, txid).unwrap();
+        assert_eq!(before["confirmations"], 3);
+        assert_eq!(before["block_hash"], historical.hash().to_string());
+        let decoded: TransactionStatusData = serde_json::from_value(before.clone()).unwrap();
+        assert_eq!(
+            decoded.decode().unwrap(),
+            TxStatus::Confirmed {
+                height: 1,
+                index: 0
+            }
+        );
+
+        assert!(store.prune_proofs_below_reorg_floor(1).unwrap().blocks > 0);
+        assert!(matches!(
+            store.transaction(&txid),
+            Err(storage::Error::ProofsPruned)
+        ));
+        assert_eq!(
+            api_transaction_status(&store, &mempool, txid).unwrap(),
+            before
+        );
+        let checkpoint: ScanCheckpointData =
+            serde_json::from_value(api_scan_checkpoint(&store, 1).unwrap()).unwrap();
+        assert_eq!(checkpoint.decode().unwrap().0, *historical.header());
+        assert_eq!(checkpoint.tree_size, tree.size().to_string());
+
+        store.prune_branch_state(0, 3, &[]).unwrap();
+        assert!(store.header(&historical.hash()).unwrap().is_some());
+        assert_eq!(
+            api_scan_checkpoint(&store, 1).unwrap_err().code,
+            "data_unavailable"
+        );
+        assert_eq!(
+            api_scan_checkpoint(&store, 4).unwrap_err().code,
+            "not_found"
+        );
+        assert!(api_scan_checkpoint(&store, 3).is_ok());
+        assert_eq!(
+            api_transaction_status(&store, &mempool, txid).unwrap(),
+            before
+        );
+        assert_eq!(api_spent(&store, nullifier).unwrap(), spent);
+    }
+
+    #[test]
+    fn application_api_checkpoint_rejects_a_mismatched_frontier() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path().join("mismatched.redb")).unwrap();
+        let (genesis, mut tree) = chain::genesis::genesis_with_tree(&ChainParams::test());
+        let commitment = crypto::commitment::NoteCommitment::from_bytes(
+            &crypto::encoding::base_to_bytes(&crypto::pallas::Base::from(17)),
+        )
+        .unwrap();
+        tree.append(&commitment).unwrap();
+        assert_ne!(tree.root(), genesis.header().commitment_root);
+        store.apply(&genesis, &tree, &[0; 32]).unwrap();
+        let error = api_scan_checkpoint(&store, 0).unwrap_err();
+        assert_eq!(error.code, "internal");
+        assert!(!error.retryable);
     }
 
     #[tokio::test]

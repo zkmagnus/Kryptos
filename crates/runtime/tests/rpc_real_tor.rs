@@ -1,14 +1,13 @@
 //! Explicit public-Tor RPC coverage, including recovery after server idle closure.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-#[path = "../../p2p/tests/support/arti_trace.rs"]
+#[path = "support/arti_trace.rs"]
 mod arti_trace;
 
 use std::time::Duration;
 
 use crypto::encoding::from_hex;
 use crypto::keys::SpendingKey;
-use p2p::transport::TorNetwork;
 use protocol::block::BlockHash;
 use protocol::bytes::Encodable;
 use protocol::compact::CompactBlock;
@@ -17,7 +16,9 @@ use rand_chacha::ChaCha20Rng;
 use runtime::cli::sync_wallet;
 use runtime::config::Config;
 use runtime::node::spawn;
+use runtime::rpc::api::ApiClient;
 use runtime::rpc::{Client, Control, Token};
+use runtime::tor::TorNetwork;
 use wallet::wallet::Wallet;
 
 /// Run explicitly with:
@@ -72,11 +73,18 @@ async fn run_rpc_smoke(node_dir: &std::path::Path, client_dir: &std::path::Path)
     let mut client = Client::connect(&client_network, &endpoint, &token)
         .await
         .unwrap();
-    assert!(client.call("status").await.unwrap().contains("height=0"));
-    let genesis = client.call("hash 0").await.unwrap();
-    let compact = client.call("compact 0").await.unwrap();
     assert_eq!(
-        CompactBlock::from_slice(&from_hex(&compact).unwrap())
+        ApiClient::new(&mut client).status().await.unwrap().height,
+        0
+    );
+    let genesis = ApiClient::new(&mut client).header(0).await.unwrap().hash;
+    let hash = BlockHash::from_bytes(from_hex(&genesis).unwrap().try_into().unwrap());
+    let compact = ApiClient::new(&mut client)
+        .compact_range(0, 1, hash)
+        .await
+        .unwrap();
+    assert_eq!(
+        CompactBlock::from_slice(&from_hex(&compact.blocks.first().unwrap().hex).unwrap())
             .unwrap()
             .height,
         0
@@ -108,7 +116,10 @@ async fn run_rpc_smoke(node_dir: &std::path::Path, client_dir: &std::path::Path)
     client = Client::connect(&client_network, &endpoint, &token)
         .await
         .unwrap();
-    assert_eq!(client.call("hash 0").await.unwrap(), genesis);
+    assert_eq!(
+        ApiClient::new(&mut client).header(0).await.unwrap().hash,
+        genesis
+    );
 
     // The server closes authenticated sessions after 30 seconds without a
     // request. The next read must reconnect and authenticate, not reuse a
@@ -117,17 +128,23 @@ async fn run_rpc_smoke(node_dir: &std::path::Path, client_dir: &std::path::Path)
         "RPC smoke: balance full/light sync and close passed; waiting for server idle closure"
     );
     tokio::time::sleep(Duration::from_secs(35)).await;
-    assert_eq!(client.call("hash 0").await.unwrap(), genesis);
+    assert_eq!(
+        ApiClient::new(&mut client).header(0).await.unwrap().hash,
+        genesis
+    );
     client.close().await.unwrap();
     client.close().await.unwrap();
     let mut second = Client::connect(&client_network, &endpoint, &token)
         .await
         .unwrap();
-    assert_eq!(second.call("hash 0").await.unwrap(), genesis);
+    assert_eq!(
+        ApiClient::new(&mut second).header(0).await.unwrap().hash,
+        genesis
+    );
     second.close().await.unwrap();
     drop(client);
     drop(second);
     drop(client_network);
     node.shutdown().await;
-    eprintln!("RPC smoke: status/hash/compact, balance full/light sync, idle reconnect and fresh session passed");
+    eprintln!("RPC smoke: API v1 status/header/compact_range, balance full/light sync, idle reconnect and fresh session passed");
 }

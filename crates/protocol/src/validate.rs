@@ -1,13 +1,16 @@
 //! Stateless transaction validation.
 //!
 //! Stateless means: everything that can be checked from the transaction
-//! bytes alone, including the proof. Anchor validity and nullifier
-//! freshness belong to the chain layer.
+//! bytes alone. The optional `proof-engine` feature adds proof verification;
+//! shape, fee, and signature queue checks are always available. Anchor validity
+//! and nullifier freshness belong to the chain layer.
 
 use std::collections::BTreeSet;
 
+#[cfg(feature = "proof-engine")]
 use circuit::proof::{ProofBatch, VerifyingKey};
 use crypto::signature::{BatchVerifier, BindingVerificationKey};
+#[cfg(feature = "proof-engine")]
 use rand_core::{CryptoRng, RngCore};
 
 use crate::consensus::{
@@ -136,6 +139,7 @@ pub fn queue_coinbase_signatures(
 }
 
 /// Queues a transfer's signatures against its declared fee, then its proof.
+#[cfg(feature = "proof-engine")]
 pub fn queue_transfer(
     tx: &Transaction,
     branch: BranchId,
@@ -167,6 +171,7 @@ fn queue_spend_auth_and_binding(
 }
 
 /// Queues signatures and proof for coinbase against validator-computed mint.
+#[cfg(feature = "proof-engine")]
 pub fn queue_coinbase(
     tx: &Transaction,
     mint: crate::amount::RawCoin,
@@ -183,15 +188,18 @@ pub fn queue_coinbase(
 ///
 /// # Errors
 /// Fails if an action carries a non-canonical point.
+#[cfg(feature = "proof-engine")]
 pub fn queue_proof(tx: &Transaction, batch: &mut ProofBatch) -> Result<()> {
     queue_proof_with_kind(tx, false, batch)
 }
 
 /// Queues a block-position-classified coinbase proof.
+#[cfg(feature = "proof-engine")]
 pub fn queue_coinbase_proof(tx: &Transaction, batch: &mut ProofBatch) -> Result<()> {
     queue_proof_with_kind(tx, true, batch)
 }
 
+#[cfg(feature = "proof-engine")]
 fn queue_proof_with_kind(tx: &Transaction, coinbase: bool, batch: &mut ProofBatch) -> Result<()> {
     if tx.action_proof_envelope().is_none() {
         return Err(Error::InvalidTransaction(
@@ -205,12 +213,12 @@ fn queue_proof_with_kind(tx: &Transaction, coinbase: bool, batch: &mut ProofBatc
 ///
 /// # Errors
 /// Returns [`circuit::Error::InvalidProof`] if the proof is wrong.
+#[cfg(feature = "proof-engine")]
 pub fn verify_proof(tx: &Transaction, vk: &VerifyingKey) -> Result<()> {
-    tx.action_proof_envelope()
-        .ok_or(Error::InvalidTransaction(
-            "action proof envelope is missing",
-        ))?
-        .verify(vk, &tx.public_inputs(tx.kind() == COINBASE_KIND)?)?;
+    let envelope = tx.action_proof_envelope().ok_or(Error::InvalidTransaction(
+        "action proof envelope is missing",
+    ))?;
+    vk.verify_envelope(&envelope, &tx.public_inputs(tx.kind() == COINBASE_KIND)?)?;
     Ok(())
 }
 
@@ -219,6 +227,7 @@ pub fn verify_proof(tx: &Transaction, vk: &VerifyingKey) -> Result<()> {
 ///
 /// # Errors
 /// Returns the first violation found.
+#[cfg(feature = "proof-engine")]
 pub fn verify_transfer(
     tx: &Transaction,
     branch: BranchId,
@@ -230,6 +239,7 @@ pub fn verify_transfer(
 }
 
 /// Verifies a coinbase against the validator-computed mint.
+#[cfg(feature = "proof-engine")]
 pub fn verify_coinbase(
     tx: &Transaction,
     mint: crate::amount::RawCoin,
@@ -241,6 +251,7 @@ pub fn verify_coinbase(
     verify_authorization_and_proof(tx, coinbase_balance(mint)?, branch, vk, rng)
 }
 
+#[cfg(feature = "proof-engine")]
 fn verify_authorization_and_proof(
     tx: &Transaction,
     balance: i64,
@@ -256,8 +267,8 @@ fn verify_authorization_and_proof(
 
 #[cfg(test)]
 mod tests {
-    use circuit::proof::ActionProofEnvelope;
     use crypto::signature::BindingSignature;
+    use proof_types::ActionProofEnvelope;
     use rand::SeedableRng;
     use rand_chacha::ChaCha20Rng;
 

@@ -293,7 +293,7 @@ class ProductionProofSourceBindingTests(unittest.TestCase):
         source = ROOT.parent / "dependency/registry/halo2_proofs"
         if not source.is_dir():
             self.skipTest("The pinned sibling Halo2 package is unavailable")
-        for crate in ("circuit", "crypto"):
+        for crate in ("circuit", "crypto", "proof-types"):
             shutil.copytree(ROOT / f"crates/{crate}/src", self.root / f"crates/{crate}/src")
         for name in self.model.get("critical_files_sha256", {}):
             target = self.root / name
@@ -319,8 +319,8 @@ class ProductionProofSourceBindingTests(unittest.TestCase):
                  for path in self.base.rglob("*") if path.is_file()}
         self.assertEqual(before, after)
 
-    def test_circuit_or_crypto_source_drift_blocks_execution(self):
-        for crate in ("circuit", "crypto"):
+    def test_circuit_crypto_or_proof_type_source_drift_blocks_execution(self):
+        for crate in ("circuit", "crypto", "proof-types"):
             path = self.root / f"crates/{crate}/src/lib.rs"
             before = path.read_bytes()
             with self.subTest(crate=crate):

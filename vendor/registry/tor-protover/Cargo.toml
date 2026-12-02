@@ -72,7 +72,8 @@ features = ["full"]
 version = "0.15.0"
 
 [dependencies.paste]
-version = "1.0.15"
+version = "=0.2.3"
+package = "pastey"
 
 [dependencies.serde_with]
 version = "3.24.0"

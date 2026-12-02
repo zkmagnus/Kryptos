@@ -7,17 +7,20 @@ from node policy and from transport behavior.
 | File | Change and reason |
 | --- | --- |
 | `crates/chain/src/params.rs` | Set the mainnet target to 120 seconds and explain the 100-block window duration. |
-| `crates/chain/src/target.rs` | Add checked `ChainWork(U256)` and explicit zero/max target boundaries; remove the redundant U512 accumulator. |
+| `crates/chain-types/src/target.rs` and `crates/chain/src/target.rs` | Own checked `ChainWork(U256)`, target encoding, and explicit zero/max target boundaries in a lightweight crate; retain compatibility re-exports in chain. |
 | `crates/chain/src/validate.rs` | Return the DAA-validated target, enforce exact `nBits`, and reject cumulative overflow before body verification or storage. |
 | `crates/chain/src/chain.rs` | Define zero-work genesis and read persisted totals for fork choice, reopen, and reorganization recovery. |
 | `crates/chain/src/error.rs` | Give work overflow its own error. |
 | `crates/storage/src/store.rs` | Persist block bytes and cumulative work in one redb transaction; require layout version 1 under the new chain store marker. |
 | `crates/p2p/src/sync.rs` | Gate body downloads by work, cap requests at two per peer, track actual-send deadlines with request generations, and reassign failed requests. |
-| `crates/p2p/Cargo.toml` and `Cargo.lock` | Use the existing chain crate for the shared work type. |
+| `crates/p2p/Cargo.toml` and `Cargo.lock` | Use `chain-types` directly so P2P does not pull in the PoW engine or database. |
+| `crates/proof-types/`, `crates/circuit/`, and `crates/protocol/` | Separate proof bytes and plain inputs from Halo2 operations; make protocol builders and proof adapters opt-in via `proof-engine`, enabled explicitly by chain, wallet, and runtime. Keep the existing envelope, length table, public-input order, and proof/VK/payment vectors. |
+| `Cargo.toml`, `crates/p2p/Cargo.toml`, and `crates/runtime/Cargo.toml` | Declare Tokio features per crate: P2P production uses I/O, timeouts, and synchronization; runtime owns executor and networking features, with P2P TCP adapters restricted to test support. |
 | `crates/runtime/src/headers.rs` | Validate header rules and PoW/checkpoint ancestry; spool long candidates in a private temporary file without unbounded memory. |
 | `crates/runtime/src/lib.rs` | Register the private header-validation helper. |
-| `crates/p2p/src/transport.rs` | Read configured Arti/application deadlines and retry settings, keep anonymous isolation, and measure complete frame bytes. |
-| `crates/runtime/src/tor.rs` | Carry validated transport settings through `TorConfig`. |
+| `crates/p2p/src/transport.rs` | Provide engine-independent boxed asynchronous streams, bounded framing, application deadlines, and complete-frame byte accounting. |
+| `crates/runtime/src/tor.rs`, `tor/engine.rs`, and `tor/network.rs` | Own validated Tor settings, the direct lower-level Arti engine/onion service, persistent identity, stream isolation, readiness, retry, and shutdown. |
+| `crates/runtime/src/tor/session.rs` | Establish the onion-key-authenticated TLS session before handing P2P an application stream. |
 | `crates/runtime/src/cli.rs` | Expose fixed defaults and explicit timeout, circuit, and retry options. |
 | `crates/p2p/src/peer.rs` | Complete the shared Version handshake in one RTT; use configured idle and ping-response deadlines. |
 | `crates/p2p/src/message.rs` | Reset the P2P protocol to version 1 for the new genesis and encode the optional duplicate-connection binding message. |
@@ -61,10 +64,10 @@ identity-binding message would let an unauthenticated inbound claimant evict
 an authenticated outbound stream.
 
 Retries use a fixed exponential range with bounded jitter. A replacement is
-started after a failure or closure and is subject to backoff. The vendored
-Arti client exposes no API for prewarming a circuit to a specific onion peer,
-so the node does not claim predictive same-peer reconnection before a live
-stream fails. The built-in seed list is empty because no release onion
+started after a failure or closure and is subject to backoff. The direct Tor
+integration does not prewarm a circuit to a specific onion peer, so the node
+does not claim predictive same-peer reconnection before a live stream fails.
+The built-in seed list is empty because no release onion
 identities were supplied; deployments must provide real values through
 `--seed`, `--addnode`, or `--connect`.
 
@@ -74,6 +77,14 @@ or function name was invented. The live Tor integration was compile-checked
 against that source; the automated transport tests use memory streams and do
 not establish relay connectivity, latency, or throughput on the public Tor
 network.
+
+The runtime owns the engine integration; P2P retains only onion-address parsing
+through `tor-hscrypto` and engine-independent framing. The dependency policy guard
+rejects direct engine/TLS integration dependencies in `crates/p2p/Cargo.toml`.
+Memory-network fixtures are compiled only for tests or the explicit runtime
+`test-support` feature. The transport-only public-Tor test lives in
+`crates/runtime/tests/onion_transport.rs`; historical reports retain their
+original test paths and run results.
 
 Validation commands used for the focused checks and final target checks include:
 

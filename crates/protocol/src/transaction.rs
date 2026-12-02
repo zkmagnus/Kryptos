@@ -1,6 +1,6 @@
 //! The transaction: a fixed-shape bundle of actions, a proof
 //! envelope and one binding signature. Transfers are native chain
-//! transactions; the action proof envelope is tagged with `RHA1`.
+//! transactions; the action proof envelope is tagged with `KRYP`.
 //!
 //! ```text
 //! effecting data = version || kind || anchor || fee || n_actions ||
@@ -17,11 +17,11 @@
 //! not encoded, validation supplies it. There is no locktime, expiry,
 //! or an action-proof length.
 
-use circuit::action::PublicInputs;
 use crypto::commitment::ValueCommitment;
 use crypto::encoding::{base_from_bytes, base_to_bytes, Encoded};
 use crypto::hash::{blake2b_short, SHORT_OUTPUT_LEN, SIGHASH, TXID};
 use crypto::pallas;
+use proof_types::action::PublicInputs;
 
 use crate::consensus::BranchId;
 use crypto::signature::BindingSignature;
@@ -65,8 +65,8 @@ impl Encodable for Anchor {
     }
 }
 
-use circuit::proof::ActionProofEnvelope;
-pub use circuit::proof::{Proof, ACTION_PROOF_MAGIC};
+use proof_types::ActionProofEnvelope;
+pub use proof_types::{Proof, ACTION_PROOF_MAGIC};
 
 /// A transaction identifier.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -528,6 +528,29 @@ pub(crate) mod tests {
         );
         assert_eq!(tx.encoded_len(), bytes.len());
         assert_eq!(Transaction::from_slice(&bytes), Ok(tx));
+    }
+
+    #[test]
+    fn parser_accepts_kryp_and_rejects_legacy_proof_markers() {
+        for count in crate::consensus::ACTION_CLASSES {
+            let tx = sample_transaction(45, count);
+            let bytes = tx.to_vec();
+            let marker_start = TRANSACTION_HEADER_LEN
+                + count * (ACTION_BODY_LEN + crypto::signature::SIGNATURE_LEN);
+            let marker_end = marker_start + 4;
+            assert_eq!(&bytes[marker_start..marker_end], b"KRYP");
+            assert_eq!(Transaction::from_slice(&bytes), Ok(tx));
+            for legacy in [b"RHA1", b"RHA2", b"RHV1", b"RHV2"] {
+                let mut changed = bytes.clone();
+                changed[marker_start..marker_end].copy_from_slice(legacy);
+                assert_eq!(
+                    Transaction::from_slice(&changed),
+                    Err(crate::Error::Malformed(
+                        "invalid transaction proof envelope"
+                    ))
+                );
+            }
+        }
     }
 
     #[test]

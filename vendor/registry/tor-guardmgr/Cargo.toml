@@ -120,7 +120,8 @@ version = "0.4.23"
 version = "0.3.34"
 
 [dependencies.humantime]
-version = "2"
+version = "=0.1.0"
+package = "kryptos-time-compat"
 
 [dependencies.humantime-serde]
 version = "1.1.1"

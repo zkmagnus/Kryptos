@@ -5,6 +5,7 @@
 
 use protocol::block::BlockHash;
 use protocol::bytes::Encodable;
+use protocol::nullifier::Nullifier;
 use protocol::transaction::{Transaction, TxId};
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -36,7 +37,10 @@ pub const CAPABILITIES: &[&str] = &[
     "block",
     "block_by_hash",
     "header",
+    "scan_checkpoint",
     "transaction",
+    "transaction_status",
+    "spent",
     "mempool",
     "compact_range",
     "submit",
@@ -244,10 +248,25 @@ pub enum Query {
         /// Block height.
         height: u32,
     },
+    /// A canonical header and its retained commitment-tree frontier.
+    ScanCheckpoint {
+        /// Block height.
+        height: u32,
+    },
     /// A transaction from the mempool or current canonical chain.
     Transaction {
         /// Transaction identifier.
         txid: TxId,
+    },
+    /// Transaction location without requiring retained transaction proof bytes.
+    TransactionStatus {
+        /// Transaction identifier.
+        txid: TxId,
+    },
+    /// Whether a nullifier has been spent on the current canonical chain.
+    Spent {
+        /// Canonically encoded Pallas nullifier.
+        nullifier: Nullifier,
     },
     /// Arrival-ordered, bounded public mempool summaries.
     Mempool {
@@ -289,6 +308,11 @@ struct Hash {
 #[serde(deny_unknown_fields)]
 struct TransactionId {
     txid: String,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct NullifierParam {
+    nullifier: String,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -357,12 +381,12 @@ pub fn parse_query(method: &str, params: Value) -> Result<Query, ApiError> {
                 _ => Query::Readiness,
             }
         }
-        "block" | "header" => {
+        "block" | "header" | "scan_checkpoint" => {
             let Height { height } = parameters(params)?;
-            if method == "block" {
-                Query::Block { height }
-            } else {
-                Query::Header { height }
+            match method {
+                "block" => Query::Block { height },
+                "header" => Query::Header { height },
+                _ => Query::ScanCheckpoint { height },
             }
         }
         "block_by_hash" => {
@@ -371,11 +395,21 @@ pub fn parse_query(method: &str, params: Value) -> Result<Query, ApiError> {
                 hash: BlockHash::from_bytes(hash_bytes(&hash)?),
             }
         }
-        "transaction" => {
+        "transaction" | "transaction_status" => {
             let TransactionId { txid } = parameters(params)?;
-            Query::Transaction {
-                txid: TxId::from_bytes(hash_bytes(&txid)?),
+            let txid = TxId::from_bytes(hash_bytes(&txid)?);
+            if method == "transaction" {
+                Query::Transaction { txid }
+            } else {
+                Query::TransactionStatus { txid }
             }
+        }
+        "spent" => {
+            let NullifierParam { nullifier } = parameters(params)?;
+            let nullifier = Nullifier::from_bytes(&hash_bytes(&nullifier)?).map_err(|_| {
+                ApiError::invalid("nullifier must be a canonical Pallas field element")
+            })?;
+            Query::Spent { nullifier }
         }
         "mempool" => {
             let Page { offset, limit } = parameters(params)?;
@@ -495,7 +529,7 @@ pub(crate) fn admission_error(error: chain::Error) -> ApiError {
             protocol::Error::InvalidTransaction("transfer authorization verifier changed") => {
                 ApiError::internal("transaction authorization verifier changed")
             }
-            protocol::Error::Circuit(_) => ApiError::new(
+            protocol::Error::Circuit(_) | protocol::Error::Proof(_) => ApiError::new(
                 "invalid_proof",
                 "transaction proof verification failed",
                 false,
@@ -653,7 +687,7 @@ mod tests {
                 );
             }
         }
-        for method in ["block", "header"] {
+        for method in ["block", "header", "scan_checkpoint"] {
             assert!(parse_query(method, json!({"height": u32::MAX})).is_ok());
             for params in [
                 json!({}),
@@ -683,8 +717,10 @@ mod tests {
     fn query_parameters_require_objects_for_every_method() {
         for &method in CAPABILITIES {
             let params = match method {
-                "block" | "header" => json!([1]),
-                "block_by_hash" | "transaction" => json!(["ab".repeat(32)]),
+                "block" | "header" | "scan_checkpoint" => json!([1]),
+                "block_by_hash" | "transaction" | "transaction_status" | "spent" => {
+                    json!(["ab".repeat(32)])
+                }
                 "mempool" => json!([0, DEFAULT_MEMPOOL_PAGE]),
                 "compact_range" => json!([0, 1, "ab".repeat(32)]),
                 "submit" => json!(["private-payload"]),
@@ -701,6 +737,10 @@ mod tests {
         let hash = "ab".repeat(32);
         assert!(parse_query("block_by_hash", json!({"hash":hash})).is_ok());
         assert!(parse_query("transaction", json!({"txid":"AB".repeat(32)})).is_ok());
+        assert!(matches!(
+            parse_query("transaction_status", json!({"txid":"AB".repeat(32)})).unwrap(),
+            Query::TransactionStatus { txid } if txid == TxId::from_bytes([0xab; 32])
+        ));
         for hash in [
             String::new(),
             "aa".repeat(31),
@@ -708,6 +748,7 @@ mod tests {
             "aa".repeat(33),
         ] {
             assert!(parse_query("block_by_hash", json!({"hash":hash})).is_err());
+            assert!(parse_query("transaction_status", json!({"txid":hash})).is_err());
         }
         assert!(matches!(
             parse_query("mempool", json!({})).unwrap(),
@@ -737,6 +778,42 @@ mod tests {
             .is_err());
         }
         assert!(parse_query("compact_range", json!({"start":0,"count":1})).is_err());
+    }
+
+    #[test]
+    fn migration_queries_require_exact_parameters_and_canonical_nullifiers() {
+        let nullifier = Nullifier::from_base(&crypto::pallas::Base::from(255));
+        assert!(matches!(
+            parse_query("spent", json!({"nullifier":crypto::encoding::to_hex(&nullifier.to_bytes()).to_uppercase()})).unwrap(),
+            Query::Spent { nullifier: parsed } if parsed == nullifier
+        ));
+        for params in [
+            json!({}),
+            json!({"nullifier":0}),
+            json!({"nullifier":"00".repeat(31)}),
+            json!({"nullifier":"ff".repeat(32)}),
+            json!({"nullifier":"gg".repeat(32)}),
+            json!({"nullifier":"00".repeat(32),"extra":true}),
+        ] {
+            assert_eq!(
+                parse_query("spent", params).unwrap_err().code,
+                "invalid_params"
+            );
+        }
+        for params in [
+            json!({}),
+            json!({"txid":0}),
+            json!({"txid":"00".repeat(32),"extra":true}),
+        ] {
+            assert_eq!(
+                parse_query("transaction_status", params).unwrap_err().code,
+                "invalid_params"
+            );
+        }
+        assert!(matches!(
+            parse_query("scan_checkpoint", json!({"height":0})).unwrap(),
+            Query::ScanCheckpoint { height: 0 }
+        ));
     }
 
     #[test]
@@ -774,6 +851,9 @@ mod tests {
         let error = admission_error(chain::Error::Protocol(protocol::Error::Circuit(
             circuit::Error::InvalidProof,
         )));
+        assert_eq!(error.code, "invalid_proof");
+        let encoding_error = protocol::proof::ActionProofEnvelope::from_bytes(vec![]).unwrap_err();
+        let error = admission_error(chain::Error::Protocol(encoding_error.into()));
         assert_eq!(error.code, "invalid_proof");
         let error = admission_error(chain::Error::Protocol(protocol::Error::Crypto(
             crypto::Error::InvalidSignature,

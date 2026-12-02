@@ -11,6 +11,9 @@ Run the commands below from the repository root.
 | [setup_dependencies.py](setup_dependencies.py) | Prepare or verify the pinned sibling dependency checkout. |
 | [checks/check_seed_vectors.py](checks/check_seed_vectors.py) | Verify public BIP39 and Kryptos derivation vectors independently of Rust. |
 | [checks/check_tor_network.py](checks/check_tor_network.py) | Check Rust source and manifests for forbidden direct networking and DNS use. |
+| [checks/check_tor_dependencies.py](checks/check_tor_dependencies.py) | Check Tor production/test graphs, the Arti version pin, and exclusion of the removed `arti-client` crate. |
+| [checks/check_crate_boundaries.py](checks/check_crate_boundaries.py) | Check isolated normal crate graphs so protocol/P2P cannot acquire the proof engine or chain database. |
+| [checks/rsa-migration-regressions/](checks/rsa-migration-regressions/README.md) | Exercise Tor/SSH RSA parsing, signing, entropy and key persistence offline. |
 | [checks/check_production_proof.py](checks/check_production_proof.py) | Check Linux memory readiness and guard the exact production two-action proof test. |
 | [benchmarks/evaluate_block_interval.py](benchmarks/evaluate_block_interval.py) | Summarize recorded relay timings and compare candidate block intervals. |
 | [benchmarks/halo2-buffer-validation/](benchmarks/halo2-buffer-validation/README.md) | Compare real synthetic proofs and measure isolated baseline/borrowed Halo2 backends offline. |

@@ -103,7 +103,8 @@ version = "0.15.0"
 version = "0.8.0"
 
 [dependencies.paste]
-version = "1.0.15"
+version = "=0.2.3"
+package = "pastey"
 
 [dependencies.sanitize-filename]
 version = "0.6.0"
@@ -154,7 +155,8 @@ features = [
 ]
 
 [dev-dependencies.humantime]
-version = "2"
+version = "=0.1.0"
+package = "kryptos-time-compat"
 
 [dev-dependencies.itertools]
 version = "0.15.0"

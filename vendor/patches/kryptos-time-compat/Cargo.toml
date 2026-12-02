@@ -1,0 +1,13 @@
+[package]
+name = "kryptos-time-compat"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.100"
+license = "GPL-3.0-or-later"
+description = "Application-owned Arti time-format adapter backed by Jiff"
+publish = false
+
+[dependencies]
+jiff = { version = "=0.2.46", default-features = false, features = ["std"] }
+
+[workspace]

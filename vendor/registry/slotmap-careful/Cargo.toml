@@ -46,7 +46,8 @@ name = "slotmap_careful"
 path = "src/lib.rs"
 
 [dependencies.paste]
-version = "1.0.15"
+version = "=0.2.3"
+package = "pastey"
 
 [dependencies.serde]
 version = "1.0"

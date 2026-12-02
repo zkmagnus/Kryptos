@@ -3,7 +3,10 @@
 `kryptos wallet-api` provides authenticated wallet operations over standard input
 and standard output. A GUI can launch it as a child process and keep the wallet
 database and keys inside that process. It opens no network listener. Its node
-connection uses the existing authenticated Tor RPC client.
+connection uses `runtime::rpc::api::ApiClient<C>` and the version 1 structured
+API over the existing authenticated Tor control stream. After node
+authentication, it sends `api <JSON>` requests; the node no longer accepts the
+original text operation commands.
 
 This is a wallet-scoped interface, separate from the [node API](api-data.md).
 Public node queries do not reveal an address's balance or received-payment
@@ -116,6 +119,15 @@ notes reserved for pending operations. It is not a quote of immediately
 spendable funds. A failed synchronization returns an error instead of a stale
 balance result.
 
+Node synchronization uses structured status and header reads. Light scans use
+`compact_range` pages pinned to a captured canonical `tip_hash`, following
+`next_start` until the snapshot is complete; full scans read `block` results.
+A retained `scan_checkpoint` can initialize the birthday frontier. An absent or
+unavailable checkpoint (`not_found` or `data_unavailable`) causes replay from
+genesis through version 1 if the node retains the necessary blocks. The service
+reports other checkpoint errors. Downloads finish and the node session closes
+before private wallet scanning begins.
+
 An operation summary contains `operation_id`, `created_at`, `status`, nullable
 `txid`, nullable `built_at` and `confirmed_height`, `attempts`, `recipients`,
 `locked_notes`, and `previous_attempts`. Each recipient has `address` and
@@ -143,8 +155,10 @@ Inspect `operations`/`operation`, then use `retry_send` with the same operation
 ID. Do not call a fresh `send` to resolve an uncertain outcome.
 
 `retry_send` validates the saved signed record and reconciles retained txids
-before resubmitting exact bytes. It does not invoke the prover or build a new
-payment. An operation without a recoverable recorded payment returns
+with the node's `transaction_status` method before resubmitting exact bytes.
+This lookup uses the canonical location index without downloading transaction
+bodies, including when confirmed bodies have been pruned. It does not invoke
+the prover or build a new payment. An operation without a recoverable recorded payment returns
 `payment_not_ready`. Retain the wallet database across process restarts so its
 journal and pending reservations survive.
 

@@ -11,7 +11,7 @@ use crypto::encoding::{from_hex, to_hex};
 use crypto::keys::{FullViewingKey, SpendingKey, FULL_VIEWING_KEY_LEN};
 use protocol::address::KryptosAddress;
 use protocol::amount::RawCoin;
-use protocol::block::{Block, BlockHash, BlockHeader, HEADER_LEN};
+use protocol::block::{Block, BlockHash, BlockHeader};
 use protocol::bytes::Encodable;
 use protocol::compact::CompactBlock;
 use protocol::consensus::{next_height, BranchId};
@@ -28,7 +28,8 @@ use zeroize::{Zeroize, Zeroizing};
 use crate::config::{Config, Network};
 use crate::node::TxStatus;
 use crate::paths;
-use crate::rpc::{transaction_status, Client, Control, Endpoint, Token, TOKEN_FILE};
+use crate::rpc::api::ApiClient;
+use crate::rpc::{Client, Control, Endpoint, Token, TOKEN_FILE};
 use crate::shutdown::Shutdown;
 use crate::tor::TorConfig;
 use crate::{Error, Result};
@@ -117,7 +118,7 @@ impl RpcArgs {
             || paths::user_data_dir().map(|path| path.join("rpc-client")),
             Ok,
         )?;
-        let (network, _incoming) = p2p::transport::TorNetwork::start(&directory, false, &[])?;
+        let (network, _incoming) = crate::tor::TorNetwork::start(&directory, false, &[])?;
         network.wait_ready().await?;
         let endpoint = Endpoint {
             addr: self.rpc.clone(),
@@ -461,8 +462,17 @@ pub async fn run(cli: Cli) -> Result<()> {
                 .map_err(|_| Error::Argument("wallet API task stopped".into()))?
         }
         Command::Status { rpc } => {
-            let mut client = rpc.connect().await?;
-            println!("{}", client.call("status").await?);
+            let status = ApiClient::new(rpc.connect().await?).status().await?;
+            println!(
+                "height={} hash={} peers={} mempool={} mined={} in_chain={} syncing={}",
+                status.height,
+                status.hash,
+                status.peers,
+                status.mempool,
+                status.mined,
+                status.in_chain,
+                status.syncing,
+            );
             Ok(())
         }
         Command::Keygen { network } => keygen(network),
@@ -813,7 +823,7 @@ impl TryFrom<RunArgs> for Config {
             max_outbound: args.max_outbound,
             tor: TorConfig {
                 p2p_port: args.p2p_port,
-                settings: p2p::transport::TorSettings {
+                settings: crate::tor::TorSettings {
                     connect_timeout: std::time::Duration::from_secs(args.connect_timeout),
                     handshake_timeout: std::time::Duration::from_secs(args.handshake_timeout),
                     idle_timeout: std::time::Duration::from_secs(args.idle_timeout),
@@ -1019,13 +1029,14 @@ pub(crate) async fn submit_saved_payment(
     wallet: &Wallet,
     operation: Operation,
 ) -> Result<String> {
-    submit_saved_payment_inner(client, wallet, &operation)
+    let mut client = ApiClient::new(client);
+    submit_saved_payment_inner(&mut client, wallet, &operation)
         .await
         .map_err(|error| payment_error(&operation, error))
 }
 
 async fn submit_saved_payment_inner(
-    client: &mut impl Control,
+    client: &mut ApiClient<impl Control>,
     wallet: &Wallet,
     operation: &Operation,
 ) -> Result<String> {
@@ -1043,7 +1054,10 @@ async fn submit_saved_payment_inner(
     let mut confirmed = false;
     for bytes in operation.transactions() {
         let transaction = Transaction::from_slice(bytes)?;
-        let status = transaction_status(client, transaction.txid()).await?;
+        let status = client
+            .transaction_status(transaction.txid())
+            .await?
+            .decode()?;
         if matches!(status, TxStatus::Confirmed { .. }) {
             if confirmed {
                 return Err(Error::Argument(
@@ -1083,14 +1097,7 @@ async fn submit_saved_payment_inner(
     let txid = active.txid();
     updated.status = OperationStatus::Submitted { txid, built_at };
     store_payment_update(wallet, operation, &updated)?;
-    let reply = client
-        .call(&format!("submit {}", to_hex(&active.to_vec())))
-        .await?;
-    if reply != txid.to_string() {
-        return Err(Error::Argument(
-            "node acknowledged a different or malformed transaction id".into(),
-        ));
-    }
+    client.submit(&active).await?;
     Ok(txid.to_string())
 }
 
@@ -1474,29 +1481,34 @@ fn prompt_new_wallet_password() -> Result<Zeroizing<String>> {
 /// node's chain diverged from what the wallet scanned. Returns the tip.
 /// Downloads the public snapshot to an anonymous temporary file before any
 /// scanning, so requests for successive blocks do not expose trial-decryption
-/// or wallet database timing. Memory use is bounded by one block; temporary
-/// disk use is proportional to the missing snapshot and is released on return.
+/// or wallet database timing. Memory use is bounded by one full block or one
+/// compact-range page; temporary disk use is proportional to the missing
+/// snapshot and is released on return.
 /// Closes the download session before scanning; callers performing later RPCs
 /// must establish a fresh connection.
 ///
 /// # Errors
 /// Fails on a control socket or wallet error.
 pub async fn sync_wallet(client: &mut impl Control, wallet: &Wallet, light: bool) -> Result<u32> {
-    let tip = status_height(client).await?;
-    let tip_hash = fetch_hash(client, tip)
-        .await?
-        .ok_or_else(|| Error::Argument("wallet snapshot tip is missing".into()))?;
+    let mut client = ApiClient::new(client);
+    let status = client.status().await?;
+    let tip = status.height;
+    let tip_hash = BlockHash::from_bytes(
+        from_hex(&status.hash)?
+            .try_into()
+            .map_err(|_| Error::Argument("wallet snapshot tip hash length".into()))?,
+    );
     match wallet.scan_base()? {
         Some((base, hash)) => {
-            if base > tip || fetch_hash(client, base).await? != Some(hash) {
+            if base > tip || fetch_hash(&mut client, base).await? != Some(hash) {
                 wallet.reset_scan_to_genesis()?;
             }
         }
-        None => bootstrap_wallet_frontier(client, wallet, tip).await?,
+        None => bootstrap_wallet_frontier(&mut client, wallet, tip).await?,
     }
     if let Some(scanned) = wallet.scanned_height()? {
         let canonical = match scanned.cmp(&tip) {
-            std::cmp::Ordering::Less => fetch_hash(client, scanned).await?,
+            std::cmp::Ordering::Less => fetch_hash(&mut client, scanned).await?,
             std::cmp::Ordering::Equal => Some(tip_hash),
             std::cmp::Ordering::Greater => None,
         };
@@ -1506,7 +1518,7 @@ pub async fn sync_wallet(client: &mut impl Control, wallet: &Wallet, light: bool
                 let candidate = scanned.saturating_sub(1).min(tip);
                 for height in (oldest..=candidate).rev() {
                     if let Some(hash) = wallet.scanned_hash(height)? {
-                        if fetch_hash(client, height).await? == Some(hash) {
+                        if fetch_hash(&mut client, height).await? == Some(hash) {
                             common = Some(height);
                             break;
                         }
@@ -1521,8 +1533,15 @@ pub async fn sync_wallet(client: &mut impl Control, wallet: &Wallet, light: bool
         client.close().await?;
         return Ok(tip);
     }
-    let mut downloaded = download_wallet_snapshot(client, first, tip, tip_hash, light).await?;
-    if fetch_hash(client, tip).await? != Some(tip_hash) {
+    let previous_hash = match first.checked_sub(1) {
+        Some(height) => wallet
+            .scanned_hash(height)?
+            .ok_or_else(|| Error::Argument("wallet snapshot parent hash missing".into()))?,
+        None => BlockHash::ZERO,
+    };
+    let mut downloaded =
+        download_wallet_snapshot(&mut client, first, tip, previous_hash, tip_hash, light).await?;
+    if fetch_hash(&mut client, tip).await? != Some(tip_hash) {
         return Err(Error::Argument(
             "chain changed during wallet snapshot download".into(),
         ));
@@ -1559,7 +1578,7 @@ pub async fn sync_wallet(client: &mut impl Control, wallet: &Wallet, light: bool
 }
 
 async fn bootstrap_wallet_frontier(
-    client: &mut impl Control,
+    client: &mut ApiClient<impl Control>,
     wallet: &Wallet,
     tip: u32,
 ) -> Result<()> {
@@ -1582,52 +1601,36 @@ async fn bootstrap_wallet_frontier(
 }
 
 async fn fetch_scan_checkpoint(
-    client: &mut impl Control,
+    client: &mut ApiClient<impl Control>,
     height: u32,
 ) -> Result<Option<(BlockHeader, storage::tree::CommitmentTree)>> {
-    let hex = match client.call(&format!("scancheckpoint {height}")).await {
-        Ok(hex) => hex,
-        Err(Error::Argument(reason))
-            if matches!(
-                reason.as_str(),
-                "not found" | "invalid argument: unknown command scancheckpoint"
-            ) =>
+    match client.scan_checkpoint(height).await {
+        Ok(checkpoint) => Ok(Some(checkpoint.decode()?)),
+        Err(Error::Api(error))
+            if matches!(error.code.as_str(), "not_found" | "data_unavailable") =>
         {
-            return Ok(None);
+            Ok(None)
         }
-        Err(error) => return Err(error),
-    };
-    let bytes = from_hex(&hex)?;
-    if bytes.len() <= HEADER_LEN {
-        return Err(Error::Argument("wallet checkpoint is truncated".into()));
+        Err(error) => Err(error),
     }
-    let header = BlockHeader::from_slice(&bytes[..HEADER_LEN])?;
-    let tree = storage::tree::CommitmentTree::from_slice(&bytes[HEADER_LEN..])?;
-    if header.height != height || tree.root() != header.commitment_root {
-        return Err(Error::Argument(
-            "wallet checkpoint does not match its header".into(),
-        ));
-    }
-    Ok(Some((header, tree)))
 }
 
-/// The genesis hash, over the cheap `hash` request.
+/// The genesis hash, over the structured header request without a block body.
 pub(crate) async fn fetch_genesis(client: &mut impl Control) -> Result<BlockHash> {
-    fetch_hash(client, 0)
+    fetch_hash(&mut ApiClient::new(client), 0)
         .await?
         .ok_or_else(|| Error::Argument("node has no genesis".into()))
 }
 
-/// The hash of the block at `height`, or `None` past the tip. One 32-byte
-/// reply, so the reorg check does not re-download whole blocks.
-async fn fetch_hash(client: &mut impl Control, height: u32) -> Result<Option<BlockHash>> {
-    match client.call(&format!("hash {height}")).await {
-        Ok(hex) => Ok(Some(BlockHash::from_bytes(
-            from_hex(&hex)?
-                .try_into()
-                .map_err(|_| Error::Argument("hash length".into()))?,
-        ))),
-        Err(Error::Argument(reason)) if reason == "not found" => Ok(None),
+/// The hash of the canonical header at `height`, or `None` past the tip.
+/// Reorganization checks do not download block bodies.
+async fn fetch_hash(
+    client: &mut ApiClient<impl Control>,
+    height: u32,
+) -> Result<Option<BlockHash>> {
+    match client.header(height).await {
+        Ok(header) => Ok(Some(header.decode()?.hash())),
+        Err(Error::Api(error)) if error.code == "not_found" => Ok(None),
         Err(error) => Err(error),
     }
 }
@@ -1636,35 +1639,35 @@ async fn fetch_hash(client: &mut impl Control, height: u32) -> Result<Option<Blo
 const MAX_WALLET_BLOCK_BYTES: usize = protocol::consensus::MAX_BLOCK_SIZE;
 
 async fn download_wallet_snapshot(
-    client: &mut impl Control,
+    client: &mut ApiClient<impl Control>,
     first: u32,
     tip: u32,
+    mut previous_hash: BlockHash,
     tip_hash: BlockHash,
     light: bool,
 ) -> Result<std::fs::File> {
     let mut file = tempfile::tempfile()?;
-    let command = if light { "compact" } else { "block" };
+    if light {
+        download_compact_snapshot(client, &mut file, first, tip, tip_hash).await?;
+        file.seek(SeekFrom::Start(0))?;
+        return Ok(file);
+    }
     for height in first..=tip {
-        let hex = client.call(&format!("{command} {height}")).await?;
-        if hex.len() > MAX_WALLET_BLOCK_BYTES.saturating_mul(2) {
+        let block = client.block(height).await?.decode()?;
+        let bytes = block.to_vec();
+        if bytes.len() > MAX_WALLET_BLOCK_BYTES {
             return Err(Error::Argument("downloaded block too large".into()));
         }
-        let bytes = from_hex(&hex)?;
-        let (actual, hash) = if light {
-            let block = CompactBlock::from_slice(&bytes)?;
-            (block.height, block.hash)
-        } else {
-            let block = Block::from_slice(&bytes)?;
-            (block.header().height, block.hash())
-        };
-        if actual != height {
-            return Err(Error::Argument("downloaded block height mismatch".into()));
-        }
-        if height == tip && hash != tip_hash {
+        // Link the whole spool to the saved scan/birthday parent. A transient
+        // fork can otherwise supply middle blocks while the captured tip
+        // returns to the original chain before the final recheck.
+        if block.header().prev_hash != previous_hash || (height == tip && block.hash() != tip_hash)
+        {
             return Err(Error::Argument(
                 "chain changed during wallet snapshot download".into(),
             ));
         }
+        previous_hash = block.hash();
         file.write_all(&(bytes.len() as u64).to_le_bytes())?;
         file.write_all(&bytes)?;
     }
@@ -1672,13 +1675,56 @@ async fn download_wallet_snapshot(
     Ok(file)
 }
 
-async fn status_height(client: &mut impl Control) -> Result<u32> {
-    let status = client.call("status").await?;
-    status
-        .split_whitespace()
-        .find_map(|w| w.strip_prefix("height="))
-        .and_then(|h| h.parse().ok())
-        .ok_or_else(|| Error::Argument("bad status".into()))
+async fn download_compact_snapshot(
+    client: &mut ApiClient<impl Control>,
+    file: &mut std::fs::File,
+    first: u32,
+    tip: u32,
+    tip_hash: BlockHash,
+) -> Result<()> {
+    let mut start = first;
+    loop {
+        let count = tip
+            .saturating_sub(start)
+            .saturating_add(1)
+            .min(crate::api::MAX_COMPACT_RANGE_COUNT);
+        let range = client.compact_range(start, count, tip_hash).await?;
+        if range.tip_height != tip {
+            return Err(Error::Argument(
+                "chain changed during wallet snapshot download".into(),
+            ));
+        }
+        let mut bytes_in_page = 0usize;
+        for item in &range.blocks {
+            if item.hex.len() > MAX_WALLET_BLOCK_BYTES.saturating_mul(2) {
+                return Err(Error::Argument("downloaded block too large".into()));
+            }
+            let bytes = from_hex(&item.hex)?;
+            let block = CompactBlock::from_slice(&bytes)?;
+            if block.height != item.height || block.hash.to_string() != item.hash {
+                return Err(Error::Argument("downloaded compact block mismatch".into()));
+            }
+            if block.height == tip && block.hash != tip_hash {
+                return Err(Error::Argument(
+                    "chain changed during wallet snapshot download".into(),
+                ));
+            }
+            bytes_in_page = bytes_in_page
+                .checked_add(bytes.len())
+                .ok_or_else(|| Error::Argument("downloaded compact range too large".into()))?;
+            file.write_all(&(bytes.len() as u64).to_le_bytes())?;
+            file.write_all(&bytes)?;
+        }
+        if bytes_in_page != range.bytes {
+            return Err(Error::Argument(
+                "downloaded compact range byte count mismatch".into(),
+            ));
+        }
+        match range.next_start {
+            Some(next) => start = next,
+            None => return Ok(()),
+        }
+    }
 }
 
 /// The full block at `height`.
@@ -1686,8 +1732,7 @@ async fn status_height(client: &mut impl Control) -> Result<u32> {
 /// # Errors
 /// Fails if the node has no such block or the reply is malformed.
 pub async fn fetch_block(client: &mut impl Control, height: u32) -> Result<Block> {
-    let hex = client.call(&format!("block {height}")).await?;
-    Ok(Block::from_slice(&from_hex(&hex)?)?)
+    ApiClient::new(client).block(height).await?.decode()
 }
 
 #[cfg(test)]
@@ -1855,11 +1900,37 @@ mod tests {
         (wallet, operation)
     }
 
+    #[derive(Clone, Copy)]
+    enum PaymentReply {
+        Accepted,
+        Rejected,
+        WrongTxid,
+        Lost,
+    }
+
+    fn payment_status_result(
+        txid: protocol::transaction::TxId,
+        status: TxStatus,
+    ) -> serde_json::Value {
+        match status {
+            TxStatus::Confirmed { height, index } => serde_json::json!({
+                "txid":txid.to_string(),"status":"confirmed",
+                "block_hash":BlockHash::from_bytes([8; 32]).to_string(),
+                "height":height,"index":index,"confirmations":1,
+            }),
+            TxStatus::Unknown | TxStatus::Pooled => serde_json::json!({
+                "txid":txid.to_string(),
+                "status":if status == TxStatus::Pooled { "pooled" } else { "unknown" },
+                "block_hash":null,"height":null,"index":null,"confirmations":0,
+            }),
+        }
+    }
+
     struct PaymentSource<'a> {
         wallet: &'a Wallet,
         operation: u64,
-        status: &'static str,
-        reply: Option<&'static str>,
+        status: TxStatus,
+        reply: PaymentReply,
         submissions: Vec<String>,
         requests: usize,
     }
@@ -1867,6 +1938,12 @@ mod tests {
     impl Control for PaymentSource<'_> {
         async fn call(&mut self, line: &str) -> Result<String> {
             self.requests += 1;
+            let request: crate::api::ApiRequest = serde_json::from_str(
+                line.strip_prefix("api ")
+                    .expect("payment requests must use the structured API"),
+            )
+            .unwrap();
+            assert_eq!(request.version, crate::api::API_VERSION);
             let saved = self.wallet.operation(self.operation).unwrap();
             let transaction = saved_payment_transaction(&saved).unwrap();
             assert_eq!(
@@ -1874,24 +1951,47 @@ mod tests {
                 journal_transaction().to_vec(),
                 "signed bytes must already be durable before any network request"
             );
-            if line == format!("txstatus {}", transaction.txid()) {
-                return Ok(self.status.into());
+            if request.method == "transaction_status" {
+                assert_eq!(
+                    request.params,
+                    serde_json::json!({"txid":transaction.txid().to_string()}),
+                );
+                return Ok(serde_json::to_string(&crate::api::ApiReply::success(
+                    request.id,
+                    payment_status_result(transaction.txid(), self.status),
+                ))
+                .unwrap());
             }
-            let raw = line
-                .strip_prefix("submit ")
-                .expect("only status or exact resubmission");
+            assert_eq!(
+                request.method, "submit",
+                "only status or exact resubmission"
+            );
+            let raw = request.params["hex"].as_str().unwrap();
+            assert_eq!(request.params, serde_json::json!({"hex":raw}));
             assert_eq!(raw, to_hex(saved.transaction.as_deref().unwrap()));
             assert_eq!(self.wallet.locked_positions().unwrap(), vec![7]);
             self.submissions.push(raw.into());
-            match self.reply {
-                Some("accepted") => Ok(transaction.txid().to_string()),
-                Some("rejected") => Err(Error::Argument("transaction not accepted".into())),
-                Some(reply) => Ok(reply.into()),
-                None => Err(Error::Io(std::io::Error::new(
-                    std::io::ErrorKind::UnexpectedEof,
-                    "accepted but reply lost",
-                ))),
-            }
+            let reply = match self.reply {
+                PaymentReply::Accepted => crate::api::ApiReply::success(
+                    request.id,
+                    serde_json::json!({"txid":transaction.txid().to_string(),"status":"pooled"}),
+                ),
+                PaymentReply::Rejected => crate::api::ApiReply::failure(
+                    request.id,
+                    crate::api::ApiError::new("stale_anchor", "saved transaction rejected", false),
+                ),
+                PaymentReply::WrongTxid => crate::api::ApiReply::success(
+                    request.id,
+                    serde_json::json!({"txid":protocol::transaction::TxId::from_bytes([0xab; 32]).to_string(),"status":"pooled"}),
+                ),
+                PaymentReply::Lost => {
+                    return Err(Error::Io(std::io::Error::new(
+                        std::io::ErrorKind::UnexpectedEof,
+                        "accepted but reply lost",
+                    )));
+                }
+            };
+            Ok(serde_json::to_string(&reply).unwrap())
         }
     }
 
@@ -1904,8 +2004,8 @@ mod tests {
         let mut source = PaymentSource {
             wallet: &wallet,
             operation: operation.id,
-            status: "unknown",
-            reply: None,
+            status: TxStatus::Unknown,
+            reply: PaymentReply::Lost,
             submissions: vec![],
             requests: 0,
         };
@@ -1933,8 +2033,8 @@ mod tests {
         let mut source = PaymentSource {
             wallet: &wallet,
             operation: recovered.id,
-            status: "unknown",
-            reply: Some("accepted"),
+            status: TxStatus::Unknown,
+            reply: PaymentReply::Accepted,
             submissions: vec![],
             requests: 0,
         };
@@ -1951,7 +2051,13 @@ mod tests {
 
     #[tokio::test]
     async fn payment_pooled_or_confirmed_recovery_does_not_broadcast_again() {
-        for status in ["pooled", "confirmed 0 0"] {
+        for status in [
+            TxStatus::Pooled,
+            TxStatus::Confirmed {
+                height: 0,
+                index: 0,
+            },
+        ] {
             let directory = tempfile::tempdir().unwrap();
             let (wallet, operation) = journal_fixture(&directory.path().join("wallet.redb"));
             wallet
@@ -1965,7 +2071,7 @@ mod tests {
                 wallet: &wallet,
                 operation: operation.id,
                 status,
-                reply: None,
+                reply: PaymentReply::Lost,
                 submissions: vec![],
                 requests: 0,
             };
@@ -1977,10 +2083,11 @@ mod tests {
                 txid.to_string()
             );
             assert!(source.submissions.is_empty());
+            assert_eq!(source.requests, 1);
             let recorded = wallet.operation(operation.id).unwrap();
             assert_eq!(recorded.transaction, operation.transaction);
             assert_eq!(recorded.locked, vec![7]);
-            if status.starts_with("confirmed") {
+            if matches!(status, TxStatus::Confirmed { .. }) {
                 assert!(matches!(recorded.status, OperationStatus::Confirmed { .. }));
                 assert!(wallet.locked_positions().unwrap().is_empty());
             }
@@ -1998,13 +2105,17 @@ mod tests {
 
     #[tokio::test]
     async fn payment_bad_acknowledgements_and_rejection_keep_the_signed_record_and_locks() {
-        for reply in [Some("wrong-txid"), Some("rejected"), None] {
+        for reply in [
+            PaymentReply::WrongTxid,
+            PaymentReply::Rejected,
+            PaymentReply::Lost,
+        ] {
             let directory = tempfile::tempdir().unwrap();
             let (wallet, operation) = journal_fixture(&directory.path().join("wallet.redb"));
             let mut source = PaymentSource {
                 wallet: &wallet,
                 operation: operation.id,
-                status: "unknown",
+                status: TxStatus::Unknown,
                 reply,
                 submissions: vec![],
                 requests: 0,
@@ -2019,6 +2130,35 @@ mod tests {
                     .txid()
                     .to_string()
             ));
+            assert_eq!(wallet.operation(operation.id).unwrap(), operation);
+            assert_eq!(wallet.locked_positions().unwrap(), vec![7]);
+            assert_eq!(source.requests, 2);
+            assert_eq!(source.submissions.len(), 1);
+        }
+    }
+
+    #[tokio::test]
+    async fn payment_structured_submit_errors_preserve_machine_readable_codes() {
+        for (reply, code) in [
+            (PaymentReply::Rejected, "stale_anchor"),
+            (PaymentReply::WrongTxid, "invalid_response"),
+        ] {
+            let directory = tempfile::tempdir().unwrap();
+            let (wallet, operation) = journal_fixture(&directory.path().join("wallet.redb"));
+            let mut source = PaymentSource {
+                wallet: &wallet,
+                operation: operation.id,
+                status: TxStatus::Unknown,
+                reply,
+                submissions: vec![],
+                requests: 0,
+            };
+            let mut client = ApiClient::new(&mut source);
+            assert!(matches!(
+                submit_saved_payment_inner(&mut client, &wallet, &operation).await,
+                Err(Error::Api(error)) if error.code == code && !error.retryable
+            ));
+            assert_eq!(source.submissions.len(), 1);
             assert_eq!(wallet.operation(operation.id).unwrap(), operation);
             assert_eq!(wallet.locked_positions().unwrap(), vec![7]);
         }
@@ -2043,8 +2183,8 @@ mod tests {
             let mut source = PaymentSource {
                 wallet: &wallet,
                 operation: operation.id,
-                status: "unknown",
-                reply: Some("accepted"),
+                status: TxStatus::Unknown,
+                reply: PaymentReply::Accepted,
                 submissions: vec![],
                 requests: 0,
             };
@@ -2083,8 +2223,8 @@ mod tests {
         let mut source = PaymentSource {
             wallet: &wallet,
             operation: operation.id,
-            status: "unknown",
-            reply: Some("accepted"),
+            status: TxStatus::Unknown,
+            reply: PaymentReply::Accepted,
             submissions: vec![],
             requests: 0,
         };
@@ -2109,12 +2249,25 @@ mod tests {
         }
         impl Control for CancelDuringStatus<'_> {
             async fn call(&mut self, line: &str) -> Result<String> {
-                if line.starts_with("txstatus ") {
+                let request: crate::api::ApiRequest = serde_json::from_str(
+                    line.strip_prefix("api ")
+                        .expect("payment requests must use the structured API"),
+                )
+                .unwrap();
+                assert_eq!(request.version, crate::api::API_VERSION);
+                if request.method == "transaction_status" {
                     let mut changed = self.wallet.operation(self.operation)?;
+                    let txid = saved_payment_transaction(&changed)?.txid();
+                    assert_eq!(request.params, serde_json::json!({"txid":txid.to_string()}));
                     changed.status = OperationStatus::Cancelled;
                     self.wallet.put_operation(&changed)?;
-                    Ok("unknown".into())
+                    Ok(serde_json::to_string(&crate::api::ApiReply::success(
+                        request.id,
+                        payment_status_result(txid, TxStatus::Unknown),
+                    ))
+                    .unwrap())
                 } else {
+                    assert_eq!(request.method, "submit");
                     self.submissions += 1;
                     Err(Error::Stopped)
                 }
@@ -2235,6 +2388,27 @@ mod tests {
         fail_at: Option<u32>,
     }
 
+    fn snapshot_request(line: &str) -> crate::api::ApiRequest {
+        let json = line
+            .strip_prefix("api ")
+            .expect("wallet synchronization must use API v1, never legacy commands");
+        let request: crate::api::ApiRequest = serde_json::from_str(json).unwrap();
+        request.validate().unwrap();
+        crate::api::parse_query(&request.method, request.params.clone()).unwrap();
+        request
+    }
+
+    fn snapshot_reply(
+        request: &crate::api::ApiRequest,
+        result: std::result::Result<serde_json::Value, crate::api::ApiError>,
+    ) -> String {
+        let reply = match result {
+            Ok(result) => crate::api::ApiReply::success(request.id, result),
+            Err(error) => crate::api::ApiReply::failure(request.id, error),
+        };
+        serde_json::to_string(&reply).unwrap()
+    }
+
     impl Control for SnapshotSource<'_> {
         fn close(&mut self) -> impl std::future::Future<Output = Result<()>> {
             assert_eq!(
@@ -2249,25 +2423,70 @@ mod tests {
             std::future::ready((|| {
                 // Invariant: no note scanning or database update between requests.
                 assert_eq!(self.wallet.next_height().unwrap(), self.expected_next);
-                if line == "status" {
-                    return Ok(format!("height={}", self.blocks.len().saturating_sub(1)));
-                }
-                let (command, height) = line.split_once(' ').unwrap();
-                let height: u32 = height.parse().unwrap();
-                let block = &self.blocks[height as usize];
-                if command == "hash" {
-                    return Ok(to_hex(block.hash().as_bytes()));
-                }
-                self.requests.push(height);
-                if self.fail_at == Some(height) {
-                    return Err(Error::Stopped);
-                }
-                assert_eq!(command, if self.light { "compact" } else { "block" });
-                Ok(to_hex(&if self.light {
-                    CompactBlock::from_block(block)?.to_vec()
-                } else {
-                    block.to_vec()
-                }))
+                let request = snapshot_request(line);
+                let tip = self.blocks.last().unwrap();
+                let result = match request.method.as_str() {
+                    "status" => serde_json::json!({
+                        "height":tip.header().height,"hash":tip.hash().to_string(),
+                        "peers":0,"mempool":0,"mined":0,"in_chain":0,"syncing":false,
+                    }),
+                    "header" | "block" => {
+                        let height =
+                            u32::try_from(request.params["height"].as_u64().unwrap()).unwrap();
+                        let Some(block) = self.blocks.get(height as usize) else {
+                            return Ok(snapshot_reply(
+                                &request,
+                                Err(crate::api::ApiError::not_found("header not found")),
+                            ));
+                        };
+                        if request.method == "header" {
+                            crate::api::header_json(block.header())
+                        } else {
+                            assert!(!self.light);
+                            self.requests.push(height);
+                            if self.fail_at == Some(height) {
+                                return Err(Error::Stopped);
+                            }
+                            serde_json::json!({"height":height,"hash":block.hash().to_string(),
+                                "hex":to_hex(&block.to_vec()),"canonical":true})
+                        }
+                    }
+                    "compact_range" => {
+                        assert!(self.light);
+                        let start =
+                            u32::try_from(request.params["start"].as_u64().unwrap()).unwrap();
+                        let count =
+                            u32::try_from(request.params["count"].as_u64().unwrap()).unwrap();
+                        assert!(count > 0 && count <= crate::api::MAX_COMPACT_RANGE_COUNT);
+                        if request.params["tip_hash"].as_str().unwrap() != tip.hash().to_string() {
+                            return Ok(snapshot_reply(
+                                &request,
+                                Err(crate::api::ApiError::chain_changed()),
+                            ));
+                        }
+                        let mut page =
+                            crate::api::CompactPage::new(start, tip.header().height, tip.hash());
+                        for height in start..start.saturating_add(count) {
+                            let Some(block) = self.blocks.get(height as usize) else {
+                                break;
+                            };
+                            self.requests.push(height);
+                            if self.fail_at == Some(height) {
+                                return Err(Error::Stopped);
+                            }
+                            if !page.push(
+                                height,
+                                block.hash(),
+                                &CompactBlock::from_block(block)?.to_vec(),
+                            )? {
+                                break;
+                            }
+                        }
+                        page.finish()?
+                    }
+                    other => panic!("unexpected synchronization API method {other}"),
+                };
+                Ok(snapshot_reply(&request, Ok(result)))
             })())
         }
     }
@@ -2283,7 +2502,8 @@ mod tests {
         }
 
         async fn call(&mut self, line: &str) -> Result<String> {
-            if line.starts_with("block ") || line.starts_with("compact ") {
+            let request = snapshot_request(line);
+            if matches!(request.method.as_str(), "block" | "compact_range") {
                 self.source.expected_next = self.rewind_next;
             }
             self.source.call(line).await
@@ -2300,10 +2520,17 @@ mod tests {
             }
 
             async fn call(&mut self, line: &str) -> Result<String> {
-                if line == "scancheckpoint 1" {
+                let request = snapshot_request(line);
+                if request.method == "scan_checkpoint" {
+                    assert_eq!(request.params, serde_json::json!({"height":1}));
                     assert_eq!(self.0.wallet.next_height()?, 2);
                     self.0.expected_next = 0;
-                    return Err(Error::Argument("not found".into()));
+                    let error = if self.0.light {
+                        crate::api::ApiError::data_unavailable("frontier pruned")
+                    } else {
+                        crate::api::ApiError::not_found("frontier unavailable")
+                    };
+                    return Ok(snapshot_reply(&request, Err(error)));
                 }
                 self.0.call(line).await
             }
@@ -2435,6 +2662,149 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn full_snapshot_rejects_a_transient_fork_before_scanning() {
+        struct TransientFork<'a> {
+            source: SnapshotSource<'a>,
+            alternate: Option<Block>,
+        }
+
+        impl Control for TransientFork<'_> {
+            async fn close(&mut self) -> Result<()> {
+                self.source.close().await
+            }
+
+            async fn call(&mut self, line: &str) -> Result<String> {
+                let request = snapshot_request(line);
+                let response = self.source.call(line).await?;
+                if request.method == "block" && request.params["height"] == 1 {
+                    if let Some(block) = self.alternate.take() {
+                        return Ok(snapshot_reply(
+                            &request,
+                            Ok(serde_json::json!({
+                                "height":1,"hash":block.hash().to_string(),
+                                "hex":to_hex(&block.to_vec()),"canonical":true,
+                            })),
+                        ));
+                    }
+                }
+                Ok(response)
+            }
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let first = genesis(&Network::Testnet.params());
+        let wallet = Wallet::create(
+            dir.path().join("wallet.redb"),
+            &SpendingKey::from_bytes([47; 32]),
+            first.hash(),
+            b"wallet test password",
+            &mut rand::rngs::OsRng,
+        )
+        .unwrap();
+        let mut blocks = vec![first.clone()];
+        extend_empty_blocks(&mut blocks, 3, 0);
+        let mut fork = vec![first];
+        extend_empty_blocks(&mut fork, 1, 1);
+        assert_ne!(blocks[1].hash(), fork[1].hash());
+        let mut source = TransientFork {
+            source: SnapshotSource {
+                wallet: &wallet,
+                blocks,
+                light: false,
+                expected_next: 0,
+                requests: vec![],
+                fail_at: None,
+            },
+            alternate: fork.pop(),
+        };
+
+        assert!(matches!(sync_wallet(&mut source, &wallet, false).await,
+            Err(Error::Argument(reason)) if reason == "chain changed during wallet snapshot download"));
+        assert_eq!(wallet.next_height().unwrap(), 0);
+        assert_eq!(wallet.scanned_hash(0).unwrap(), None);
+        assert_eq!(sync_wallet(&mut source, &wallet, false).await.unwrap(), 3);
+        for block in &source.source.blocks {
+            assert_eq!(
+                wallet.scanned_hash(block.header().height).unwrap(),
+                Some(block.hash())
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn full_snapshot_extends_the_saved_scan_or_birthday_parent() {
+        struct TransientParent<'a> {
+            source: SnapshotSource<'a>,
+            parent: Block,
+        }
+
+        impl Control for TransientParent<'_> {
+            async fn close(&mut self) -> Result<()> {
+                self.source.close().await
+            }
+
+            async fn call(&mut self, line: &str) -> Result<String> {
+                let request = snapshot_request(line);
+                let response = self.source.call(line).await?;
+                if request.method == "header" && request.params["height"] == 1 {
+                    return Ok(snapshot_reply(
+                        &request,
+                        Ok(crate::api::header_json(self.parent.header())),
+                    ));
+                }
+                Ok(response)
+            }
+        }
+
+        for birthday in [false, true] {
+            let dir = tempfile::tempdir().unwrap();
+            let (first, tree) = chain::genesis::genesis_with_tree(&Network::Testnet.params());
+            let wallet = Wallet::create_with_birthday(
+                dir.path().join("wallet.redb"),
+                &SpendingKey::from_bytes([48; 32]),
+                first.hash(),
+                b"wallet test password",
+                if birthday { 2 } else { 0 },
+                &mut rand::rngs::OsRng,
+            )
+            .unwrap();
+            let mut blocks = vec![first.clone()];
+            extend_empty_blocks(&mut blocks, 3, 0);
+            let mut fork = vec![first.clone()];
+            extend_empty_blocks(&mut fork, 1, 1);
+            let parent = fork.pop().unwrap();
+            if birthday {
+                wallet
+                    .initialize_scan_checkpoint(parent.header(), tree.frontier())
+                    .unwrap();
+            } else {
+                wallet.scan(&first).unwrap();
+                wallet.scan(&parent).unwrap();
+            }
+            let mut source = TransientParent {
+                source: SnapshotSource {
+                    wallet: &wallet,
+                    blocks,
+                    light: false,
+                    expected_next: 2,
+                    requests: vec![],
+                    fail_at: None,
+                },
+                parent,
+            };
+
+            assert!(
+                matches!(sync_wallet(&mut source, &wallet, false).await,
+                Err(Error::Argument(reason)) if reason == "chain changed during wallet snapshot download"),
+                "birthday: {birthday}"
+            );
+            assert_eq!(wallet.next_height().unwrap(), 2);
+            assert_eq!(wallet.scanned_hash(1).unwrap(), Some(source.parent.hash()));
+            assert_eq!(wallet.scanned_hash(2).unwrap(), None);
+        }
+    }
+
+    #[tokio::test]
     async fn reorg_during_snapshot_download_does_not_scan_mixed_blocks() {
         struct SwitchingSource<'a>(SnapshotSource<'a>);
 
@@ -2444,9 +2814,19 @@ mod tests {
             }
 
             async fn call(&mut self, line: &str) -> Result<String> {
-                if matches!(line, "block 2" | "compact 2") {
+                let mut request = snapshot_request(line);
+                if (request.method == "block" && request.params["height"] == 2)
+                    || (request.method == "compact_range" && request.params["start"] == 2)
+                {
                     self.0.blocks.truncate(1);
                     extend_empty_blocks(&mut self.0.blocks, 3, 1);
+                }
+                if request.method == "compact_range" && request.params["start"] == 0 {
+                    request.params["count"] = serde_json::json!(2);
+                    return self
+                        .0
+                        .call(&format!("api {}", serde_json::to_string(&request).unwrap()))
+                        .await;
                 }
                 self.0.call(line).await
             }
@@ -2473,10 +2853,13 @@ mod tests {
                 requests: vec![],
                 fail_at: None,
             });
-            assert!(matches!(
-                sync_wallet(&mut source, &wallet, light).await,
-                Err(Error::Argument(reason)) if reason == "chain changed during wallet snapshot download"
-            ));
+            let error = sync_wallet(&mut source, &wallet, light).await.unwrap_err();
+            assert!(match error {
+                Error::Argument(reason) =>
+                    reason == "chain changed during wallet snapshot download",
+                Error::Api(error) => error.code == "chain_changed",
+                _ => false,
+            });
             assert_eq!(wallet.next_height().unwrap(), 0);
             assert_eq!(sync_wallet(&mut source, &wallet, light).await.unwrap(), 3);
             assert_eq!(
@@ -2558,6 +2941,238 @@ mod tests {
                     Some(block.hash())
                 );
             }
+        }
+    }
+
+    #[tokio::test]
+    async fn light_sync_follows_compact_page_cursors_across_more_than_32_blocks() {
+        struct PagedSource<'a> {
+            source: SnapshotSource<'a>,
+            limit: u32,
+            pages: Vec<(u32, u32)>,
+        }
+
+        impl Control for PagedSource<'_> {
+            async fn close(&mut self) -> Result<()> {
+                self.source.close().await
+            }
+
+            async fn call(&mut self, line: &str) -> Result<String> {
+                let mut request = snapshot_request(line);
+                if request.method == "compact_range" {
+                    let start = u32::try_from(request.params["start"].as_u64().unwrap()).unwrap();
+                    let count = u32::try_from(request.params["count"].as_u64().unwrap()).unwrap();
+                    self.pages.push((start, count));
+                    // A range can end before the requested count, such as at its byte budget.
+                    request.params["count"] = serde_json::json!(count.min(self.limit));
+                    return self
+                        .source
+                        .call(&format!("api {}", serde_json::to_string(&request).unwrap()))
+                        .await;
+                }
+                self.source.call(line).await
+            }
+        }
+
+        for limit in [32, 7] {
+            let dir = tempfile::tempdir().unwrap();
+            let first = genesis(&Network::Testnet.params());
+            let wallet = Wallet::create(
+                dir.path().join("wallet.redb"),
+                &SpendingKey::from_bytes([44; 32]),
+                first.hash(),
+                b"wallet test password",
+                &mut rand::rngs::OsRng,
+            )
+            .unwrap();
+            let mut blocks = vec![first];
+            extend_empty_blocks(&mut blocks, 64, 0);
+            let mut source = PagedSource {
+                source: SnapshotSource {
+                    wallet: &wallet,
+                    blocks,
+                    light: true,
+                    expected_next: 0,
+                    requests: vec![],
+                    fail_at: None,
+                },
+                limit,
+                pages: vec![],
+            };
+            assert_eq!(sync_wallet(&mut source, &wallet, true).await.unwrap(), 64);
+            assert_eq!(source.source.requests, (0..=64).collect::<Vec<_>>());
+            let expected_pages = (0..=64)
+                .step_by(limit as usize)
+                .map(|start| (start, (65 - start).min(32)))
+                .collect::<Vec<_>>();
+            assert_eq!(source.pages, expected_pages);
+            assert_eq!(wallet.next_height().unwrap(), 65);
+            assert_eq!(
+                wallet.scanned_hash(64).unwrap(),
+                Some(source.source.blocks[64].hash())
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn structured_scan_queries_fall_back_only_for_missing_retained_data() {
+        struct QueryFailure(&'static str);
+
+        impl Control for QueryFailure {
+            fn call(
+                &mut self,
+                line: &str,
+            ) -> impl std::future::Future<Output = Result<String>> + Send {
+                let request = snapshot_request(line);
+                assert!(matches!(
+                    request.method.as_str(),
+                    "header" | "scan_checkpoint"
+                ));
+                assert_eq!(request.params, serde_json::json!({"height":7}));
+                std::future::ready(Ok(snapshot_reply(
+                    &request,
+                    Err(crate::api::ApiError::new(self.0, "query failed", false)),
+                )))
+            }
+        }
+
+        for code in [
+            "not_found",
+            "data_unavailable",
+            "busy",
+            "timeout",
+            "method_not_found",
+        ] {
+            let mut client = ApiClient::new(QueryFailure(code));
+            let checkpoint = fetch_scan_checkpoint(&mut client, 7).await;
+            if matches!(code, "not_found" | "data_unavailable") {
+                assert!(checkpoint.unwrap().is_none());
+            } else {
+                assert!(matches!(checkpoint, Err(Error::Api(error)) if error.code == code));
+            }
+            let hash = fetch_hash(&mut client, 7).await;
+            if code == "not_found" {
+                assert!(hash.unwrap().is_none());
+            } else {
+                assert!(matches!(hash, Err(Error::Api(error)) if error.code == code));
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn malformed_compact_pages_fail_before_any_private_scanning() {
+        struct CorruptSource<'a> {
+            source: SnapshotSource<'a>,
+            corruption: &'static str,
+        }
+
+        impl Control for CorruptSource<'_> {
+            async fn close(&mut self) -> Result<()> {
+                self.source.close().await
+            }
+
+            async fn call(&mut self, line: &str) -> Result<String> {
+                let request = snapshot_request(line);
+                let response = self.source.call(line).await?;
+                if request.method != "compact_range" {
+                    return Ok(response);
+                }
+                let mut reply: crate::api::ApiReply = serde_json::from_str(&response).unwrap();
+                let result = reply.result.as_mut().unwrap();
+                match self.corruption {
+                    "tip_height" => result["tip_height"] = serde_json::json!(4),
+                    "byte_count" => result["bytes"] = serde_json::json!(0),
+                    "cursor" => result["next_start"] = serde_json::json!(0),
+                    "item_height" => result["blocks"][0]["height"] = serde_json::json!(1),
+                    "item_hash" => result["blocks"][0]["hash"] = serde_json::json!("ff".repeat(32)),
+                    _ => unreachable!(),
+                }
+                Ok(serde_json::to_string(&reply).unwrap())
+            }
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let first = genesis(&Network::Testnet.params());
+        let wallet = Wallet::create(
+            dir.path().join("wallet.redb"),
+            &SpendingKey::from_bytes([45; 32]),
+            first.hash(),
+            b"wallet test password",
+            &mut rand::rngs::OsRng,
+        )
+        .unwrap();
+        let mut blocks = vec![first];
+        extend_empty_blocks(&mut blocks, 3, 0);
+        for corruption in [
+            "tip_height",
+            "byte_count",
+            "cursor",
+            "item_height",
+            "item_hash",
+        ] {
+            let mut source = CorruptSource {
+                source: SnapshotSource {
+                    wallet: &wallet,
+                    blocks: blocks.clone(),
+                    light: true,
+                    expected_next: 0,
+                    requests: vec![],
+                    fail_at: None,
+                },
+                corruption,
+            };
+            assert!(
+                sync_wallet(&mut source, &wallet, true).await.is_err(),
+                "{corruption}"
+            );
+            assert_eq!(wallet.next_height().unwrap(), 0, "{corruption}");
+        }
+    }
+
+    #[tokio::test]
+    async fn final_canonical_tip_recheck_prevents_scanning_a_retired_snapshot() {
+        struct RetiringSource<'a>(SnapshotSource<'a>);
+
+        impl Control for RetiringSource<'_> {
+            async fn close(&mut self) -> Result<()> {
+                self.0.close().await
+            }
+
+            async fn call(&mut self, line: &str) -> Result<String> {
+                let request = snapshot_request(line);
+                if request.method == "header" && request.params["height"] == 3 {
+                    self.0.blocks.truncate(1);
+                    extend_empty_blocks(&mut self.0.blocks, 3, 1);
+                }
+                self.0.call(line).await
+            }
+        }
+
+        for light in [false, true] {
+            let dir = tempfile::tempdir().unwrap();
+            let first = genesis(&Network::Testnet.params());
+            let wallet = Wallet::create(
+                dir.path().join("wallet.redb"),
+                &SpendingKey::from_bytes([46; 32]),
+                first.hash(),
+                b"wallet test password",
+                &mut rand::rngs::OsRng,
+            )
+            .unwrap();
+            let mut blocks = vec![first];
+            extend_empty_blocks(&mut blocks, 3, 0);
+            let mut source = RetiringSource(SnapshotSource {
+                wallet: &wallet,
+                blocks,
+                light,
+                expected_next: 0,
+                requests: vec![],
+                fail_at: None,
+            });
+            assert!(matches!(sync_wallet(&mut source, &wallet, light).await,
+                Err(Error::Argument(reason)) if reason == "chain changed during wallet snapshot download"));
+            assert_eq!(source.0.requests, vec![0, 1, 2, 3]);
+            assert_eq!(wallet.next_height().unwrap(), 0);
         }
     }
 
@@ -2862,7 +3477,7 @@ mod tests {
         assert_eq!(config.tor.p2p_port, 19011);
         assert_eq!(
             config.tor.settings,
-            p2p::transport::TorSettings {
+            crate::tor::TorSettings {
                 connect_timeout: Duration::from_secs(45),
                 handshake_timeout: Duration::from_secs(75),
                 idle_timeout: Duration::from_secs(1200),

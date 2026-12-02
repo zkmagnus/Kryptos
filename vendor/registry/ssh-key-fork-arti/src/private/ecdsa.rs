@@ -190,7 +190,9 @@ impl EcdsaKeypair {
         match curve {
             #[cfg(feature = "p256")]
             EcdsaCurve::NistP256 => {
-                let private = p256::SecretKey::random(rng);
+                use p256::elliptic_curve::Generate;
+                let private = p256::SecretKey::try_generate_from_rng(&mut CurveRng(rng))
+                    .map_err(|_| Error::Crypto)?;
                 let public = private.public_key();
                 Ok(EcdsaKeypair::NistP256 {
                     private: private.into(),
@@ -199,7 +201,9 @@ impl EcdsaKeypair {
             }
             #[cfg(feature = "p384")]
             EcdsaCurve::NistP384 => {
-                let private = p384::SecretKey::random(rng);
+                use p384::elliptic_curve::Generate;
+                let private = p384::SecretKey::try_generate_from_rng(&mut CurveRng(rng))
+                    .map_err(|_| Error::Crypto)?;
                 let public = private.public_key();
                 Ok(EcdsaKeypair::NistP384 {
                     private: private.into(),
@@ -208,7 +212,9 @@ impl EcdsaKeypair {
             }
             #[cfg(feature = "p521")]
             EcdsaCurve::NistP521 => {
-                let private = p521::SecretKey::random(rng);
+                use p521::elliptic_curve::Generate;
+                let private = p521::SecretKey::try_generate_from_rng(&mut CurveRng(rng))
+                    .map_err(|_| Error::Crypto)?;
                 let public = private.public_key();
                 Ok(EcdsaKeypair::NistP521 {
                     private: private.into(),
@@ -346,3 +352,64 @@ impl From<&EcdsaKeypair> for EcdsaPublicKey {
         }
     }
 }
+
+// Preserve the public rand_core 0.6 API while the maintained RustCrypto curves
+// use rand_core 0.10. All entropy fills are fallible and errors propagate.
+#[cfg(all(
+    feature = "rand_core",
+    any(feature = "p256", feature = "p384", feature = "p521")
+))]
+struct CurveRng<'a, R: ?Sized>(&'a mut R);
+
+#[cfg(all(
+    feature = "rand_core",
+    any(feature = "p256", feature = "p384", feature = "p521")
+))]
+#[derive(Debug)]
+struct CurveRngError;
+
+#[cfg(all(
+    feature = "rand_core",
+    any(feature = "p256", feature = "p384", feature = "p521")
+))]
+impl fmt::Display for CurveRngError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("SSH ECDSA entropy source failed")
+    }
+}
+
+#[cfg(all(
+    feature = "rand_core",
+    any(feature = "p256", feature = "p384", feature = "p521")
+))]
+impl core::error::Error for CurveRngError {}
+
+#[cfg(all(
+    feature = "rand_core",
+    any(feature = "p256", feature = "p384", feature = "p521")
+))]
+impl<R: CryptoRngCore + ?Sized> rand_core_10::TryRng for CurveRng<'_, R> {
+    type Error = CurveRngError;
+
+    fn try_next_u32(&mut self) -> core::result::Result<u32, Self::Error> {
+        let mut bytes = [0; 4];
+        self.try_fill_bytes(&mut bytes)?;
+        Ok(u32::from_le_bytes(bytes))
+    }
+
+    fn try_next_u64(&mut self) -> core::result::Result<u64, Self::Error> {
+        let mut bytes = [0; 8];
+        self.try_fill_bytes(&mut bytes)?;
+        Ok(u64::from_le_bytes(bytes))
+    }
+
+    fn try_fill_bytes(&mut self, bytes: &mut [u8]) -> core::result::Result<(), Self::Error> {
+        self.0.try_fill_bytes(bytes).map_err(|_| CurveRngError)
+    }
+}
+
+#[cfg(all(
+    feature = "rand_core",
+    any(feature = "p256", feature = "p384", feature = "p521")
+))]
+impl<R: CryptoRngCore + ?Sized> rand_core_10::TryCryptoRng for CurveRng<'_, R> {}

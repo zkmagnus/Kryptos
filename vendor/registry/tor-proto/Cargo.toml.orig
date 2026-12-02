@@ -160,7 +160,7 @@ assert_matches = "1.5.0"
 criterion = "0.8.2"
 hex = "0.4"
 hex-literal = "1.1"
-humantime = "2"
+humantime = { package = "kryptos-time-compat", version = "=0.1.0" }
 itertools = "0.15.0"
 regex = { version = "1", default-features = false, features = ["std"] }
 statrs = { version = "0.19.1", default-features = false }

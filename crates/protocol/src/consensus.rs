@@ -87,7 +87,7 @@ pub const MAX_ACTIONS: usize = 16;
 /// # Errors
 /// Returns [`Error::InvalidTransaction`] if `actions` is not a class.
 pub fn proof_len(actions: usize) -> Result<usize> {
-    circuit::proof::proof_len(actions).ok_or(Error::InvalidTransaction(
+    proof_types::proof_len(actions).ok_or(Error::InvalidTransaction(
         "action count is not an allowed class",
     ))
 }

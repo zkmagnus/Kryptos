@@ -7,14 +7,14 @@ rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
+chain-types.workspace = true
 circuit.workspace = true
 crypto.workspace = true
-protocol.workspace = true
+protocol = { workspace = true, features = ["proof-engine"] }
 storage.workspace = true
 blake2b_simd.workspace = true
 thiserror.workspace = true
 rand_core = { workspace = true, features = ["getrandom"] }
-uint.workspace = true
 randomx-bindings.workspace = true
 self_cell.workspace = true
 

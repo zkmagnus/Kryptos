@@ -1,11 +1,11 @@
 //! Block templates and the mining task.
 
+use crate::tor::TorStatus;
 use chain::difficulty::{next_target, Sample};
 use chain::params::ChainParams;
 use chain::pow::{RandomXMining, RandomXPow};
 use chain::target::Target;
 use circuit::proof::ProvingKey;
-use p2p::transport::TorStatus;
 use protocol::address::KryptosAddress;
 use protocol::amount::RawCoin;
 use protocol::block::{empty_header, tx_root, Block, BlockHash, BlockHeader, PowSolution};

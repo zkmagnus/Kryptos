@@ -7,7 +7,8 @@ rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
-circuit.workspace = true
+circuit = { workspace = true, optional = true }
+proof-types.workspace = true
 crypto.workspace = true
 thiserror.workspace = true
 zeroize.workspace = true
@@ -15,7 +16,15 @@ rand_core.workspace = true
 ff.workspace = true
 subtle.workspace = true
 
+[features]
+# Encoding, transaction shape, and signature checks do not need a ZK engine.
+default = []
+proof-engine = ["dep:circuit"]
+
 [dev-dependencies]
+# Exercise proving and verification adapters in unit and integration tests.
+protocol = { path = ".", features = ["proof-engine"] }
+circuit.workspace = true
 halo2_proofs.workspace = true
 rand.workspace = true
 rand_chacha.workspace = true

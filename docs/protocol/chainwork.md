@@ -1,6 +1,11 @@
 # Validated work and fork choice
 
-Kryptos represents cumulative proof of work as `chain::target::ChainWork(U256)`.
+Kryptos represents cumulative proof of work as `chain_types::ChainWork(U256)`.
+The lightweight `chain-types` crate also owns `Target`, `U256`, and their
+arithmetic errors. It depends on neither the PoW engine nor storage. The chain
+crate re-exports these types through `chain::target` and maps arithmetic errors
+to its existing `InvalidTarget` and `ChainWorkOverflow` variants. P2P uses the
+shared types directly, without depending on the chain engine or database.
 All consensus arithmetic uses integers. For a validated nonzero target `t`, a
 block contributes `floor(2^256 / (t + 1))`, evaluated as
 `(!t / (t + 1)) + 1`. The maximum target contributes exactly one; it is handled
@@ -74,8 +79,9 @@ still apply when checkpoint ancestry permits skipping RandomX.
 
 Implementation choices:
 
-- `crates/chain/src/target.rs`: one work type and explicit boundary arithmetic;
-  removes the redundant 512-bit accumulator.
+- `crates/chain-types/src/target.rs`: one work type and explicit boundary
+  arithmetic, compact target encoding, and fixed-width big-endian work bytes.
+- `crates/chain/src/target.rs`: compatibility re-exports of the shared types.
 - `crates/chain/src/validate.rs`: returns the DAA-validated target, checks work
   overflow before transaction verification, and passes the computed index value
   to storage. Exposes header rules for headers-first synchronization.

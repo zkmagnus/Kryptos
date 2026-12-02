@@ -5,12 +5,14 @@ use core::fmt;
 use encoding::{CheckedSum, Decode, Encode, Reader, Writer};
 use subtle::{Choice, ConstantTimeEq};
 use zeroize::Zeroize;
+#[cfg(feature = "rsa")]
+use zeroize::Zeroizing;
 
 #[cfg(feature = "rsa")]
 use {
     rand_core::CryptoRngCore,
+    rsa::sha2::{digest::const_oid::AssociatedOid, Digest},
     rsa::{pkcs1v15, traits::PrivateKeyParts},
-    sha2::{digest::const_oid::AssociatedOid, Digest},
 };
 
 /// RSA private key.
@@ -101,7 +103,7 @@ impl RsaKeypair {
     /// Generate a random RSA keypair of the given size.
     #[cfg(feature = "rsa")]
     pub fn random(rng: &mut impl CryptoRngCore, bit_size: usize) -> Result<Self> {
-        rsa::RsaPrivateKey::new(rng, bit_size)?.try_into()
+        rsa::PrivateKey::new(&mut RsaRng(rng), bit_size)?.try_into()
     }
 }
 
@@ -169,26 +171,26 @@ impl fmt::Debug for RsaKeypair {
 }
 
 #[cfg(feature = "rsa")]
-impl TryFrom<RsaKeypair> for rsa::RsaPrivateKey {
+impl TryFrom<RsaKeypair> for rsa::PrivateKey {
     type Error = Error;
 
-    fn try_from(key: RsaKeypair) -> Result<rsa::RsaPrivateKey> {
-        rsa::RsaPrivateKey::try_from(&key)
+    fn try_from(key: RsaKeypair) -> Result<rsa::PrivateKey> {
+        rsa::PrivateKey::try_from(&key)
     }
 }
 
 #[cfg(feature = "rsa")]
-impl TryFrom<&RsaKeypair> for rsa::RsaPrivateKey {
+impl TryFrom<&RsaKeypair> for rsa::PrivateKey {
     type Error = Error;
 
-    fn try_from(key: &RsaKeypair) -> Result<rsa::RsaPrivateKey> {
-        let ret = rsa::RsaPrivateKey::from_components(
-            rsa::BigUint::try_from(&key.public.n)?,
-            rsa::BigUint::try_from(&key.public.e)?,
-            rsa::BigUint::try_from(&key.private.d)?,
+    fn try_from(key: &RsaKeypair) -> Result<rsa::PrivateKey> {
+        let ret = rsa::PrivateKey::from_components(
+            rsa::BoxedUint::try_from(&key.public.n)?,
+            rsa::BoxedUint::try_from(&key.public.e)?,
+            rsa::BoxedUint::try_from(&key.private.d)?,
             vec![
-                rsa::BigUint::try_from(&key.private.p)?,
-                rsa::BigUint::try_from(&key.private.q)?,
+                rsa::BoxedUint::try_from(&key.private.p)?,
+                rsa::BoxedUint::try_from(&key.private.q)?,
             ],
         )?;
 
@@ -197,19 +199,19 @@ impl TryFrom<&RsaKeypair> for rsa::RsaPrivateKey {
 }
 
 #[cfg(feature = "rsa")]
-impl TryFrom<rsa::RsaPrivateKey> for RsaKeypair {
+impl TryFrom<rsa::PrivateKey> for RsaKeypair {
     type Error = Error;
 
-    fn try_from(key: rsa::RsaPrivateKey) -> Result<RsaKeypair> {
+    fn try_from(key: rsa::PrivateKey) -> Result<RsaKeypair> {
         RsaKeypair::try_from(&key)
     }
 }
 
 #[cfg(feature = "rsa")]
-impl TryFrom<&rsa::RsaPrivateKey> for RsaKeypair {
+impl TryFrom<&rsa::PrivateKey> for RsaKeypair {
     type Error = Error;
 
-    fn try_from(key: &rsa::RsaPrivateKey) -> Result<RsaKeypair> {
+    fn try_from(key: &rsa::PrivateKey) -> Result<RsaKeypair> {
         // Multi-prime keys are not supported
         if key.primes().len() > 2 {
             return Err(Error::Crypto);
@@ -217,13 +219,22 @@ impl TryFrom<&rsa::RsaPrivateKey> for RsaKeypair {
 
         let public = RsaPublicKey::try_from(key.to_public_key())?;
 
-        let p = &key.primes()[0];
-        let q = &key.primes()[1];
-        let iqmp = key.crt_coefficient().ok_or(Error::Crypto)?;
+        // Imported keys may have had their optional precomputation cleared.
+        // Rebuild it locally without changing the caller's private key.
+        let mut precomputed = None;
+        if key.qinv().is_none() {
+            let mut copy = key.clone();
+            copy.precompute()?;
+            precomputed = Some(copy);
+        }
+        let key = precomputed.as_ref().unwrap_or(key);
+        let p = key.primes()[0].as_ref();
+        let q = key.primes()[1].as_ref();
+        let iqmp = Zeroizing::new(key.qinv().ok_or(Error::Crypto)?.retrieve());
 
         let private = RsaPrivateKey {
             d: key.d().try_into()?,
-            iqmp: iqmp.try_into()?,
+            iqmp: Mpint::try_from(&*iqmp)?,
             p: p.try_into()?,
             q: q.try_into()?,
         };
@@ -243,3 +254,46 @@ where
         Ok(pkcs1v15::SigningKey::new(keypair.try_into()?))
     }
 }
+
+// Preserve the SSH crate's rand_core 0.6 API while RSA uses rand_core 0.10.
+// Forward fallible fills so entropy failures cannot silently become signatures.
+#[cfg(feature = "rsa")]
+struct RsaRng<'a, R: ?Sized>(&'a mut R);
+
+#[cfg(feature = "rsa")]
+#[derive(Debug)]
+struct RsaRngError;
+
+#[cfg(feature = "rsa")]
+impl fmt::Display for RsaRngError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("SSH RSA entropy source failed")
+    }
+}
+
+#[cfg(feature = "rsa")]
+impl core::error::Error for RsaRngError {}
+
+#[cfg(feature = "rsa")]
+impl<R: CryptoRngCore + ?Sized> rsa::rand_core::TryRng for RsaRng<'_, R> {
+    type Error = RsaRngError;
+
+    fn try_next_u32(&mut self) -> core::result::Result<u32, Self::Error> {
+        let mut bytes = [0; 4];
+        self.try_fill_bytes(&mut bytes)?;
+        Ok(u32::from_le_bytes(bytes))
+    }
+
+    fn try_next_u64(&mut self) -> core::result::Result<u64, Self::Error> {
+        let mut bytes = [0; 8];
+        self.try_fill_bytes(&mut bytes)?;
+        Ok(u64::from_le_bytes(bytes))
+    }
+
+    fn try_fill_bytes(&mut self, bytes: &mut [u8]) -> core::result::Result<(), Self::Error> {
+        self.0.try_fill_bytes(bytes).map_err(|_| RsaRngError)
+    }
+}
+
+#[cfg(feature = "rsa")]
+impl<R: CryptoRngCore + ?Sized> rsa::rand_core::TryCryptoRng for RsaRng<'_, R> {}

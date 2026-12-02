@@ -29,10 +29,10 @@ use core::iter;
 #[cfg(feature = "rsa")]
 use {
     crate::{private::RsaKeypair, public::RsaPublicKey, HashAlg},
-    sha2::Sha512,
+    rsa::sha2::{Sha256 as RsaSha256, Sha512 as RsaSha512},
 };
 
-#[cfg(any(feature = "ed25519", feature = "rsa", feature = "p256"))]
+#[cfg(any(feature = "ed25519", feature = "p256"))]
 use sha2::Sha256;
 
 #[cfg(any(feature = "dsa", feature = "ed25519", feature = "p256"))]
@@ -432,10 +432,14 @@ impl Verifier<Signature> for public::SkEcdsaSha2NistP256 {
     fn verify(&self, message: &[u8], signature: &Signature) -> signature::Result<()> {
         let (signature_bytes, flags_and_counter) = split_sk_signature(signature)?;
         let signature = p256_signature_from_openssh_bytes(signature_bytes)?;
-        p256::ecdsa::VerifyingKey::from_encoded_point(self.ec_point())?.verify(
+        let verifying_key = p256::ecdsa::VerifyingKey::from_sec1_point(self.ec_point())
+            .map_err(|_| signature::Error::new())?;
+        p256::ecdsa::signature::Verifier::verify(
+            &verifying_key,
             &make_sk_signed_data(self.application(), flags_and_counter, message),
             &signature,
         )
+        .map_err(|_| signature::Error::new())
     }
 }
 
@@ -509,8 +513,11 @@ macro_rules! impl_signature_for_curve {
         #[cfg(feature = $feature)]
         impl Signer<Signature> for EcdsaPrivateKey<$size> {
             fn try_sign(&self, message: &[u8]) -> signature::Result<Signature> {
-                let signing_key = $krate::ecdsa::SigningKey::from_slice(self.as_ref())?;
-                let signature: $krate::ecdsa::Signature = signing_key.try_sign(message)?;
+                let signing_key = $krate::ecdsa::SigningKey::from_slice(self.as_ref())
+                    .map_err(|_| signature::Error::new())?;
+                let signature: $krate::ecdsa::Signature =
+                    $krate::ecdsa::signature::Signer::try_sign(&signing_key, message)
+                        .map_err(|_| signature::Error::new())?;
                 Ok(signature.try_into()?)
             }
         }
@@ -555,7 +562,7 @@ fn p256_signature_from_openssh_bytes(mut signature_bytes: &[u8]) -> Result<p256:
         zero_pad_field_bytes::<p256::FieldBytes>(r),
         zero_pad_field_bytes::<p256::FieldBytes>(s),
     ) {
-        (Some(r), Some(s)) => Ok(p256::ecdsa::Signature::from_scalars(r, s)?),
+        (Some(r), Some(s)) => p256::ecdsa::Signature::from_scalars(r, s).map_err(|_| Error::Crypto),
         _ => Err(Error::Crypto),
     }
 }
@@ -577,7 +584,9 @@ impl TryFrom<&Signature> for p384::ecdsa::Signature {
                     zero_pad_field_bytes::<p384::FieldBytes>(r),
                     zero_pad_field_bytes::<p384::FieldBytes>(s),
                 ) {
-                    (Some(r), Some(s)) => Ok(p384::ecdsa::Signature::from_scalars(r, s)?),
+                    (Some(r), Some(s)) => {
+                        p384::ecdsa::Signature::from_scalars(r, s).map_err(|_| Error::Crypto)
+                    }
                     _ => Err(Error::Crypto),
                 }
             }
@@ -603,7 +612,9 @@ impl TryFrom<&Signature> for p521::ecdsa::Signature {
                     zero_pad_field_bytes::<p521::FieldBytes>(r),
                     zero_pad_field_bytes::<p521::FieldBytes>(s),
                 ) {
-                    (Some(r), Some(s)) => Ok(p521::ecdsa::Signature::from_scalars(r, s)?),
+                    (Some(r), Some(s)) => {
+                        p521::ecdsa::Signature::from_scalars(r, s).map_err(|_| Error::Crypto)
+                    }
                     _ => Err(Error::Crypto),
                 }
             }
@@ -637,21 +648,24 @@ impl Verifier<Signature> for EcdsaPublicKey {
                 EcdsaCurve::NistP256 => {
                     let verifying_key = p256::ecdsa::VerifyingKey::try_from(self)?;
                     let signature = p256::ecdsa::Signature::try_from(signature)?;
-                    verifying_key.verify(message, &signature)
+                    p256::ecdsa::signature::Verifier::verify(&verifying_key, message, &signature)
+                        .map_err(|_| signature::Error::new())
                 }
 
                 #[cfg(feature = "p384")]
                 EcdsaCurve::NistP384 => {
                     let verifying_key = p384::ecdsa::VerifyingKey::try_from(self)?;
                     let signature = p384::ecdsa::Signature::try_from(signature)?;
-                    verifying_key.verify(message, &signature)
+                    p384::ecdsa::signature::Verifier::verify(&verifying_key, message, &signature)
+                        .map_err(|_| signature::Error::new())
                 }
 
                 #[cfg(feature = "p521")]
                 EcdsaCurve::NistP521 => {
                     let verifying_key = p521::ecdsa::VerifyingKey::try_from(self)?;
                     let signature = p521::ecdsa::Signature::try_from(signature)?;
-                    verifying_key.verify(message, &signature)
+                    p521::ecdsa::signature::Verifier::verify(&verifying_key, message, &signature)
+                        .map_err(|_| signature::Error::new())
                 }
 
                 #[cfg(not(all(feature = "p256", feature = "p384", feature = "p521")))]
@@ -665,15 +679,15 @@ impl Verifier<Signature> for EcdsaPublicKey {
 #[cfg(feature = "rsa")]
 impl Signer<Signature> for RsaKeypair {
     fn try_sign(&self, message: &[u8]) -> signature::Result<Signature> {
-        let data = rsa::pkcs1v15::SigningKey::<Sha512>::try_from(self)?
-            .try_sign(message)
-            .map_err(|_| signature::Error::new())?;
+        let key = rsa::pkcs1v15::SigningKey::<RsaSha512>::try_from(self)?;
+        let data =
+            rsa::signature::Signer::try_sign(&key, message).map_err(|_| signature::Error::new())?;
 
         Ok(Signature {
             algorithm: Algorithm::Rsa {
                 hash: Some(HashAlg::Sha512),
             },
-            data: data.to_vec(),
+            data: rsa::signature::SignatureEncoding::to_vec(&data),
         })
     }
 }
@@ -683,15 +697,22 @@ impl Verifier<Signature> for RsaPublicKey {
     fn verify(&self, message: &[u8], signature: &Signature) -> signature::Result<()> {
         match signature.algorithm {
             Algorithm::Rsa { hash: Some(hash) } => {
-                let signature = rsa::pkcs1v15::Signature::try_from(signature.data.as_ref())?;
+                let signature = rsa::pkcs1v15::Signature::try_from(signature.data.as_ref())
+                    .map_err(|_| signature::Error::new())?;
 
                 match hash {
-                    HashAlg::Sha256 => rsa::pkcs1v15::VerifyingKey::<Sha256>::try_from(self)?
-                        .verify(message, &signature)
-                        .map_err(|_| signature::Error::new()),
-                    HashAlg::Sha512 => rsa::pkcs1v15::VerifyingKey::<Sha512>::try_from(self)?
-                        .verify(message, &signature)
-                        .map_err(|_| signature::Error::new()),
+                    HashAlg::Sha256 => rsa::signature::Verifier::verify(
+                        &rsa::pkcs1v15::VerifyingKey::<RsaSha256>::try_from(self)?,
+                        message,
+                        &signature,
+                    )
+                    .map_err(|_| signature::Error::new()),
+                    HashAlg::Sha512 => rsa::signature::Verifier::verify(
+                        &rsa::pkcs1v15::VerifyingKey::<RsaSha512>::try_from(self)?,
+                        message,
+                        &signature,
+                    )
+                    .map_err(|_| signature::Error::new()),
                 }
             }
             _ => Err(signature.algorithm().unsupported_error().into()),

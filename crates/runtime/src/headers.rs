@@ -210,7 +210,10 @@ impl SyncHeaders {
             if checkpoint_height.is_none_or(|height| header.height > height) {
                 chain.pow().check(header)?;
             }
-            work = work.checked_add(target.work()?)?;
+            work = target
+                .work()
+                .and_then(|block_work| work.checked_add(block_work))
+                .map_err(chain::Error::from)?;
             if let Some(checkpoint) = params.checkpoint_at(header.height) {
                 if work != checkpoint.work {
                     return Err(chain::Error::InvalidHeader("conflicts with a checkpoint").into());

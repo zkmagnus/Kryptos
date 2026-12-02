@@ -1,0 +1,288 @@
+{
+  "schema_version": 1,
+  "date": "2026-12-01",
+  "timezone": "Asia/Jakarta",
+  "status": "three_original_public_network_tests_passed_and_both_changed_cleanup_wrappers_rerun_passed",
+  "evidence_reconstruction": true,
+  "raw_log_policy": "Raw logs remain local; this evidence stores hashes and result summaries without relay addresses, onion identities, or descriptors.",
+  "source_snapshots": {
+    "post_original_run_before_cleanup": {
+      "captured_at": "2026-12-01T22:42:22.066268+07:00",
+      "sha256": {
+        "Cargo.toml": "487c833a5d6428eddd642ece42f5d29f3b2268e053ffcbdc1f20118dcff4e8fd",
+        "Cargo.lock": "91c415f337f5ae3d92f33cabe5e03d5d66223a0d52f197868dcb96a6c2239980",
+        ".cargo/config.toml": "99127366851f0e638858689c74a6775f65d315fdf803fbffc2d2e1a9259cc5e4",
+        "crates/runtime/Cargo.toml": "82109f1a1b60af7f25729348b0c2ca657c0b4ff3977233895ae3be408280019b",
+        "crates/runtime/src/tor.rs": "38c4046451108fc8615348eb95d54441256436d6bebea8bb6ab6c222c839f42f",
+        "crates/runtime/src/tor/engine.rs": "e41a7543e89db99f93e69d77d4ca4faaff0aafcf7b72401015b8834ff0ceacc1",
+        "crates/runtime/src/tor/network.rs": "bf01d90b484d2ac67c0151870f3cf74a40a87f63838a3feda7048e045dc3be7c",
+        "crates/runtime/src/tor/session.rs": "522f96dc0b2d455a8c92433b84511a4f37ed9b3836548efabc90317c73ed1f21",
+        "crates/runtime/tests/onion_transport.rs": "ec18cd5e23876d3871d5967e0e8eed33c3eeae751eecfc16a068352b3a01ac05",
+        "crates/runtime/tests/tor_embedded.rs": "8460507432d27287ce34ccaeddc2e8aca40a333cd7e4381799c21c55748eff51",
+        "crates/runtime/tests/rpc_real_tor.rs": "de1d7c71892fbeb3184c62ceb0902a15e3af0962feb1174abe2df09f1820ad0a",
+        "crates/runtime/tests/support/arti_trace.rs": "71d40616884180317e25be8384bc4e8d65896e64a6498b99fe7165deb9632b3f",
+        "crates/runtime/src/tor/engine/bootstrap.rs": "91c9dd2445441b9a83eb9f445cae94af3121f8782c46335d39d613fec41cc78e",
+        "crates/runtime/src/tor/engine/config.rs": "7a13e7cef7b941271c70cac6eb59b76e3e20b91f75fd71e38c56adf88eb5c0da",
+        "crates/runtime/src/tor/engine/onion.rs": "37d405b087fd9902ab50b4452ba8ee90c8721be3b14121f7df8072a72ad704b0",
+        "crates/runtime/src/tor/engine/policy.rs": "48ccf8f15e8d6d2a7990ff4017e9db8e81e713070a1ece776eb9b475a6741b54",
+        "crates/runtime/src/tor/engine/tasks.rs": "7de3a4065aa4380ed0211a92806b84d7bd7134361aadd23efd7cce05ba25dcd5"
+      },
+      "source_mtime": {
+        "Cargo.toml": "2026-12-01T20:38:55.036188+07:00",
+        "Cargo.lock": "2026-12-01T20:37:10.288330+07:00",
+        ".cargo/config.toml": "2026-11-27T21:45:35.503783+07:00",
+        "crates/runtime/Cargo.toml": "2026-12-01T20:36:17.140401+07:00",
+        "crates/runtime/src/tor.rs": "2026-12-01T20:35:05.504497+07:00",
+        "crates/runtime/src/tor/engine.rs": "2026-12-01T20:35:48.408440+07:00",
+        "crates/runtime/src/tor/network.rs": "2026-12-01T22:20:14.506661+07:00",
+        "crates/runtime/src/tor/session.rs": "2026-12-01T10:38:54.724203+07:00",
+        "crates/runtime/tests/onion_transport.rs": "2026-12-01T10:38:53.516198+07:00",
+        "crates/runtime/tests/tor_embedded.rs": "2026-12-01T10:38:53.516198+07:00",
+        "crates/runtime/tests/rpc_real_tor.rs": "2026-12-01T15:21:20.645087+07:00",
+        "crates/runtime/tests/support/arti_trace.rs": "2026-12-01T20:38:55.084188+07:00",
+        "crates/runtime/src/tor/engine/bootstrap.rs": "2026-12-01T22:08:36.083483+07:00",
+        "crates/runtime/src/tor/engine/config.rs": "2026-12-01T20:35:48.480440+07:00",
+        "crates/runtime/src/tor/engine/onion.rs": "2026-12-01T20:35:48.412440+07:00",
+        "crates/runtime/src/tor/engine/policy.rs": "2026-12-01T12:14:35.714235+07:00",
+        "crates/runtime/src/tor/engine/tasks.rs": "2026-12-01T12:14:35.766234+07:00"
+      },
+      "provenance": "Captured after the original public-network commands, before the test cleanup follow-up. The original result files did not record source/binary hashes; this snapshot identifies bytes observed during evidence reconstruction, not an attestation captured at invocation."
+    },
+    "cleanup_runner_pre_invocation": {
+      "sha256": {
+        "Cargo.lock": "91c415f337f5ae3d92f33cabe5e03d5d66223a0d52f197868dcb96a6c2239980",
+        "crates/runtime/tests/onion_transport.rs": "46513f70ef14a980eee63a960d643eb308d892aadb572325ef330f5e98d3374b",
+        "crates/runtime/tests/tor_embedded.rs": "bbbf5b537a9c45229a7ed87cc5925e237264e47d5e06e7f8fc8f10c858608695",
+        "crates/runtime/tests/rpc_real_tor.rs": "de1d7c71892fbeb3184c62ceb0902a15e3af0962feb1174abe2df09f1820ad0a",
+        "crates/runtime/src/tor/engine.rs": "e41a7543e89db99f93e69d77d4ca4faaff0aafcf7b72401015b8834ff0ceacc1",
+        "crates/runtime/src/tor/engine/bootstrap.rs": "91c9dd2445441b9a83eb9f445cae94af3121f8782c46335d39d613fec41cc78e",
+        "crates/runtime/src/tor/network.rs": "bf01d90b484d2ac67c0151870f3cf74a40a87f63838a3feda7048e045dc3be7c"
+      },
+      "source_manifest": "/tmp/kryptos-tor-cleanup-4tmwx8lj/source-hashes.json",
+      "source_manifest_sha256": "6148955937bda722348144d0f4b7603a96cae6db156e52400f82991fb75096b0",
+      "provenance": "Written by the validation runner before invoking the first command. Source hashes were checked again against current files during evidence collection. Exact source-capture time and binary hashes were not recorded."
+    }
+  },
+  "original_runs": [
+    {
+      "target": "onion_transport",
+      "test": "two_embedded_services_exchange_framed_messages",
+      "coverage": "Two independent embedded services exchanged framed, TLS-secured Ping(42)/Pong(42) over public Tor.",
+      "command": [
+        "cargo",
+        "test",
+        "-p",
+        "runtime",
+        "--test",
+        "onion_transport",
+        "--locked",
+        "--offline",
+        "--",
+        "--ignored",
+        "--nocapture",
+        "--test-threads=1"
+      ],
+      "exit_code": 0,
+      "elapsed_seconds": 331.476,
+      "log": "/tmp/kryptos-public-tor-hukyicz1/onion_transport.log",
+      "original_result_file": "/tmp/kryptos-public-tor-hukyicz1/onion_transport-result.json",
+      "original_result_sha256": "70a975880289bade0b444b03b32a9b87ed178652174167dd98d8de5d16bc2c51",
+      "log_sha256": "0b8fcd8748776add239f627b443b5f2994789971c2ecde60835e7978c90c4296",
+      "log_bytes": 28455,
+      "test_result": {
+        "passed": 1,
+        "failed": 0,
+        "ignored": 0,
+        "measured": 0,
+        "filtered_out": 0,
+        "test_elapsed_seconds": 328.02
+      },
+      "state_flush_error_count": 2,
+      "caveat": "Two circuit-manager state flush errors occurred during teardown after the successful Ping/Pong marker. Exit 0 is an application-exchange pass, not a clean persistent-state shutdown result."
+    },
+    {
+      "target": "tor_embedded",
+      "test": "two_embedded_nodes_connect_using_addnode_over_real_tor",
+      "coverage": "Two embedded nodes reached ready application peers through an addnode onion endpoint; the nonignored mining fixture was filtered out.",
+      "command": [
+        "cargo",
+        "test",
+        "-p",
+        "runtime",
+        "--test",
+        "tor_embedded",
+        "--locked",
+        "--offline",
+        "--",
+        "--ignored",
+        "--nocapture",
+        "--test-threads=1"
+      ],
+      "exit_code": 0,
+      "elapsed_seconds": 44.04,
+      "log": "/tmp/kryptos-public-tor-hukyicz1/tor_embedded.log",
+      "original_result_file": "/tmp/kryptos-public-tor-hukyicz1/tor_embedded-result.json",
+      "original_result_sha256": "fdc9ecd7907dfa60c74eafd573bf6500c2a9a5d756936b9e00fc4de57edca204",
+      "log_sha256": "69126a46f393e7864b379d0668c70bfdde7770c2df840c88e5dd166e107d4763",
+      "log_bytes": 26486,
+      "test_result": {
+        "passed": 1,
+        "failed": 0,
+        "ignored": 0,
+        "measured": 0,
+        "filtered_out": 1,
+        "test_elapsed_seconds": 41.98
+      },
+      "state_flush_error_count": 0
+    },
+    {
+      "target": "rpc_real_tor",
+      "test": "real_tor_rpc_reads_reconnect_after_idle_and_reopen_cleanly",
+      "coverage": "API v1 status/header/compact_range; genesis wallet full/light sync; explicit close/reopen; reconnect after 35 seconds of idleness; a fresh authenticated session.",
+      "command": [
+        "cargo",
+        "test",
+        "-p",
+        "runtime",
+        "--test",
+        "rpc_real_tor",
+        "--locked",
+        "--offline",
+        "--",
+        "--ignored",
+        "--nocapture",
+        "--test-threads=1"
+      ],
+      "exit_code": 0,
+      "elapsed_seconds": 98.4,
+      "log": "/tmp/kryptos-public-tor-hukyicz1/rpc_real_tor.log",
+      "original_result_file": "/tmp/kryptos-public-tor-hukyicz1/rpc_real_tor-result.json",
+      "original_result_sha256": "185e8c5f0f4f93d327869205b4e3d60bb3757112a463841a27eb36791722b492",
+      "log_sha256": "d90c07464b2c02e98dfbd0115f693ad61d7b4cd1876803a582c19e0172c20311",
+      "log_bytes": 16455,
+      "test_result": {
+        "passed": 1,
+        "failed": 0,
+        "ignored": 0,
+        "measured": 0,
+        "filtered_out": 0,
+        "test_elapsed_seconds": 96.43
+      },
+      "state_flush_error_count": 0
+    }
+  ],
+  "limitations": [
+    "The original commands are recovered from existing result JSONs and matching logs; this evidence collection did not rerun them.",
+    "The original run metadata does not record wall-clock start/end times, compiler version, host details, or source/binary digests at invocation.",
+    "Single successful runs establish the tested behavior only; they do not establish backend equivalence, reliability, anonymity, performance improvement, or release readiness."
+  ],
+  "follow_up_date": "2026-12-02",
+  "cleanup_follow_up": {
+    "date": "2026-12-02",
+    "timezone": "Asia/Jakarta",
+    "change": "The two public tests that used tokio::test now create their Tokio runtime in synchronous test wrappers after creating temporary directories. Runtime Drop therefore completes before the directories are removed on return or panic unwind; application assertions and worker counts are preserved.",
+    "source_snapshot": "cleanup_runner_pre_invocation",
+    "runs": [
+      {
+        "name": "unit",
+        "command": [
+          "cargo",
+          "test",
+          "-p",
+          "runtime",
+          "--lib",
+          "tor::",
+          "--test",
+          "onion_transport",
+          "--test",
+          "tor_embedded",
+          "--test",
+          "rpc_real_tor",
+          "--locked",
+          "--offline"
+        ],
+        "started_at_utc": "2026-12-01T23:00:16.385612+00:00",
+        "exit_code": 0,
+        "elapsed_seconds": 1.97,
+        "log": "/tmp/kryptos-tor-cleanup-4tmwx8lj/unit.log",
+        "log_sha256": "3abc6382d23ba133d9b5ad195e24be176ccc2849e01db9706ba06ce93514db7f",
+        "state_flush_errors": 0,
+        "test_summaries": [
+          "test result: ok. 56 passed; 0 failed; 0 ignored; 0 measured; 196 filtered out; finished in 0.06s",
+          "test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.00s",
+          "test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.00s",
+          "test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 2 filtered out; finished in 0.00s"
+        ],
+        "original_result_file": "/tmp/kryptos-tor-cleanup-4tmwx8lj/unit-result.json",
+        "original_result_sha256": "8d1b7554797fb52127d2df46046f83896de1d2bf585a166ba2377f2a83cc995e",
+        "log_bytes": 6239,
+        "coverage": "56 filtered runtime Tor unit tests passed, including the four terminal-before-first-ready regressions. The three selected public integration binaries compiled but ran no tests because tor:: did not match their names; these zero-test summaries are not public-network passes."
+      },
+      {
+        "name": "onion_transport",
+        "command": [
+          "cargo",
+          "test",
+          "-p",
+          "runtime",
+          "--test",
+          "onion_transport",
+          "--locked",
+          "--offline",
+          "--",
+          "--ignored",
+          "--nocapture",
+          "--test-threads=1"
+        ],
+        "started_at_utc": "2026-12-01T23:00:18.355508+00:00",
+        "exit_code": 0,
+        "elapsed_seconds": 176.231,
+        "log": "/tmp/kryptos-tor-cleanup-4tmwx8lj/onion_transport.log",
+        "log_sha256": "a5df7e588db2d72dd6f3b96ea25ca3f5f7943b2892c5dc440af417454eb7e76a",
+        "state_flush_errors": 0,
+        "test_summaries": [
+          "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 175.69s"
+        ],
+        "original_result_file": "/tmp/kryptos-tor-cleanup-4tmwx8lj/onion_transport-result.json",
+        "original_result_sha256": "4231015d5c979cc38397477b182f4883e554e9b28705e37dfb8d086a4ebf1376",
+        "log_bytes": 28331,
+        "coverage": "The changed synchronous onion_transport wrapper repeated the secured framed Ping/Pong exchange over public Tor; no state-flush-error marker appeared."
+      },
+      {
+        "name": "tor_embedded",
+        "command": [
+          "cargo",
+          "test",
+          "-p",
+          "runtime",
+          "--test",
+          "tor_embedded",
+          "--locked",
+          "--offline",
+          "--",
+          "--ignored",
+          "--nocapture",
+          "--test-threads=1"
+        ],
+        "started_at_utc": "2026-12-01T23:03:14.586849+00:00",
+        "exit_code": 0,
+        "elapsed_seconds": 467.891,
+        "log": "/tmp/kryptos-tor-cleanup-4tmwx8lj/tor_embedded.log",
+        "log_sha256": "c31889a8e3f1e4f37b5db8c139848f0f63f24deba889c12d20d16af0eba7e0d7",
+        "state_flush_errors": 0,
+        "test_summaries": [
+          "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 467.35s"
+        ],
+        "original_result_file": "/tmp/kryptos-tor-cleanup-4tmwx8lj/tor_embedded-result.json",
+        "original_result_sha256": "6084010a6ffa04a3c72f5e010d885ea8ad85a49ab5e93944e8ca526d788cedeb",
+        "log_bytes": 43491,
+        "coverage": "The changed synchronous tor_embedded wrapper repeated the two-node addnode application handshake over public Tor. The separate mining test was filtered out; no state-flush-error marker appeared."
+      }
+    ],
+    "limits": [
+      "Only onion_transport and tor_embedded wrappers changed. rpc_real_tor already used this directory/runtime ownership order and retains its original successful run; no RPC rerun is claimed.",
+      "Zero state-flush-error log markers means none were observed in this run; it is not a persistent-state contents or crash-recovery audit."
+    ],
+    "status": "56_tor_unit_tests_and_both_changed_public_network_wrappers_passed_without_observed_state_flush_errors"
+  }
+}

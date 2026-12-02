@@ -5,9 +5,11 @@ The P2P destination type is exclusively `NetAddr::TorV3`; there is no direct-IP,
 DNS or alternative transport fallback. Full vanguards remain enabled. None of
 the following options shortens paths or enables a non-anonymous service.
 
-The settings live in `p2p::transport::TorSettings`, are available through
+The settings live in `runtime::tor::TorSettings`, are available through
 `runtime::tor::TorConfig::settings`, and have fixed defaults shared by all nodes.
-Durations supplied through the CLI are seconds.
+The runtime applies them in `crates/runtime/src/tor/network.rs`; P2P framing
+receives the application deadlines without owning the Tor engine. Durations
+supplied through the CLI are seconds.
 
 | CLI option | Default | Behavior |
 | --- | ---: | --- |
@@ -34,7 +36,8 @@ ineligible for new streams; long-lived duplex connections retain their circuit.
 
 P2P first requires an onion-key-authenticated TLS 1.3 session using
 X25519 and ALPN `kryptos-p2p/1`, with no plaintext fallback. Eight simultaneous inbound TLS handshakes are allowed per network
-instance. RPC uses its existing separate protocol. See
+instance. RPC uses separate token-authenticated control framing and accepts
+version 1 `api <JSON>` node operations only. See
 [TLS sessions over Tor](tls-over-tor.md).
 
 After TLS, protocol version 1 completes the application handshake on receipt of a valid
@@ -67,7 +70,9 @@ source and compiled: `stream_timeouts().connect_timeout(...)`,
 The existing service launcher uses `launch_onion_service` and obtains its identity
 from `RunningOnionService::onion_address`.
 
-Arti's preemptive-circuit configuration predicts exit ports; the integration has
+Arti's preemptive-circuit configuration predicts exit ports. The runtime sets
+`preemptive_circuits.disable_at_threshold = 0` to disable speculative exit/DNS
+circuits; the independent onion circuit pools remain active. The integration has
 no verified public API for prewarming a circuit to a particular onion peer.
 No such API is invented here. Pool maintenance runs in the background and
 refills a slot after a failed or closed connection with configured backoff. It
@@ -75,7 +80,8 @@ does not predict failure or establish a replacement before a live connection
 dies: doing so would temporarily require another rendezvous, and the current
 Arti integration exposes no targeted onion prewarming API. The vendored
 onion-service configuration has no implemented single-onion option. Guard/vanguard selection and directory sources
-retain Arti's defaults except for full vanguards and the settings listed above.
+retain Arti's defaults except for full vanguards, the disabled exit/DNS prebuild,
+and the settings listed above.
 
 Tests use explicit memory streams and confirm deadline separation, retry bounds,
 handshake behavior and CLI parsing. They do not establish live Tor latency or

@@ -1,7 +1,7 @@
 {
-  "catalog_version": 2,
+  "catalog_version": 3,
   "project": "Kryptos",
-  "description": "Catalog of legacy text control commands and version 1 structured node calls. This catalog is documentation, not a server response.",
+  "description": "Catalog of authentication and version 1 structured node calls. All node operations require the api prefix. This catalog is documentation, not a server response.",
   "verification": {
     "review_date": "2026-11-26",
     "method": "static source inspection",
@@ -9,16 +9,15 @@
     "live_api_data": null,
     "examples_are": "illustrative templates, not observed responses",
     "working_tree_note": "Reflects the working tree at the time of review, including pre-existing local changes.",
-    "implementation_update_date": "2026-11-27",
-    "implementation_update_method": "Source inspection of versioned node API, typed Rust client, and separate local wallet service; live chain state is not claimed.",
-    "initial_review_scope": "The November 26 review and CLI-help observation concern the original text interface."
+    "implementation_update_date": "2026-12-01",
+    "implementation_update_method": "Source inspection of versioned node API, typed Rust client, local wallet service, and CLI/wallet consumers; legacy text operation parsing and replies removed on December 1, 2026. Live chain state is not claimed.",
+    "initial_review_scope": "Historical November 26 review and CLI-help observation concerned the original text interface, which is no longer accepted."
   },
   "transport": {
-    "protocol": "authenticated line-oriented UTF-8 text",
+    "protocol": "authenticated line-oriented UTF-8 carrying versioned JSON operation requests",
     "request_terminator": "\n",
     "response_terminator": "\n",
     "success_prefix": "ok",
-    "error_prefix": "err ",
     "http": false,
     "rest": false,
     "json_rpc": false,
@@ -44,7 +43,9 @@
     ],
     "structured_request_prefix": "api ",
     "structured_response_prefix": "ok ",
-    "structured_payload": "Versioned JSON envelope inside the existing line-oriented control stream; not JSON-RPC 2.0."
+    "structured_payload": "Versioned JSON envelope inside the existing line-oriented control stream; not JSON-RPC 2.0.",
+    "authentication_error_prefix": "err ",
+    "operation_error_framing": "ok followed by a JSON ApiReply containing error; operation errors are not raw err text."
   },
   "authentication": {
     "request_template": "auth <token>\n",
@@ -82,7 +83,7 @@
       }
     ]
   },
-  "external_command_count_excluding_auth": 10,
+  "external_command_count_excluding_auth": 1,
   "commands": [
     {
       "name": "auth",
@@ -101,234 +102,6 @@
       "error_templates": [
         "err unauthorized"
       ],
-      "source": {
-        "file": "crates/runtime/src/rpc.rs"
-      }
-    },
-    {
-      "name": "status",
-      "kind": "read",
-      "request_template": "status",
-      "arguments": [],
-      "success_templates": [
-        "ok height=<height> hash=<hash> peers=<peers> mempool=<mempool> mined=<mined> in_chain=<in_chain> syncing=<syncing>"
-      ],
-      "response_data": "Key=value fields are described in status_fields.",
-      "automatic_transport_retry_in_rust_client": true,
-      "source": {
-        "file": "crates/runtime/src/rpc.rs"
-      }
-    },
-    {
-      "name": "block",
-      "kind": "read",
-      "request_template": "block <height>",
-      "arguments": [
-        {
-          "name": "height",
-          "type": "u32",
-          "minimum": 0,
-          "maximum": 4294967295
-        }
-      ],
-      "success_templates": [
-        "ok <block_hex>"
-      ],
-      "response_data": "Lowercase hex of the canonical Block encoded using protocol::bytes::Encodable.",
-      "error_templates": [
-        "err not found",
-        "err invalid argument: height"
-      ],
-      "automatic_transport_retry_in_rust_client": true,
-      "source": {
-        "file": "crates/runtime/src/rpc.rs"
-      }
-    },
-    {
-      "name": "compact",
-      "kind": "read",
-      "request_template": "compact <height>",
-      "arguments": [
-        {
-          "name": "height",
-          "type": "u32",
-          "minimum": 0,
-          "maximum": 4294967295
-        }
-      ],
-      "success_templates": [
-        "ok <compact_block_hex>"
-      ],
-      "response_data": "Lowercase hex of the CompactBlock at the specified canonical height.",
-      "error_templates": [
-        "err not found",
-        "err invalid argument: height"
-      ],
-      "automatic_transport_retry_in_rust_client": true,
-      "source": {
-        "file": "crates/runtime/src/rpc.rs"
-      }
-    },
-    {
-      "name": "hash",
-      "kind": "read",
-      "request_template": "hash <height>",
-      "arguments": [
-        {
-          "name": "height",
-          "type": "u32",
-          "minimum": 0,
-          "maximum": 4294967295
-        }
-      ],
-      "success_templates": [
-        "ok <block_hash_hex>"
-      ],
-      "response_data": "Canonical block hash, 32 bytes represented as 64 lowercase hex characters.",
-      "error_templates": [
-        "err not found",
-        "err invalid argument: height"
-      ],
-      "automatic_transport_retry_in_rust_client": true,
-      "source": {
-        "file": "crates/runtime/src/rpc.rs"
-      }
-    },
-    {
-      "name": "scancheckpoint",
-      "kind": "read",
-      "request_template": "scancheckpoint <height>",
-      "arguments": [
-        {
-          "name": "height",
-          "type": "u32",
-          "minimum": 0,
-          "maximum": 4294967295
-        }
-      ],
-      "success_templates": [
-        "ok <header_and_commitment_frontier_hex>"
-      ],
-      "response_data": "Hex of BlockHeader.to_vec() followed by CommitmentTree.to_vec(), with no additional delimiter between them.",
-      "availability": "The canonical header and retained commitment frontier must be available. The height, header hash, and commitment root are checked.",
-      "error_templates": [
-        "err not found",
-        "err invalid argument: height"
-      ],
-      "automatic_transport_retry_in_rust_client": true,
-      "source": {
-        "file": "crates/runtime/src/rpc.rs"
-      }
-    },
-    {
-      "name": "coinbase",
-      "kind": "read",
-      "request_template": "coinbase <height>",
-      "arguments": [
-        {
-          "name": "height",
-          "type": "u32",
-          "minimum": 0,
-          "maximum": 4294967295
-        }
-      ],
-      "success_templates": [
-        "ok <coinbase_transaction_hex>"
-      ],
-      "response_data": "Lowercase hex of the first transaction in the canonical block at the specified height; it does not return the subsidy amount as text.",
-      "error_templates": [
-        "err not found",
-        "err invalid argument: height"
-      ],
-      "automatic_transport_retry_in_rust_client": true,
-      "source": {
-        "file": "crates/runtime/src/rpc.rs"
-      }
-    },
-    {
-      "name": "submit",
-      "kind": "write",
-      "request_template": "submit <transaction_hex>",
-      "arguments": [
-        {
-          "name": "transaction_hex",
-          "type": "hex-encoded canonical serialized Transaction",
-          "constraints": "Must pass hexadecimal decoding and Transaction::from_slice."
-        }
-      ],
-      "success_templates": [
-        "ok <transaction_id_hex>"
-      ],
-      "response_data": "Transaction ID, 32 bytes represented as 64 lowercase hex characters. Success indicates that the transaction is in the mempool after the request is handled.",
-      "error_templates": [
-        "err transaction not accepted",
-        "err invalid hexadecimal",
-        "err <protocol decoding error>"
-      ],
-      "automatic_transport_retry_in_rust_client": false,
-      "transport_failure_behavior": "The outcome may be unknown; check txstatus using the locally computed txid before resubmitting the same transaction bytes.",
-      "source": {
-        "file": "crates/runtime/src/rpc.rs"
-      }
-    },
-    {
-      "name": "txstatus",
-      "kind": "read",
-      "request_template": "txstatus <transaction_id_hex>",
-      "arguments": [
-        {
-          "name": "transaction_id_hex",
-          "type": "hex",
-          "decoded_bytes": 32,
-          "hex_characters": 64
-        }
-      ],
-      "success_templates": [
-        "ok unknown",
-        "ok pooled",
-        "ok confirmed <height> <index>"
-      ],
-      "response_data": {
-        "unknown": "Not found in either the mempool or the canonical chain index.",
-        "pooled": "Present in the mempool.",
-        "confirmed": {
-          "height": "u32 canonical block height",
-          "index": "u32 transaction position within that block"
-        }
-      },
-      "error_templates": [
-        "err invalid argument: transaction id",
-        "err invalid hexadecimal"
-      ],
-      "automatic_transport_retry_in_rust_client": true,
-      "source": {
-        "file": "crates/runtime/src/rpc.rs"
-      }
-    },
-    {
-      "name": "spent",
-      "kind": "read",
-      "request_template": "spent <nullifier_hex>",
-      "arguments": [
-        {
-          "name": "nullifier_hex",
-          "type": "hex",
-          "decoded_bytes": 32,
-          "hex_characters": 64,
-          "constraints": "Canonical Pallas base field encoding."
-        }
-      ],
-      "success_templates": [
-        "ok true",
-        "ok false"
-      ],
-      "response_data": "Whether the nullifier is present in the chain store; this does not check mempool transactions.",
-      "error_templates": [
-        "err invalid argument: nullifier",
-        "err invalid hexadecimal",
-        "err bytes are not a canonical Pallas base field element"
-      ],
-      "automatic_transport_retry_in_rust_client": true,
       "source": {
         "file": "crates/runtime/src/rpc.rs"
       }
@@ -383,10 +156,10 @@
       "meaning": "Number of retained mined records that still match the canonical chain at their respective heights."
     },
     "syncing": {
-      "type": "boolean text",
+      "type": "Boolean JSON value",
       "values": [
-        "true",
-        "false"
+        true,
+        false
       ],
       "meaning": "Result of the node synchronization status check."
     },
@@ -472,19 +245,29 @@
         "file": "crates/protocol/src/compact.rs"
       },
       {
-        "file": "crates/runtime/src/rpc.rs"
+        "file": "crates/runtime/src/rpc/api.rs"
       }
     ]
   },
   "parser_behavior": {
-    "case_sensitive_commands": true,
-    "argument_separator": "whitespace",
-    "extra_arguments": "Rejected; every legacy command requires exactly its documented arity.",
-    "unknown_command_response_template": "err invalid argument: unknown command",
-    "source": {
-      "file": "crates/runtime/src/rpc.rs"
+    "operation_request_prefix": "api ",
+    "case_sensitive_methods": true,
+    "structured_parameters": "Unknown envelope/parameter fields and incorrect types are rejected. Method names are case-sensitive.",
+    "non_api_operation_response": {
+      "version": 1,
+      "id": 0,
+      "error": {
+        "code": "invalid_request",
+        "message": "requests must use the api prefix",
+        "retryable": false
+      }
     },
-    "structured_parameters": "Unknown envelope/parameter fields and incorrect types are rejected. Method names are case-sensitive."
+    "non_api_operation_queue_admission": false,
+    "non_api_inputs": "Bare JSON, removed text operation commands, and other text are rejected after authentication. Before authentication they receive err unauthorized.",
+    "source": {
+      "file": "crates/runtime/src/rpc.rs",
+      "symbol": "answer"
+    }
   },
   "shielded_data": {
     "public_api_exposes_recipient_addresses": false,
@@ -501,28 +284,20 @@
       "response_template": "ok\n"
     },
     {
-      "label": "Illustrative status template, not measured node state",
-      "request": "status\n",
-      "response_template": "ok height=<height> hash=<64-hex> peers=<count> mempool=<count> mined=<count> in_chain=<count> syncing=<true-or-false>\n"
+      "label": "Illustrative structured status, not measured node state",
+      "request": "api {\"version\":1,\"id\":1,\"method\":\"status\",\"params\":{}}\n",
+      "response_template": "ok {\"version\":1,\"id\":1,\"result\":{\"height\":1,\"hash\":\"0000000000000000000000000000000000000000000000000000000000000000\",\"peers\":2,\"mempool\":3,\"mined\":5,\"in_chain\":4,\"syncing\":false}}\n"
     },
     {
-      "label": "Illustrative transaction-status template, not a real transaction",
-      "request": "txstatus <64-hex-txid>\n",
-      "possible_response_templates": [
-        "ok unknown\n",
-        "ok pooled\n",
-        "ok confirmed <height> <index>\n"
-      ]
+      "label": "Illustrative unknown transaction status, not a real transaction",
+      "request": "api {\"version\":1,\"id\":2,\"method\":\"transaction_status\",\"params\":{\"txid\":\"0000000000000000000000000000000000000000000000000000000000000000\"}}\n",
+      "response_template": "ok {\"version\":1,\"id\":2,\"result\":{\"txid\":\"0000000000000000000000000000000000000000000000000000000000000000\",\"status\":\"unknown\",\"block_hash\":null,\"height\":null,\"index\":null,\"confirmations\":0}}\n"
+    },
+    {
+      "label": "Bare JSON is rejected after authentication; illustrative framing only",
+      "request": "{\"version\":1,\"id\":1,\"method\":\"status\",\"params\":{}}\n",
+      "response_template": "ok {\"version\":1,\"id\":0,\"error\":{\"code\":\"invalid_request\",\"message\":\"requests must use the api prefix\",\"retryable\":false}}\n"
     }
-  ],
-  "legacy_command_count_excluding_auth": 9,
-  "internal_requests_not_exposed_as_legacy_commands": [
-    "Metrics",
-    "MiningReadiness",
-    "BlockByHash",
-    "Peers",
-    "Stop",
-    "SubmitBlock"
   ],
   "internal_requests_not_exposed_by_structured_api": [
     "Peers",
@@ -602,11 +377,35 @@
         "automatic_transport_retry_in_rust_client": true
       },
       {
+        "name": "scan_checkpoint",
+        "kind": "read",
+        "parameters_schema": "api-v1.schema.json#/$defs/HeightParams",
+        "result_schema": "api-v1.schema.json#/$defs/ScanCheckpointResult",
+        "description": "Canonical header and retained commitment-tree frontier with a decimal leaf count, without loading a block body; absent heights return not_found and unavailable retained header/frontier data returns data_unavailable.",
+        "automatic_transport_retry_in_rust_client": true
+      },
+      {
         "name": "transaction",
         "kind": "read",
         "parameters_schema": "api-v1.schema.json#/$defs/TransactionParams",
         "result_schema": "api-v1.schema.json#/$defs/TransactionResult",
         "description": "Pooled or confirmed transaction with raw fee and canonical confirmation context; unknown returns not_found.",
+        "automatic_transport_retry_in_rust_client": true
+      },
+      {
+        "name": "transaction_status",
+        "kind": "read",
+        "parameters_schema": "api-v1.schema.json#/$defs/TransactionParams",
+        "result_schema": "api-v1.schema.json#/$defs/TransactionStatusResult",
+        "description": "Unknown, pooled, or confirmed state using the mempool and canonical location index; does not load transaction bytes and remains available for indexed pruned transactions. Unknown is a successful result.",
+        "automatic_transport_retry_in_rust_client": true
+      },
+      {
+        "name": "spent",
+        "kind": "read",
+        "parameters_schema": "api-v1.schema.json#/$defs/NullifierParams",
+        "result_schema": "api-v1.schema.json#/$defs/SpentResult",
+        "description": "Canonical Pallas nullifier normalized to lowercase and its spent state on the canonical chain; pending mempool spends are excluded.",
         "automatic_transport_retry_in_rust_client": true
       },
       {
@@ -636,7 +435,7 @@
     ],
     "integer_encoding": {
       "heights_and_bounded_counts": "JSON integers",
-      "raw_amounts_fees_timestamps_and_u64_telemetry_counters": "Canonical decimal strings. Never round through floating-point coin values."
+      "raw_amounts_fees_timestamps_and_u64_telemetry_counters": "Canonical decimal strings, including scan_checkpoint.tree_size. Never round through floating-point coin values."
     },
     "errors": {
       "shape": {
@@ -667,7 +466,7 @@
         "invalid_proof",
         "invalid_signature"
       ],
-      "unknown_submit_outcome": "A timed-out or disconnected submit may have been accepted. Do not automatically replay it; reconcile by txid and resubmit exact recorded bytes only when appropriate."
+      "unknown_submit_outcome": "A timed-out or disconnected submit may have been accepted. Do not automatically replay it; reconcile by txid using transaction_status (which also works for indexed pruned transactions) and resubmit exact recorded bytes only when appropriate."
     },
     "range_consistency": {
       "tip_hash": "Must equal the current canonical best tip; chain_changed otherwise.",
@@ -690,7 +489,25 @@
         "file": "crates/runtime/src/node.rs",
         "symbol": "Node::on_api"
       }
-    ]
+    ],
+    "removed_text_command_migration": {
+      "removed_on": "2026-12-01",
+      "mapping": {
+        "status": "status",
+        "block": "block",
+        "compact": "compact_range, respecting tip_hash and continuation",
+        "hash": "header.hash",
+        "scancheckpoint": "scan_checkpoint",
+        "coinbase": "Decode block.hex and read its first transaction.",
+        "txstatus": "transaction_status",
+        "spent": "spent",
+        "submit": "submit"
+      },
+      "state": "The nine original text operation commands are rejected. All node operations require api-prefixed version 1 JSON. Authentication and command-line options are preserved.",
+      "status_output": "CLI status text is formatted locally from the structured result, preserving the existing printed status fields.",
+      "light_scan": "Use compact_range pages with the captured canonical tip_hash and next_start continuation. Reject chain changes or inconsistent range data before scanning.",
+      "checkpoint_unavailable": "During wallet bootstrap, not_found or data_unavailable from scan_checkpoint triggers replay from genesis through version 1 when the required blocks are retained; other errors are reported."
+    }
   },
   "local_wallet_api": {
     "guide": "wallet-api.md",

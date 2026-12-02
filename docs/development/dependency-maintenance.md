@@ -5,6 +5,23 @@ warnings in `Cargo.lock`. It does not change transaction encodings, consensus,
 cryptographic algorithms, RandomX parameters, or the vendored RandomX C++ source.
 No advisory is ignored and the CI audit still denies warnings.
 
+For the pre-remediation lockfile's fresh result, see the
+[December 1, 2026 audit and remediation assessment](../reports/dependency-audit-2026-12-01.md).
+The historical runs below are retained with their original scope and dates.
+
+The [SQLite/RSA follow-up](../reports/sqlite-rsa-remediation-2026-12-01.md)
+completes the Arti/SSH compatibility migration to RSA 0.10.0, rusqlite 0.41.1,
+and libsqlite3-sys 0.39.1. The current `tor-dirmgr` `static` selection builds the
+fixed SQLite 3.54.1 source. The [final maintenance follow-up](../reports/dependency-maintenance-2026-12-01.md)
+then resolves crypto-bigint 0.5.5 and all four maintenance warnings. Its fresh
+strict audit passes with zero findings and no ignores; public release readiness
+remains unclaimed. Historical blockers below describe their dated lockfiles.
+
+The [first security remediation stage](../reports/dependency-remediation-2026-12-01.md)
+updates Dalek and URL with their official sources, lockfile checksums, and
+inventory. It records the remaining upstream Arti blockers and the post-update
+audit; the original audit above is the pre-remediation baseline.
+
 ## Source layout
 
 Normal Cargo builds and routine CI use the checked-in `vendor/registry/`
@@ -41,6 +58,83 @@ change. The setup-dependency unit tests cover checksum failures, unsafe archive
 paths, duplicate entries, idempotency and read-only checks. Future published base
 snapshots can include these same packages; existing matching identities are not
 downloaded again.
+
+### Reviewed registry security replacements
+
+`patches/security-dependency-updates.json` pins the exact before/after archive
+checksums and Cargo checksum-manifest hashes for the Dalek, URL, and required
+`form_urlencoded` updates, plus RSA, rusqlite, libsqlite3-sys, and PKCS#1.
+Maintenance setup verifies every existing source file,
+downloads and authenticates all replacement archives before installation, and
+replaces only those known package identities. An unknown local edit, extra file,
+symlink, or checksum change stops the update. `--check` is offline and read-only,
+and accepts only the installed fixed versions. The base `DEPENDENCY_REV`, Halo2
+overlay, and both RandomX packages are retained.
+
+The root `vendor/registry/` already contains the replacements. This manifest is
+also needed when preparing the separate pinned maintenance snapshot used by the
+Halo2 comparison CI job; it does not make normal builds access the network.
+
+### Arti SQLite/RSA compatibility overlay
+
+`patches/arti-sqlite-rsa-compat.{patch,json}` pins the reviewed changes to
+`tor-dirmgr 0.48.0`, `tor-llcrypto 0.48.0`, `tor-key-forge 0.48.0`, and
+`ssh-key-fork-arti 0.6.7`. These are application integration patches, not new
+upstream Arti releases. The metadata authenticates the full before/after source
+state and the new SQLite regression fixtures. RSA's integer, RNG, digest and
+signature APIs are adapted while retaining Tor/SSH encodings and blinding.
+
+`patches/arti-sqlite-rsa-dependencies.json` pins five additional official source
+archives. `security-dependency-retirements.json` authenticates the obsolete
+`num-bigint-dig 0.8.6` and `num-iter 0.1.46` trees before moving them outside the
+registry to `dependency/retired/`; no source bytes are discarded. Unknown edits,
+symlinks, collisions, partial patch states, or unexpected new files stop setup.
+The normal vendor tree excludes these unused packages. A maintenance replay
+against actual old package trees passed for both supported source layouts.
+See the follow-up report for its bounded scope and commands.
+
+Run the committed RSA compatibility regressions offline:
+
+```sh
+CARGO_BUILD_JOBS=2 cargo test \
+  --manifest-path scripts/checks/rsa-migration-regressions/Cargo.toml \
+  --locked --offline --target-dir target/rsa-migration-regressions
+```
+
+### Final maintenance overlay and time adapter
+
+`patches/dependency-maintenance-compat.{patch,json}` follows the SQLite/RSA
+compatibility overlay. It records the SSH curve API migration, bincode-next and
+pastey aliases, Jiff time-adapter aliases, and removal of serde_with's unused
+Chrono integration. `dependency-maintenance-dependencies.json` pins 16 official
+archives. `dependency-maintenance-local.json` pins all source files of the
+application-owned `kryptos-time-compat 0.1.0` path patch. Its supported formats,
+regression commands and deliberate malformed-input rejections are documented in
+`vendor/patches/kryptos-time-compat/README.md`.
+
+The helper authenticates both intermediate and final overlay states, including
+complete final source trees. It installs the exact adapter under
+`dependency/patches/kryptos-time-compat/` and rejects extra files or local edits.
+Keep Cargo build outputs outside that authenticated source directory: use
+`--target-dir target/time-compat-regressions` when testing the adapter.
+That maintenance stage retired 23 additional obsolete packages. Actual-source
+replay passed for both layouts; the final report records its bounded scope.
+
+The later client-façade removal excludes `arti-client` from the active overlay
+and the checked-in vendor tree. For maintenance snapshots that still contain
+it, `security-dependency-retirements.json` authenticates the pristine or previously
+reviewed patched package tree before preserving it under `dependency/retired/`,
+outside Cargo's registry search. Unknown edits are rejected. This retirement
+does not reintroduce the client into normal builds, and the historical replay
+results above do not claim a new actual-source replay of this removal.
+
+Run the committed optional SSH/bincode/time/macro regressions offline:
+
+```sh
+CARGO_BUILD_JOBS=2 cargo test \
+  --manifest-path scripts/checks/dependency-maintenance-regressions/Cargo.toml \
+  --locked --offline --target-dir target/dependency-maintenance-regressions
+```
 
 ### Halo2 borrowed-evaluator overlay
 
@@ -88,18 +182,21 @@ not reuse these artifacts.
 
 ## Embedded Arti dependencies
 
-The workspace pins Arti client, service and supporting Tor crates to `=0.48.0`
-and Rust to 1.100.0. Selected Arti features are `tokio`, `native-tls`, `compression`,
-`onion-service-client`, `onion-service-service` and `vanguards`. Full vanguard mode
-is also selected at runtime. No daemon/SOCKS, bridge/PT or experimental PoW feature
-is enabled. The former `tokio-socks` dependency and strict-authentication patch
+The workspace pins the lower-level Arti service and Tor manager crates to
+`=0.48.0` and Rust to 1.100.0. The direct engine is the only backend; the
+`arti-client` crate and its backend-selection features are removed. The selected
+integration includes Tokio, native relay TLS, onion client/service support,
+key-manager access, bundled SQLite, and Vanguards. Full vanguard mode is also
+selected at runtime. Optional XZ/Zstd directory compression, daemon/SOCKS,
+bridge/PT, and experimental PoW support are not enabled. The former
+`tokio-socks` dependency and strict-authentication patch
 have been removed from the active dependency graph, and the unused
 `dependency/tokio-socks` directory has been deleted.
 
 The Arti packages, `futures-util`, `fs-mistrust` and `safelog` use permissive
-`MIT OR Apache-2.0` licenses. The resolved workspace graph contains 589 packages
-including eight workspace crates.
-It also includes `option-ext` under
+`MIT OR Apache-2.0` licenses. The original façade-based migration recorded a
+589-package workspace graph; that historical count predates the direct-only
+integration and subsequent dependency maintenance. It included `option-ext` under
 MPL-2.0 and other documented upstream license expressions. `r-efi` offers
 `MIT OR Apache-2.0 OR LGPL-2.1-or-later`; this alternative license expression must
 not be reported as mandatory LGPL linkage. The graph does not include `equix`
@@ -114,15 +211,16 @@ patch. A dependency update must refresh `Cargo.lock`, vendor sources/checksums a
 the package-license review together. Do not run a vendor replacement that
 discards existing local patches.
 
-The migration's isolated API probe compiled successfully and workspace metadata
+The original migration's isolated API probe compiled successfully and workspace metadata
 resolved offline with an empty Cargo home, entirely from this repository. Final
 verification on 2026-11-16 with Rust 1.100.0 passed 545 workspace tests, with zero
 failures and nine ignored tests (two public-Tor exercises, six measurements and one fixed-base
 table generation test).
 Formatting, the source network guard, whitespace checks and Clippy passed; legacy
 Clippy warnings remain outside the new networking code. No fresh RustSec audit of
-this expanded graph was run. Dependency security updates for embedded Tor require
-a new application release.
+this expanded graph was run. These historical results do not validate the current
+direct-only engine; see its [migration record](../reports/tor-direct-engine-2026-12-01.md).
+Dependency security updates for embedded Tor require a new application release.
 
 ## Dependency validation on 2026-11-18
 
@@ -183,9 +281,10 @@ vulnerabilities and **four** denied unmaintained warnings. In addition to
 `chrono` is absent from the default host dependency tree, which does not
 establish its absence on other targets or feature selections.
 
-This fresh online result supersedes the cached recheck for release status.
-The configured audit remains a release blocker. No dependencies, vendor sources,
-lockfile entries, or advisory exclusions were changed by this audit.
+This November 21 online result superseded that cached recheck. At that
+checkpoint, the configured audit remained a release blocker. No dependencies,
+vendor sources, lockfile entries, or advisory exclusions were changed by that
+audit. The December 1 remediation reports linked above supersede its status.
 
 ## RandomX C API declarations
 

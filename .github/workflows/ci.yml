@@ -43,6 +43,12 @@ jobs:
       - run: cargo fmt --all -- --check
       - name: Check standalone Halo2 harness formatting
         run: cargo fmt --manifest-path scripts/benchmarks/halo2-buffer-validation/Cargo.toml -- --check
+      - name: Check time adapter formatting
+        run: cargo fmt --manifest-path vendor/patches/kryptos-time-compat/Cargo.toml -- --check
+      - name: Check dependency maintenance harness formatting
+        run: cargo fmt --manifest-path scripts/checks/dependency-maintenance-regressions/Cargo.toml -- --check
+      - name: Check RSA migration harness formatting
+        run: cargo fmt --manifest-path scripts/checks/rsa-migration-regressions/Cargo.toml -- --check
       - name: Reject direct networking and local DNS
         run: python3 scripts/checks/check_tor_network.py
 
@@ -58,20 +64,41 @@ jobs:
       - name: Install RandomX build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install --yes --no-install-recommends build-essential cmake clang libclang-dev pkg-config libssl-dev libsqlite3-dev liblzma-dev libzstd-dev
+          sudo apt-get install --yes --no-install-recommends build-essential cmake clang libclang-dev pkg-config libssl-dev libsqlite3-dev
       - name: Install pinned Rust toolchain
         run: rustup show active-toolchain
       - name: Verify seed reference independently
         run: python3 scripts/checks/check_seed_vectors.py
+      - name: Check isolated protocol and P2P feature sets
+        run: |
+          python3 scripts/checks/check_crate_boundaries.py
+          python3 scripts/checks/check_tor_dependencies.py
+          cargo check -p protocol --lib --locked
+          cargo check -p protocol --lib --features proof-engine --locked
+          cargo check -p p2p --lib --locked
+          cargo check -p p2p --lib --features test-support --locked
       - name: Check all workspace targets
         run: cargo check --workspace --all-targets --locked
+      - name: Check runtime without default features
+        run: cargo check -p runtime --no-default-features --all-targets --locked --offline
+      - name: Check all runtime features
+        run: cargo check -p runtime --all-features --all-targets --locked --offline
       - name: Run workspace Clippy
         run: cargo clippy --workspace --all-targets --locked
       - name: Deny arithmetic side effects in consensus and storage targets
-        run: cargo clippy -p chain -p protocol -p storage --all-targets --locked -- -D clippy::arithmetic_side_effects
+        run: cargo clippy -p proof-types -p chain-types -p chain -p protocol -p storage --all-targets --locked -- -D clippy::arithmetic_side_effects
       - name: Run unit, integration, and documentation tests
         # Each active miner now holds a shared ~2 GiB Fast Mode dataset.
         run: cargo test --workspace --locked -- --test-threads=1
+      - name: Check direct Tor state, configuration, and lifecycle
+        # Public relay tests remain separately opt-in.
+        run: 'cargo test -p runtime --lib tor:: --locked --offline'
+      - name: Check persisted time and configuration compatibility
+        run: cargo test --manifest-path vendor/patches/kryptos-time-compat/Cargo.toml --locked --offline --target-dir target/time-compat-regressions
+      - name: Check dependency maintenance regressions
+        run: cargo test --manifest-path scripts/checks/dependency-maintenance-regressions/Cargo.toml --locked --offline --target-dir target/dependency-maintenance-regressions
+      - name: Check Arti and SSH RSA migration regressions
+        run: cargo test --manifest-path scripts/checks/rsa-migration-regressions/Cargo.toml --locked --offline --target-dir target/rsa-migration-regressions
 
   # Only this source-comparison job needs the separate upstream snapshot.
   # Routine workspace jobs build from the checked-in vendor tree.
@@ -87,7 +114,7 @@ jobs:
       - name: Install native build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install --yes --no-install-recommends build-essential cmake clang libclang-dev pkg-config libssl-dev libsqlite3-dev liblzma-dev libzstd-dev
+          sudo apt-get install --yes --no-install-recommends build-essential cmake clang libclang-dev pkg-config libssl-dev libsqlite3-dev
       - name: Install pinned Rust toolchain
         run: rustup show active-toolchain
       - name: Prepare pinned sibling dependencies
@@ -124,7 +151,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install --yes --no-install-recommends build-essential cmake clang libclang-dev pkg-config libssl-dev libsqlite3-dev liblzma-dev libzstd-dev
+          sudo apt-get install --yes --no-install-recommends build-essential cmake clang libclang-dev pkg-config libssl-dev libsqlite3-dev
       - name: Install macOS native dependencies
         if: runner.os == 'macOS'
         run: |
@@ -140,9 +167,12 @@ jobs:
         run: rustup show active-toolchain
       - name: Build and link portable release binaries
         run: cargo build --release --locked -p runtime --bins
+      - name: Check direct Tor state and lifecycle on portable targets
+        # Exercise keystore, state locks, TLS, and teardown without public relays.
+        run: 'cargo test -p runtime --lib tor:: --locked --offline'
       - name: Check portable release vectors and proof validation
         run: |
-          cargo test --release --locked -p crypto -p circuit -p protocol -- --test-threads=2
+          cargo test --release --locked -p crypto -p proof-types -p circuit -p protocol -- --test-threads=2
           cargo test --release --locked -p chain --lib pow::tests -- --test-threads=1
       - name: Check native release vectors and proof validation
         env:
@@ -150,7 +180,7 @@ jobs:
           CARGO_TARGET_DIR: target/native-vectors
           RUSTFLAGS: "-C target-cpu=native"
         run: |
-          cargo test --release --locked -p crypto -p circuit -p protocol -- --test-threads=2
+          cargo test --release --locked -p crypto -p proof-types -p circuit -p protocol -- --test-threads=2
           cargo test --release --locked -p chain --lib pow::tests -- --test-threads=1
 
   dependencies:

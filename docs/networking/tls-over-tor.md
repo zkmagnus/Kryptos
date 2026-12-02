@@ -2,11 +2,15 @@
 
 P2P connections use an application TLS session inside the existing Arti onion
 stream. Note encryption and Halo2 proofs are separate application layers;
-remote RPC retains its existing Tor stream and token-authenticated protocol.
+remote RPC uses its Tor stream and token-authenticated control framing, with
+node operations carried only as version 1 `api <JSON>` requests.
+The runtime owns this session layer in `crates/runtime/src/tor/session.rs` and
+the embedded engine in `tor/network.rs`. P2P framing operates on the resulting
+boxed asynchronous stream without depending on Arti or Rustls engine types.
 
 ## Required session policy
 
-`TorNetwork::connect_p2p` opens an isolated onion stream and completes TLS before
+`runtime::tor::TorNetwork::connect_p2p` opens an isolated onion stream and completes TLS before
 returning it. The P2P virtual-port dispatcher calls `accept_p2p` before admitting
 a peer or reading Version. `connect` remains the raw stream API used by RPC.
 
@@ -41,6 +45,12 @@ subsequent Version exchange. Frame-size and receive-budget checks continue after
 decoding. Application byte counters exclude TLS and Tor overhead. Outbound
 `connect_millis` includes Tor connection establishment and the TLS handshake.
 
+Outbound connections check current Tor readiness before polling each phase and
+monitor readiness throughout both the onion dial and TLS handshake. Losing
+readiness cancels the pending phase and releases its stream. A simultaneous
+successful completion is rejected if readiness has been lost. The onion dial
+uses `connect_timeout`; TLS retains its separate `handshake_timeout` budget.
+
 Memory fixtures exercise the same TLS policy with fixture signing keys. Their
 private routing registry maps synthetic onion addresses to TLS keys and is absent
 from production. The layer uses pinned Rustls/tokio-rustls with AWS-LC and its
@@ -50,9 +60,9 @@ format, nonce schedule or rekey protocol.
 From the repository root:
 
 ```sh
-cargo test -p p2p --features test-support --lib session::tests --offline
-cargo test -p p2p --features test-support --lib pending_tls_is_bounded --offline
-cargo test -p runtime --test connections --offline
+cargo test -p runtime --features test-support --lib tor::session::tests --locked --offline
+cargo test -p runtime --features test-support --lib pending_tls_is_bounded --locked --offline
+cargo test -p runtime --test connections --locked --offline
 ```
 
 Local tests do not establish public-Tor reachability or production throughput.

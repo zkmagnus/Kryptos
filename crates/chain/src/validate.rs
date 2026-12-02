@@ -438,7 +438,7 @@ fn child_chainwork(store: &Store, header: &BlockHeader, target: Target) -> Resul
     let parent = store
         .chainwork(&header.prev_hash)?
         .ok_or(Error::InvalidBlock("parent chain work missing"))?;
-    ChainWork::from_be_bytes(parent).checked_add(target.work()?)
+    Ok(ChainWork::from_be_bytes(parent).checked_add(target.work()?)?)
 }
 
 /// Splits the block and computes the mint the coinbase must carry.

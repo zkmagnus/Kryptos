@@ -50,7 +50,8 @@ version = ">=0.14, <2"
 version = "0.2.143"
 
 [dependencies.paste]
-version = "1"
+version = "=0.2.3"
+package = "pastey"
 
 [dependencies.serde]
 version = "1.0.106"

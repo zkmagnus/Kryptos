@@ -3,16 +3,11 @@
 //! before that is refused, and three refusals close the connection.
 //!
 //! ```text
-//! auth <token>           -> ok | err unauthorized
-//! status                 -> ok height=<h> hash=<hex> peers=<n> mempool=<n> mined=<n> in_chain=<n> syncing=<bool>
-//! block <height>         -> ok <hex> | err not found
-//! compact <height>       -> ok <hex> | err not found
-//! hash <height>          -> ok <hex> | err not found
-//! scancheckpoint <height> -> ok <header and frontier hex> | err not found
-//! submit <hex tx> -> ok <txid hex> | err <reason>
-//! txstatus <hex txid>    -> ok unknown | ok pooled | ok confirmed <height> <index>
-//! spent <hex nullifier>  -> ok true | ok false
+//! auth <token> -> ok | err unauthorized
+//! api {"version":1,"id":1,"method":"status","params":{}}
 //! ```
+//! After authentication, only versioned `api` requests are admitted. Replies
+//! carry an `ok ` prefix followed by a correlated JSON result/error envelope.
 //!
 //! The token is a random 32-byte hex string the node generates on first
 //! startup and persists in `rpc.token` in its data directory. Later starts
@@ -26,11 +21,10 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
-use crypto::encoding::{from_hex, to_hex};
-use p2p::transport::{Stream, TorNetwork};
-use protocol::bytes::Encodable;
-use protocol::nullifier::Nullifier;
-use protocol::transaction::{Transaction, TxId};
+use crate::tor::TorNetwork;
+use crypto::encoding::to_hex;
+use p2p::transport::Stream;
+use protocol::transaction::TxId;
 use rand_core::{CryptoRng, RngCore};
 use subtle::ConstantTimeEq;
 use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader};
@@ -286,15 +280,16 @@ async fn read_bounded_line<R: tokio::io::AsyncBufRead + Unpin>(
 
 /// Parses, dispatches and formats one authorized request line.
 async fn answer(events: &mpsc::Sender<Event>, line: &str) -> String {
-    if let Some(json) = api::request_json(line) {
-        return api::answer(events, json).await;
-    }
-    match parse(line) {
-        Ok(request) => match dispatch(events, request).await {
-            Ok(response) => format(&response),
-            Err(error) => format!("err {error}"),
-        },
-        Err(error) => format!("err {error}"),
+    match api::request_json(line) {
+        Some(json) => api::answer(events, json).await,
+        None => api::format_result(
+            0,
+            Err(crate::api::ApiError::new(
+                "invalid_request",
+                "requests must use the api prefix",
+                false,
+            )),
+        ),
     }
 }
 
@@ -321,124 +316,19 @@ async fn dispatch_with_timeouts(
         .map_err(|_| crate::api::ApiError::new("busy", "node request queue is busy", true))?
         .map_err(|_| Error::Stopped)?;
     permit.send(Event::Rpc { request, reply });
-    tokio::time::timeout(execution_timeout, response)
-        .await
-        .map_err(|_| {
-            if mutating {
-                crate::api::ApiError::new(
-                    "outcome_unknown",
-                    "request outcome unknown; check transaction status before resubmitting",
-                    false,
-                )
-            } else {
-                crate::api::ApiError::new("timeout", "node request deadline exceeded", true)
-            }
-        })?
-        .map_err(|_| Error::Stopped)
-}
-
-/// Parses one request line.
-///
-/// # Errors
-/// Returns [`Error::Argument`] on an unknown command or bad argument.
-pub fn parse(line: &str) -> Result<Request> {
-    let mut words = line.split_whitespace();
-    let command = words.next().unwrap_or_default();
-    let argument = words.next();
-    if words.next().is_some() || (command == "status" && argument.is_some()) {
-        return Err(Error::Argument("unexpected arguments".into()));
-    }
-    let argument = argument.unwrap_or_default();
-    match command {
-        "status" => Ok(Request::Status),
-        "block" => argument
-            .parse()
-            .map(Request::Block)
-            .map_err(|_| Error::Argument("height".into())),
-        "compact" => argument
-            .parse()
-            .map(Request::Compact)
-            .map_err(|_| Error::Argument("height".into())),
-        "hash" => argument
-            .parse()
-            .map(Request::Hash)
-            .map_err(|_| Error::Argument("height".into())),
-        "scancheckpoint" => argument
-            .parse()
-            .map(Request::ScanCheckpoint)
-            .map_err(|_| Error::Argument("height".into())),
-        "coinbase" => argument
-            .parse()
-            .map(Request::Coinbase)
-            .map_err(|_| Error::Argument("height".into())),
-        "submit" => {
-            let bytes = from_hex(argument)?;
-            let tx = Box::new(Transaction::from_slice(&bytes)?);
-            Ok(Request::Submit(tx))
+    match tokio::time::timeout(execution_timeout, response).await {
+        Ok(Ok(response)) => Ok(response),
+        // After admission, a lost response cannot establish whether a write ran.
+        Ok(Err(_)) | Err(_) if mutating => Err(crate::api::ApiError::new(
+            "outcome_unknown",
+            "request outcome unknown; check transaction status before resubmitting",
+            false,
+        )
+        .into()),
+        Ok(Err(_)) => Err(Error::Stopped),
+        Err(_) => {
+            Err(crate::api::ApiError::new("timeout", "node request deadline exceeded", true).into())
         }
-        "txstatus" => {
-            let bytes = from_hex(argument)?
-                .try_into()
-                .map_err(|_| Error::Argument("transaction id".into()))?;
-            Ok(Request::TransactionStatus(TxId::from_bytes(bytes)))
-        }
-        "spent" => {
-            let bytes: [u8; 32] = from_hex(argument)?
-                .try_into()
-                .map_err(|_| Error::Argument("nullifier".into()))?;
-            Ok(Request::IsSpent(Nullifier::from_bytes(&bytes)?))
-        }
-        _ => Err(Error::Argument("unknown command".into())),
-    }
-}
-
-/// Formats one reply line.
-pub fn format(response: &Response) -> String {
-    match response {
-        Response::Status {
-            height,
-            hash,
-            peers,
-            mempool,
-            mined,
-            mined_in_chain,
-            syncing,
-        } => {
-            format!(
-                "ok height={height} hash={hash} peers={peers} mempool={mempool} \
-                 mined={mined} in_chain={mined_in_chain} syncing={syncing}"
-            )
-        }
-        Response::Block(Some(block)) => format!("ok {}", to_hex(&block.to_vec())),
-        Response::Compact(Some(block)) => format!("ok {}", to_hex(&block.to_vec())),
-        Response::Hash(Some(hash)) => format!("ok {}", to_hex(hash.as_bytes())),
-        Response::ScanCheckpoint(Some((header, tree))) => {
-            let mut bytes = header.to_vec();
-            bytes.extend(tree.to_vec());
-            format!("ok {}", to_hex(&bytes))
-        }
-        Response::Coinbase(Some(tx)) => format!("ok {}", to_hex(&tx.to_vec())),
-        Response::Block(None)
-        | Response::Compact(None)
-        | Response::Hash(None)
-        | Response::ScanCheckpoint(None)
-        | Response::Coinbase(None) => "err not found".into(),
-        Response::Submitted(txid) => format!("ok {txid}"),
-        Response::TransactionStatus(TxStatus::Unknown) => "ok unknown".into(),
-        Response::TransactionStatus(TxStatus::Pooled) => "ok pooled".into(),
-        Response::TransactionStatus(TxStatus::Confirmed { height, index }) => {
-            format!("ok confirmed {height} {index}")
-        }
-        Response::Spent(spent) => format!("ok {spent}"),
-        Response::MiningReadiness(None) => "ok ready".into(),
-        Response::MiningReadiness(Some(reason)) => format!("ok waiting {reason}"),
-        Response::Metrics(metrics) => {
-            format!("ok {}", crate::metrics::render(metrics).replace('\n', " "))
-        }
-        Response::Failed(reason) => format!("err {reason}"),
-        Response::Api(result) => api::format_result(0, result.clone()),
-        Response::Stopping => "ok stopping".into(),
-        Response::Peers(_) | Response::BlockSubmitted(_) => "err unsupported".into(),
     }
 }
 
@@ -487,25 +377,28 @@ pub trait Control: Send {
     }
 }
 
-/// Looks up a transaction on the node's current chain or in its mempool.
+// Let typed API sessions borrow a transport without taking ownership of it.
+// In particular, closing the API session must still close the real transport
+// before the wallet starts private scanning.
+impl<C: Control + ?Sized> Control for &mut C {
+    async fn call(&mut self, line: &str) -> Result<String> {
+        (**self).call(line).await
+    }
+
+    async fn close(&mut self) -> Result<()> {
+        (**self).close().await
+    }
+}
+
+/// Looks up a transaction using version 1's body-independent status method.
 ///
 /// # Errors
 /// Fails on a transport error or a malformed status reply.
 pub async fn transaction_status(client: &mut impl Control, txid: TxId) -> Result<TxStatus> {
-    let reply = client.call(&format!("txstatus {txid}")).await?;
-    let words: Vec<_> = reply.split_whitespace().collect();
-    match words.as_slice() {
-        ["unknown"] => Ok(TxStatus::Unknown),
-        ["pooled"] => Ok(TxStatus::Pooled),
-        ["confirmed", height, index] => {
-            let malformed = |_| Error::Argument("bad transaction status".into());
-            Ok(TxStatus::Confirmed {
-                height: height.parse().map_err(malformed)?,
-                index: index.parse().map_err(malformed)?,
-            })
-        }
-        _ => Err(Error::Argument("bad transaction status".into())),
-    }
+    api::ApiClient::new(client)
+        .transaction_status(txid)
+        .await?
+        .decode()
 }
 
 /// A connection to a remote or embedded node.
@@ -527,13 +420,7 @@ impl Control for Connection {
     async fn call(&mut self, line: &str) -> Result<String> {
         match self {
             Self::Remote(client) => client.call(line).await,
-            Self::Embedded(events) => {
-                if let Some(json) = api::request_json(line) {
-                    return decode_reply(&api::answer(events, json).await);
-                }
-                let response = dispatch(events, parse(line)?).await?;
-                decode_reply(&format(&response))
-            }
+            Self::Embedded(events) => decode_reply(&answer(events, line).await),
         }
     }
 }
@@ -700,22 +587,7 @@ impl Client {
 }
 
 fn read_only_request(line: &str) -> bool {
-    if let Some(json) = api::request_json(line) {
-        return api::read_only(json);
-    }
-    matches!(
-        line.split_whitespace().next(),
-        Some(
-            "status"
-                | "block"
-                | "compact"
-                | "hash"
-                | "scancheckpoint"
-                | "coinbase"
-                | "txstatus"
-                | "spent"
-        )
-    )
+    api::request_json(line).is_some_and(api::read_only)
 }
 
 fn disconnected(kind: std::io::ErrorKind) -> bool {
@@ -848,11 +720,8 @@ mod tests {
         let endpoint = Endpoint {
             addr: onion,
             token: Token::new("node").unwrap(),
-            network: p2p::transport::test_support::network(
-                p2p::address::NetAddr::TorV3([44; 32]),
-                &[],
-            )
-            .0,
+            network: crate::tor::test_support::network(p2p::address::NetAddr::TorV3([44; 32]), &[])
+                .0,
         };
         assert!(endpoint.validate().is_ok());
         for addr in [
@@ -883,12 +752,9 @@ mod tests {
             reader.read_to_end(&mut remaining).await.unwrap()
         });
         let mut client = Client {
-            network: p2p::transport::test_support::network(
-                p2p::address::NetAddr::TorV3([45; 32]),
-                &[],
-            )
-            .0,
-            stream: Some(BufReader::new(Stream::Memory(client_stream))),
+            network: crate::tor::test_support::network(p2p::address::NetAddr::TorV3([45; 32]), &[])
+                .0,
+            stream: Some(BufReader::new(Stream::from(client_stream))),
             endpoint: None,
             closed: false,
             timeout: CALL_TIMEOUT,
@@ -922,32 +788,64 @@ mod tests {
 
     #[tokio::test]
     async fn bounded_lines_preserve_pipelined_requests() {
-        let mut reader = BufReader::new(&b"auth secret\nstatus\n"[..]);
+        let pipelined = format!("auth secret\n{STATUS_REQUEST}\n");
+        let mut reader = BufReader::new(pipelined.as_bytes());
         assert_eq!(
             read_bounded_line(&mut reader, 256).await.unwrap().unwrap(),
             "auth secret\n"
         );
         assert_eq!(
             read_bounded_line(&mut reader, 256).await.unwrap().unwrap(),
-            "status\n"
+            format!("{STATUS_REQUEST}\n")
         );
         assert!(read_bounded_line(&mut reader, 256).await.unwrap().is_none());
     }
 
+    use crate::api::{ApiError, ApiReply, Query};
+    use crypto::encoding::to_hex;
+    use protocol::bytes::Encodable;
+    use protocol::transaction::TxId;
     use rand::SeedableRng;
     use rand_chacha::ChaCha20Rng;
 
     use super::*;
 
-    struct StatusReply(String);
+    const STATUS_REQUEST: &str = r#"api {"version":1,"id":7,"method":"status","params":{}}"#;
+    const HEADER_REQUEST: &str =
+        r#"api {"version":1,"id":8,"method":"header","params":{"height":0}}"#;
+
+    fn status_result(height: u32) -> serde_json::Value {
+        serde_json::json!({"height":height,"hash":"00".repeat(32),"peers":0,
+            "mempool":0,"mined":0,"in_chain":0,"syncing":false})
+    }
+
+    fn assert_status_reply(body: &str, id: u64, height: u32) {
+        let reply: ApiReply = serde_json::from_str(body).unwrap();
+        assert_eq!(reply.version, crate::api::API_VERSION);
+        assert_eq!(reply.id, id);
+        assert!(reply.error.is_none());
+        assert_eq!(reply.result.unwrap(), status_result(height));
+    }
+
+    struct StatusReply(serde_json::Value);
 
     impl Control for StatusReply {
         fn call(&mut self, line: &str) -> impl std::future::Future<Output = Result<String>> + Send {
-            assert!(matches!(
-                parse(line).unwrap(),
-                Request::TransactionStatus(_)
-            ));
-            std::future::ready(Ok(self.0.clone()))
+            let request: crate::api::ApiRequest = serde_json::from_str(
+                line.strip_prefix("api ")
+                    .expect("status lookup must use API v1"),
+            )
+            .unwrap();
+            assert_eq!(request.method, "transaction_status");
+            assert_eq!(
+                request.params,
+                serde_json::json!({"txid":TxId::from_bytes([7;32]).to_string()})
+            );
+            std::future::ready(Ok(serde_json::to_string(&crate::api::ApiReply::success(
+                request.id,
+                self.0.clone(),
+            ))
+            .unwrap()))
         }
     }
 
@@ -962,7 +860,19 @@ mod tests {
                 index: 2,
             },
         ] {
-            let reply = decode_reply(&format(&Response::TransactionStatus(status))).unwrap();
+            let (name, hash, height, index, confirmations) = match status {
+                TxStatus::Unknown => ("unknown", None, None, None, 0),
+                TxStatus::Pooled => ("pooled", None, None, None, 0),
+                TxStatus::Confirmed { height, index } => (
+                    "confirmed",
+                    Some("ab".repeat(32)),
+                    Some(height),
+                    Some(index),
+                    1,
+                ),
+            };
+            let reply = serde_json::json!({"txid":txid.to_string(),"status":name,
+                "block_hash":hash,"height":height,"index":index,"confirmations":confirmations});
             assert_eq!(
                 transaction_status(&mut StatusReply(reply), txid)
                     .await
@@ -971,20 +881,16 @@ mod tests {
             );
         }
         for reply in [
-            "",
-            "confirmed",
-            "confirmed x 0",
-            "confirmed 1 -1",
-            "pooled extra",
-            "unknown extra",
+            serde_json::json!("unknown"),
+            serde_json::json!({}),
+            serde_json::json!({"txid":txid.to_string(),"status":"confirmed","block_hash":null,"height":9,"index":2,"confirmations":1}),
+            serde_json::json!({"txid":txid.to_string(),"status":"pooled","block_hash":null,"height":null,"index":null,"confirmations":1}),
+            serde_json::json!({"txid":"00".repeat(32),"status":"unknown","block_hash":null,"height":null,"index":null,"confirmations":0}),
         ] {
-            assert!(transaction_status(&mut StatusReply(reply.into()), txid)
+            assert!(transaction_status(&mut StatusReply(reply), txid)
                 .await
                 .is_err());
         }
-        assert!(parse("txstatus").is_err());
-        assert!(parse("txstatus 00").is_err());
-        assert!(parse("txstatus zz").is_err());
     }
 
     #[test]
@@ -1024,7 +930,7 @@ mod tests {
         assert!(matches!(auth.gate("status"), Gate::Reply(UNAUTHORIZED)));
         assert!(matches!(auth.gate("auth wrong"), Gate::Reply(UNAUTHORIZED)));
         assert!(matches!(auth.gate("auth secret"), Gate::Reply("ok")));
-        assert!(matches!(auth.gate("status"), Gate::Pass));
+        assert!(matches!(auth.gate(STATUS_REQUEST), Gate::Pass));
 
         let mut auth = Auth::new(token);
         assert!(matches!(auth.gate("auth a"), Gate::Reply(UNAUTHORIZED)));
@@ -1039,16 +945,11 @@ mod tests {
             while let Some(event) = receiver.recv().await {
                 if let Event::Rpc { request, reply } = event {
                     let response = match request {
-                        Request::Status => Response::Status {
-                            height: 42,
-                            hash: protocol::block::BlockHash::ZERO,
-                            peers: 0,
-                            mempool: 0,
-                            mined: 0,
-                            mined_in_chain: 0,
-                            syncing: false,
-                        },
-                        _ => Response::Failed("unsupported".into()),
+                        Request::Api(Query::Status) => Response::Api(Ok(status_result(42))),
+                        Request::Api(_) => {
+                            Response::Api(Err(ApiError::not_found("object not found")))
+                        }
+                        _ => panic!("control requests must dispatch through API v1"),
                     };
                     let _ = reply.send(response);
                 }
@@ -1060,32 +961,32 @@ mod tests {
     #[tokio::test]
     async fn embedded_control_uses_the_event_channel_and_preserves_errors() {
         let mut client = Source::Embedded(fake_node()).connect().await.unwrap();
-        assert!(client.call("status").await.unwrap().contains("height=42"));
-        assert!(
-            matches!(client.call("hash 0").await, Err(Error::Argument(reason)) if reason == "unsupported")
-        );
-        assert!(client.call("not-a-command").await.is_err());
+        let mut api_client = api::ApiClient::new(&mut client);
+        assert_eq!(api_client.status().await.unwrap().height, 42);
+        assert!(matches!(api_client.header(0).await,
+            Err(Error::Api(error)) if error.code == "not_found"));
         let (events, receiver) = mpsc::channel(1);
         drop(receiver);
         let mut stopped = Source::Embedded(events).connect().await.unwrap();
-        assert!(matches!(stopped.call("status").await, Err(Error::Stopped)));
+        assert!(matches!(api::ApiClient::new(&mut stopped).status().await,
+            Err(Error::Api(error)) if error.code == "unavailable" && error.retryable));
     }
 
     #[tokio::test]
     async fn a_silent_node_times_out_instead_of_hanging() {
         let (stream, _held) = tokio::io::duplex(4096);
         let mut client = Client {
-            network: p2p::transport::test_support::network(
-                p2p::address::NetAddr::TorV3([45; 32]),
-                &[],
-            )
-            .0,
-            stream: Some(BufReader::new(Stream::Memory(stream))),
+            network: crate::tor::test_support::network(p2p::address::NetAddr::TorV3([45; 32]), &[])
+                .0,
+            stream: Some(BufReader::new(Stream::from(stream))),
             endpoint: None,
             closed: false,
             timeout: Duration::from_millis(100),
         };
-        assert!(matches!(client.call("status").await, Err(Error::Io(_))));
+        assert!(matches!(
+            client.call(STATUS_REQUEST).await,
+            Err(Error::Io(_))
+        ));
     }
 
     #[tokio::test]
@@ -1093,26 +994,22 @@ mod tests {
         let (stream, server) = tokio::io::duplex(4096);
         drop(server);
         let mut client = Client {
-            network: p2p::transport::test_support::network(
-                p2p::address::NetAddr::TorV3([45; 32]),
-                &[],
-            )
-            .0,
-            stream: Some(BufReader::new(Stream::Memory(stream))),
+            network: crate::tor::test_support::network(p2p::address::NetAddr::TorV3([45; 32]), &[])
+                .0,
+            stream: Some(BufReader::new(Stream::from(stream))),
             endpoint: None,
             closed: false,
             timeout: Duration::from_secs(2),
         };
-        assert!(client.call("status").await.is_err());
+        assert!(client.call(STATUS_REQUEST).await.is_err());
     }
 
     #[tokio::test]
     async fn sessions_need_the_token_and_clients_present_it() {
         let identity = p2p::address::NetAddr::TorV3([43; 32]);
-        let (server_network, mut incoming) =
-            p2p::transport::test_support::network(identity, &[18444]);
+        let (server_network, mut incoming) = crate::tor::test_support::network(identity, &[18444]);
         let network =
-            p2p::transport::test_support::network(p2p::address::NetAddr::TorV3([46; 32]), &[]).0;
+            crate::tor::test_support::network(p2p::address::NetAddr::TorV3([46; 32]), &[]).0;
         let addr = identity.endpoint(18444);
         let token = Token::new("hunter2").unwrap();
         let server_token = token.clone();
@@ -1132,14 +1029,24 @@ mod tests {
             Err(Error::Unauthorized)
         ));
         let mut client = Client::connect(&network, &addr, &token).await.unwrap();
-        assert!(client.call("status").await.unwrap().contains("height=42"));
+        assert_eq!(
+            api::ApiClient::new(&mut client)
+                .status()
+                .await
+                .unwrap()
+                .height,
+            42
+        );
 
         // A raw session: commands before auth are refused, the third
         // refusal closes the connection.
         let mut raw = BufReader::new(network.connect(&addr).await.unwrap());
         let mut line = String::new();
         for _ in 0..3 {
-            raw.get_mut().write_all(b"status\n").await.unwrap();
+            raw.get_mut()
+                .write_all(format!("{STATUS_REQUEST}\n").as_bytes())
+                .await
+                .unwrap();
             line.clear();
             raw.read_line(&mut line).await.unwrap();
             assert_eq!(line.trim_end(), UNAUTHORIZED);
@@ -1164,14 +1071,30 @@ mod tests {
         let tree = storage::tree::CommitmentTree::empty();
         let header =
             protocol::block::empty_header(7, protocol::block::BlockHash::ZERO, tree.root());
-        let checkpoint = format(&Response::ScanCheckpoint(Some((header, tree))));
+        let structured_checkpoint = api::format_result(
+            7,
+            Ok(serde_json::json!({
+                "header":crate::api::header_json(&header),
+                "frontier_hex":to_hex(&tree.to_vec()),"tree_size":tree.size().to_string(),
+            })),
+        );
         for (server_id, client_id, request, reply) in [
-            (151, 152, "status", "ok height=42".to_owned()),
-            (173, 174, "scancheckpoint 7", checkpoint),
+            (
+                151,
+                152,
+                STATUS_REQUEST,
+                api::format_result(7, Ok(status_result(42))),
+            ),
+            (
+                181,
+                182,
+                r#"api {"version":1,"id":7,"method":"scan_checkpoint","params":{"height":7}}"#,
+                structured_checkpoint,
+            ),
         ] {
             let identity = p2p::address::NetAddr::TorV3([server_id; 32]);
-            let (server, mut incoming) = p2p::transport::test_support::network(identity, &[18444]);
-            let (network, _) = p2p::transport::test_support::network(
+            let (server, mut incoming) = crate::tor::test_support::network(identity, &[18444]);
+            let (network, _) = crate::tor::test_support::network(
                 p2p::address::NetAddr::TorV3([client_id; 32]),
                 &[],
             );
@@ -1207,16 +1130,16 @@ mod tests {
     #[tokio::test]
     async fn dropped_read_replies_have_a_bounded_retry_budget() {
         let identity = p2p::address::NetAddr::TorV3([153; 32]);
-        let (server, mut incoming) = p2p::transport::test_support::network(identity, &[18444]);
+        let (server, mut incoming) = crate::tor::test_support::network(identity, &[18444]);
         let (network, _) =
-            p2p::transport::test_support::network(p2p::address::NetAddr::TorV3([154; 32]), &[]);
+            crate::tor::test_support::network(p2p::address::NetAddr::TorV3([154; 32]), &[]);
         let task = tokio::spawn(async move {
             for _ in 0..2 {
                 let mut stream =
                     authenticate_test_stream(incoming.recv().await.unwrap().stream).await;
                 let mut line = String::new();
                 stream.read_line(&mut line).await.unwrap();
-                assert_eq!(line, "hash 0\n");
+                assert_eq!(line, format!("{HEADER_REQUEST}\n"));
             }
             (server, incoming)
         });
@@ -1227,7 +1150,7 @@ mod tests {
         )
         .await
         .unwrap();
-        let result = tokio::time::timeout(Duration::from_secs(2), client.call("hash 0"))
+        let result = tokio::time::timeout(Duration::from_secs(2), client.call(HEADER_REQUEST))
             .await
             .unwrap()
             .unwrap_err();
@@ -1241,15 +1164,17 @@ mod tests {
 
     #[tokio::test]
     async fn uncertain_submission_is_never_replayed_and_error_does_not_echo_payload() {
+        let request =
+            r#"api {"version":1,"id":1,"method":"submit","params":{"hex":"private-payload"}}"#;
         let identity = p2p::address::NetAddr::TorV3([155; 32]);
-        let (server, mut incoming) = p2p::transport::test_support::network(identity, &[18444]);
+        let (server, mut incoming) = crate::tor::test_support::network(identity, &[18444]);
         let (network, _) =
-            p2p::transport::test_support::network(p2p::address::NetAddr::TorV3([156; 32]), &[]);
+            crate::tor::test_support::network(p2p::address::NetAddr::TorV3([156; 32]), &[]);
         let task = tokio::spawn(async move {
             let mut stream = authenticate_test_stream(incoming.recv().await.unwrap().stream).await;
             let mut line = String::new();
             stream.read_line(&mut line).await.unwrap();
-            assert_eq!(line, "submit private-payload\n");
+            assert_eq!(line, format!("{request}\n"));
             drop(stream); // It may have applied the request, but its reply was lost.
             (server, incoming)
         });
@@ -1260,11 +1185,7 @@ mod tests {
         )
         .await
         .unwrap();
-        let error = client
-            .call("submit private-payload")
-            .await
-            .unwrap_err()
-            .to_string();
+        let error = client.call(request).await.unwrap_err().to_string();
         assert!(error.contains("outcome unknown"));
         assert!(!error.contains("private-payload"));
         assert!(!error.contains("test-token"));
@@ -1278,17 +1199,26 @@ mod tests {
     #[tokio::test]
     async fn remote_errors_and_explicit_close_do_not_reconnect() {
         let identity = p2p::address::NetAddr::TorV3([157; 32]);
-        let (server, mut incoming) = p2p::transport::test_support::network(identity, &[18444]);
+        let (server, mut incoming) = crate::tor::test_support::network(identity, &[18444]);
         let (network, _) =
-            p2p::transport::test_support::network(p2p::address::NetAddr::TorV3([158; 32]), &[]);
+            crate::tor::test_support::network(p2p::address::NetAddr::TorV3([158; 32]), &[]);
         let task = tokio::spawn(async move {
             let mut stream = authenticate_test_stream(incoming.recv().await.unwrap().stream).await;
             let mut line = String::new();
             stream.read_line(&mut line).await.unwrap();
-            assert_eq!(line, "hash 500\n");
+            assert_eq!(
+                line,
+                "api {\"version\":1,\"id\":1,\"method\":\"header\",\"params\":{\"height\":500}}\n"
+            );
             stream
                 .get_mut()
-                .write_all(b"err not found\n")
+                .write_all(
+                    format!(
+                        "{}\n",
+                        api::format_result(1, Err(ApiError::not_found("header not found")))
+                    )
+                    .as_bytes(),
+                )
                 .await
                 .unwrap();
             stream.get_mut().flush().await.unwrap();
@@ -1303,13 +1233,16 @@ mod tests {
         )
         .await
         .unwrap();
-        assert!(client.call("status\nsubmit injected").await.is_err());
-        assert!(matches!(client.call("hash 500").await,
-            Err(Error::Argument(reason)) if reason == "not found"));
+        assert!(client
+            .call(&format!("{STATUS_REQUEST}\napi injected-private-data"))
+            .await
+            .is_err());
+        assert!(matches!(api::ApiClient::new(&mut client).header(500).await,
+            Err(Error::Api(error)) if error.code == "not_found"));
         client.close().await.unwrap();
         client.close().await.unwrap();
         assert!(client
-            .call("status")
+            .call(STATUS_REQUEST)
             .await
             .unwrap_err()
             .to_string()
@@ -1321,9 +1254,9 @@ mod tests {
     #[tokio::test]
     async fn dropped_authentication_transport_is_retried_without_leaking_token() {
         let identity = p2p::address::NetAddr::TorV3([159; 32]);
-        let (server, mut incoming) = p2p::transport::test_support::network(identity, &[18444]);
+        let (server, mut incoming) = crate::tor::test_support::network(identity, &[18444]);
         let (network, _) =
-            p2p::transport::test_support::network(p2p::address::NetAddr::TorV3([160; 32]), &[]);
+            crate::tor::test_support::network(p2p::address::NetAddr::TorV3([160; 32]), &[]);
         let task = tokio::spawn(async move {
             let _server = server;
             let mut first = BufReader::new(incoming.recv().await.unwrap().stream);
@@ -1334,8 +1267,11 @@ mod tests {
             let mut next = authenticate_test_stream(incoming.recv().await.unwrap().stream).await;
             line.clear();
             next.read_line(&mut line).await.unwrap();
-            assert_eq!(line, "status\n");
-            next.get_mut().write_all(b"ok height=7\n").await.unwrap();
+            assert_eq!(line, format!("{STATUS_REQUEST}\n"));
+            next.get_mut()
+                .write_all(format!("{}\n", api::format_result(7, Ok(status_result(7)))).as_bytes())
+                .await
+                .unwrap();
             next.get_mut().flush().await.unwrap();
         });
         let mut client = Client::connect(
@@ -1345,16 +1281,16 @@ mod tests {
         )
         .await
         .unwrap();
-        assert_eq!(client.call("status").await.unwrap(), "height=7");
+        assert_status_reply(&client.call(STATUS_REQUEST).await.unwrap(), 7, 7);
         task.await.unwrap();
     }
 
     #[tokio::test]
     async fn unexpected_authentication_reply_is_not_retried_or_echoed() {
         let identity = p2p::address::NetAddr::TorV3([161; 32]);
-        let (server, mut incoming) = p2p::transport::test_support::network(identity, &[18444]);
+        let (server, mut incoming) = crate::tor::test_support::network(identity, &[18444]);
         let (network, _) =
-            p2p::transport::test_support::network(p2p::address::NetAddr::TorV3([162; 32]), &[]);
+            crate::tor::test_support::network(p2p::address::NetAddr::TorV3([162; 32]), &[]);
         let task = tokio::spawn(async move {
             let mut stream = BufReader::new(incoming.recv().await.unwrap().stream);
             let mut line = String::new();
@@ -1385,9 +1321,10 @@ mod tests {
     #[test]
     fn reply_framing_is_unambiguous_and_does_not_echo_invalid_data() {
         assert_eq!(decode_reply("ok").unwrap(), "");
-        assert_eq!(decode_reply("ok height=2").unwrap(), "height=2");
+        let envelope = serde_json::to_string(&ApiReply::success(7, status_result(2))).unwrap();
+        assert_eq!(decode_reply(&format!("ok {envelope}")).unwrap(), envelope);
         assert!(
-            matches!(decode_reply("err not found"), Err(Error::Argument(reason)) if reason == "not found")
+            matches!(decode_reply(UNAUTHORIZED), Err(Error::Argument(reason)) if reason == "unauthorized")
         );
         for line in ["okay", "okprivate-data", "unexpected-private-data"] {
             let error = decode_reply(line).unwrap_err();
@@ -1398,36 +1335,168 @@ mod tests {
         }
     }
 
-    #[test]
-    fn requests_parse_and_bad_ones_fail() {
-        assert!(matches!(parse("status"), Ok(Request::Status)));
-        assert!(matches!(parse("block 7"), Ok(Request::Block(7))));
-        assert!(matches!(parse("compact 7"), Ok(Request::Compact(7))));
-        assert!(matches!(parse("coinbase 7"), Ok(Request::Coinbase(7))));
-        assert!(parse("coinbase x").is_err());
-        assert!(matches!(parse("hash 7"), Ok(Request::Hash(7))));
+    fn removed_text_commands() -> Vec<String> {
+        vec![
+            "status".into(),
+            "block 7".into(),
+            "compact 7".into(),
+            "hash 7".into(),
+            "scancheckpoint 7".into(),
+            "coinbase 7".into(),
+            "submit private-input".into(),
+            format!("txstatus {}", "00".repeat(32)),
+            format!("spent {}", "00".repeat(32)),
+        ]
+    }
+
+    fn rejected_requests() -> Vec<String> {
+        let mut requests = removed_text_commands();
+        requests.extend([
+            "status private-input extra".into(),
+            "block not-a-height private-input".into(),
+            "scancheckpoint 7 private-input".into(),
+            "submit private-input extra".into(),
+            "api".into(),
+            "api private-input".into(),
+            "api []".into(),
+            r#"api {"version":1,"id":4,"method":"status"} private-input"#.into(),
+            r#"{"version":1,"id":4,"method":"status","params":{}}"#.into(),
+        ]);
+        requests
+    }
+
+    fn assert_rejected_request(reply: &str) {
+        let reply: ApiReply = serde_json::from_str(reply).unwrap();
+        assert_eq!(reply.version, crate::api::API_VERSION);
+        assert_eq!(reply.id, 0);
+        assert!(reply.result.is_none());
+        let error = reply.error.unwrap();
+        assert_eq!(error.code, "invalid_request");
+        assert!(!error.retryable);
         assert!(matches!(
-            parse("scancheckpoint 7"),
-            Ok(Request::ScanCheckpoint(7))
+            error.message.as_str(),
+            "requests must use the api prefix" | "invalid API envelope"
         ));
-        assert!(parse("scancheckpoint x").is_err());
-        assert!(parse("block x").is_err());
-        assert!(parse("submit zz").is_err());
-        assert!(parse("spent 00").is_err());
-        assert!(parse("dance").is_err());
-        for line in [
-            "status junk",
-            "status junk extra",
-            "block 7 junk",
-            "compact 7 junk",
-            "hash 7 junk",
-            "scancheckpoint 7 junk",
-            "coinbase 7 junk",
-            "txstatus 00 junk",
-            "spent 00 junk",
-            "submit 00 junk",
+        assert!(!error.message.contains("private-input"));
+    }
+
+    #[tokio::test]
+    async fn authenticated_stream_rejects_removed_commands_without_queueing_or_echoing() {
+        let (client_stream, server_stream) = tokio::io::duplex(4096);
+        let (events, mut receiver) = mpsc::channel(8);
+        let server = tokio::spawn(serve_stream(
+            Stream::from(server_stream),
+            events,
+            Token::new("test-token").unwrap(),
+        ));
+        let mut client = BufReader::new(Stream::from(client_stream));
+        assert_eq!(
+            exchange(&mut client, "auth test-token", CALL_TIMEOUT)
+                .await
+                .unwrap(),
+            ""
+        );
+        for line in rejected_requests() {
+            let reply = exchange(&mut client, &line, Duration::from_secs(1))
+                .await
+                .unwrap();
+            assert_rejected_request(&reply);
+            assert!(
+                receiver.try_recv().is_err(),
+                "rejected input entered the node queue"
+            );
+        }
+        let responder = tokio::spawn(async move {
+            match receiver.recv().await.unwrap() {
+                Event::Rpc {
+                    request: Request::Api(Query::Status),
+                    reply,
+                } => {
+                    reply.send(Response::Api(Ok(status_result(42)))).unwrap();
+                }
+                _ => panic!("expected only the subsequent API status request"),
+            }
+        });
+        assert_status_reply(
+            &exchange(&mut client, STATUS_REQUEST, CALL_TIMEOUT)
+                .await
+                .unwrap(),
+            7,
+            42,
+        );
+        responder.await.unwrap();
+        drop(client);
+        tokio::time::timeout(Duration::from_secs(1), server)
+            .await
+            .unwrap()
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn embedded_control_rejects_removed_commands_without_queueing_or_echoing() {
+        let (events, mut receiver) = mpsc::channel(8);
+        let mut client = Source::Embedded(events).connect().await.unwrap();
+        for line in rejected_requests() {
+            let reply = tokio::time::timeout(Duration::from_secs(1), client.call(&line))
+                .await
+                .unwrap()
+                .unwrap();
+            assert_rejected_request(&reply);
+            assert!(
+                receiver.try_recv().is_err(),
+                "rejected input entered the node queue"
+            );
+        }
+        let responder = tokio::spawn(async move {
+            match receiver.recv().await.unwrap() {
+                Event::Rpc {
+                    request: Request::Api(Query::Status),
+                    reply,
+                } => {
+                    reply.send(Response::Api(Ok(status_result(42)))).unwrap();
+                }
+                _ => panic!("expected only the subsequent API status request"),
+            }
+        });
+        assert_status_reply(&client.call(STATUS_REQUEST).await.unwrap(), 7, 42);
+        responder.await.unwrap();
+    }
+
+    #[test]
+    fn only_structured_read_requests_are_replayable() {
+        for request in removed_text_commands() {
+            assert!(
+                !read_only_request(&request),
+                "legacy request is replayable: {request}"
+            );
+        }
+        for (method, params) in [
+            ("status", serde_json::json!({})),
+            ("header", serde_json::json!({"height":0})),
+            ("scan_checkpoint", serde_json::json!({"height":7})),
+            ("spent", serde_json::json!({"nullifier":"00".repeat(32)})),
+            (
+                "transaction_status",
+                serde_json::json!({"txid":"00".repeat(32)}),
+            ),
         ] {
-            assert!(parse(line).is_err(), "accepted trailing arguments: {line}");
+            let request = format!(
+                "api {}",
+                serde_json::json!({"version":1,"id":3,"method":method,"params":params})
+            );
+            assert!(
+                read_only_request(&request),
+                "structured read is not replayable: {method}"
+            );
+        }
+        for request in [
+            r#"api {"version":1,"id":1,"method":"submit","params":{"hex":"private-input"}}"#,
+            r#"api {"version":2,"id":1,"method":"status","params":{}}"#,
+            r#"api {"version":1,"id":1,"method":"unknown","params":{}}"#,
+            r#"{"version":1,"id":1,"method":"status","params":{}}"#,
+            "api malformed-private-input",
+        ] {
+            assert!(!read_only_request(request));
         }
     }
 
@@ -1480,22 +1549,145 @@ mod tests {
         }
     }
 
-    #[test]
-    fn responses_format_as_documented() {
-        let status = Response::Status {
-            height: 1,
-            hash: protocol::block::BlockHash::ZERO,
-            peers: 2,
-            mempool: 3,
-            mined: 5,
-            mined_in_chain: 4,
-            syncing: false,
-        };
-        let line = format(&status);
-        assert!(line.starts_with("ok height=1 hash=0000"));
-        assert!(line.ends_with(" peers=2 mempool=3 mined=5 in_chain=4 syncing=false"));
-        assert_eq!(format(&Response::Block(None)), "err not found");
-        assert_eq!(format(&Response::Spent(true)), "ok true");
-        assert_eq!(format(&Response::Failed("x".into())), "err x");
+    #[tokio::test]
+    async fn dropped_dispatch_replies_distinguish_reads_from_unknown_writes() {
+        for request in [Request::Status, Request::Stop] {
+            let mutating = matches!(&request, Request::Stop);
+            let (events, mut receiver) = mpsc::channel(1);
+            let responder = tokio::spawn(async move {
+                match receiver.recv().await.unwrap() {
+                    Event::Rpc { reply, .. } => drop(reply),
+                    _ => panic!("expected an admitted RPC request"),
+                }
+            });
+            let result = dispatch_with_timeouts(
+                &events,
+                request,
+                Duration::from_secs(1),
+                Duration::from_secs(1),
+            )
+            .await;
+            responder.await.unwrap();
+            if mutating {
+                assert!(matches!(result,
+                    Err(Error::Api(error)) if error.code == "outcome_unknown" && !error.retryable));
+            } else {
+                assert!(matches!(result, Err(Error::Stopped)));
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn writes_rejected_before_queue_admission_remain_retryable() {
+        let (events, receiver) = mpsc::channel(1);
+        drop(receiver);
+        assert!(matches!(
+            dispatch_with_timeouts(
+                &events,
+                Request::Stop,
+                Duration::from_millis(20),
+                Duration::from_millis(20),
+            )
+            .await,
+            Err(Error::Stopped)
+        ));
+
+        let (events, mut receiver) = mpsc::channel(1);
+        let (reply, _response) = oneshot::channel();
+        events
+            .send(Event::Rpc {
+                request: Request::Status,
+                reply,
+            })
+            .await
+            .unwrap();
+        let result = dispatch_with_timeouts(
+            &events,
+            Request::Stop,
+            Duration::from_millis(2),
+            Duration::from_millis(20),
+        )
+        .await;
+        assert!(matches!(result,
+            Err(Error::Api(error)) if error.code == "busy" && error.retryable));
+        assert!(matches!(
+            receiver.try_recv().unwrap(),
+            Event::Rpc {
+                request: Request::Status,
+                ..
+            }
+        ));
+        assert!(receiver.try_recv().is_err());
+    }
+
+    #[tokio::test]
+    async fn structured_submit_response_loss_preserves_the_admission_boundary() {
+        use crypto::encoding::ENCODED_LEN;
+        use protocol::action::{ACTION_BODY_LEN, ACTION_LEN};
+        use protocol::transaction::{Transaction, ACTION_PROOF_MAGIC, TRANSACTION_HEADER_LEN};
+
+        // Valid wire encoding without authorization: only dispatch is exercised.
+        let mut bytes = vec![0; Transaction::encoded_len_for_actions(2).unwrap()];
+        bytes[0] = protocol::consensus::TX_VERSION;
+        bytes[1] = protocol::consensus::TRANSFER_KIND;
+        bytes[TRANSACTION_HEADER_LEN - 1] = 2;
+        for index in 0..2 {
+            let encrypted = TRANSACTION_HEADER_LEN + index * ACTION_BODY_LEN + 4 * ENCODED_LEN;
+            bytes[encrypted] = protocol::encryption::ENCRYPTED_NOTE_VERSION;
+            bytes[encrypted + 1..encrypted + 1 + ENCODED_LEN].copy_from_slice(
+                &crypto::encoding::point_to_bytes(&crypto::curve::Generator::SpendAuth.point()),
+            );
+        }
+        let proof = TRANSACTION_HEADER_LEN + 2 * ACTION_LEN;
+        bytes[proof..proof + ACTION_PROOF_MAGIC.len()].copy_from_slice(ACTION_PROOF_MAGIC);
+        let transaction = Transaction::from_slice(&bytes).unwrap();
+        let payload = to_hex(&bytes);
+        let line = format!(
+            "api {}",
+            serde_json::json!({
+                "version":1,"id":59,"method":"submit","params":{"hex":payload},
+            }),
+        );
+
+        for admitted in [false, true] {
+            let (events, mut receiver) = mpsc::channel(1);
+            let expected = transaction.clone();
+            let responder = if admitted {
+                Some(tokio::spawn(async move {
+                    match receiver.recv().await.unwrap() {
+                        Event::Rpc {
+                            request: Request::Api(Query::Submit { transaction }),
+                            reply,
+                        } => {
+                            assert_eq!(*transaction, expected);
+                            drop(reply);
+                        }
+                        _ => panic!("expected the structured submission"),
+                    }
+                }))
+            } else {
+                drop(receiver);
+                None
+            };
+            let reply = answer(&events, &line).await;
+            if let Some(responder) = responder {
+                responder.await.unwrap();
+            }
+            let reply: ApiReply = serde_json::from_str(&decode_reply(&reply).unwrap()).unwrap();
+            assert_eq!(reply.version, crate::api::API_VERSION);
+            assert_eq!(reply.id, 59);
+            assert!(reply.result.is_none());
+            let error = reply.error.unwrap();
+            assert_eq!(
+                error.code,
+                if admitted {
+                    "outcome_unknown"
+                } else {
+                    "unavailable"
+                }
+            );
+            assert_eq!(error.retryable, !admitted);
+            assert!(!error.message.contains(&payload));
+        }
     }
 }

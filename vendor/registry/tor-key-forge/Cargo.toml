@@ -67,13 +67,14 @@ features = ["full"]
 version = "2.0.2"
 
 [dependencies.paste]
-version = "1.0.15"
+version = "=0.2.3"
+package = "pastey"
 
 [dependencies.rand]
 version = "0.10.3"
 
 [dependencies.rsa]
-version = "0.9.10"
+version = "0.10.0"
 
 [dependencies.signature]
 version = "3"

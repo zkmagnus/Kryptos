@@ -58,6 +58,7 @@ mod tests {
     #[derive(Clone, Debug, Default)]
     struct RangeCircuit {
         value: Value<Fp>,
+        omit_range_check: bool,
     }
 
     #[derive(Clone, Debug)]
@@ -101,13 +102,20 @@ mod tests {
                 "value",
                 self.value,
             )?;
-            check_value(config.ecc.lookup(), layouter.namespace(|| "range"), &cell)
+            if self.omit_range_check {
+                // Test-only constraint omission control. An unconstrained raw
+                // assignment must accept values that the real range rejects.
+                Ok(())
+            } else {
+                check_value(config.ecc.lookup(), layouter.namespace(|| "range"), &cell)
+            }
         }
     }
 
     fn satisfied(value: Fp) -> bool {
         let circuit = RangeCircuit {
             value: Value::known(value),
+            omit_range_check: false,
         };
         MockProver::run(11, &circuit, vec![])
             .unwrap()
@@ -138,5 +146,37 @@ mod tests {
         assert!(!satisfied(Fp::from_u128(1u128 << 64)));
         assert!(!satisfied(Fp::from_u128((1u128 << 64) + 5)));
         assert!(!satisfied(-Fp::one()));
+    }
+
+    #[test]
+    fn bounded_boundary_campaign_detects_omitted_range_constraints() {
+        // Reproducible field assignments, including values that cannot pass
+        // through an ActionWitness u64. This is a small omission-sensitivity
+        // campaign, not a general circuit mutation or fuzzing framework.
+        let invalid = [
+            Fp::from_u128(1u128 << 64),
+            Fp::from_u128((1u128 << 64) + 1),
+            Fp::from_u128((1u128 << 64) + 1023),
+            Fp::from_u128(1u128 << 65),
+            Fp::from_u128(1u128 << 100),
+            -Fp::one(),
+        ];
+        for value in [0, 1, 1023, 1024, u64::MAX - 1, u64::MAX] {
+            assert!(satisfied(Fp::from(value)), "valid boundary {value}");
+        }
+        for value in invalid {
+            assert!(!satisfied(value), "production range must reject {value:?}");
+            let weakened = RangeCircuit {
+                value: Value::known(value),
+                omit_range_check: true,
+            };
+            assert_eq!(
+                MockProver::run(11, &weakened, vec![])
+                    .expect("omission control must synthesize")
+                    .verify(),
+                Ok(()),
+                "campaign must distinguish omission of the production range check"
+            );
+        }
     }
 }

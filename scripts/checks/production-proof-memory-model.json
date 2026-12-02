@@ -13,20 +13,20 @@
   },
   "overlay_sha256": "e8bdcfbfaa4e69fb48531412bfbbba1fed3db13da415ec1826a00e895cc42fbc",
   "circuit_sources_sha256": {
-    "crates/circuit/src/action.rs": "903c1d3d6e13a03d5a4a683a7afa8823206d4703b70949c53f349878fd19bb15",
+    "crates/circuit/src/action.rs": "07ee48f9cfda55bc2215fdddaaaae522979d15591999ed04049c501f80c7260b",
     "crates/circuit/src/constants/mod.rs": "7eb1320fc648755ed605dbf922b31ee3412ff2820aa7e256bda3a58932e30932",
     "crates/circuit/src/constants/tables.rs": "e2c2e381b141023c45adbf47945ba4a21c657b201bc72aeddfd32ebc73ad8950",
-    "crates/circuit/src/error.rs": "d581dcb5cb5c94ec7172cbe673c603244ad7f7e46df5d10614348567edbdd546",
-    "crates/circuit/src/gadgets/ecc.rs": "e7ff89ff28231258ddb5a336702dfafbb8994254224f012871f3f7999104bcf8",
+    "crates/circuit/src/error.rs": "2e6799dfb55ca94f68a0f05e1a05b0010f4335976942f439fba18b6aad8640a6",
+    "crates/circuit/src/gadgets/ecc.rs": "1410e96a15c78184153542656720dcc271b667c47cb51451e3e67da80d221ea9",
     "crates/circuit/src/gadgets/merkle.rs": "8590ae21e4e7da66982a569a0ca9f2c6aa3e433cdf7c08044d730395fca77437",
     "crates/circuit/src/gadgets/note.rs": "737c7db9592a14ab93ece30ab200e0314926288dc9685e00623628c58ffb6e57",
     "crates/circuit/src/gadgets/poseidon.rs": "2f26115e518610a504d33989d06912ece6e8f89a0478414f4e614d359c2343c7",
-    "crates/circuit/src/gadgets/range.rs": "501234b8cb72454620fdac0ea1fdaaaf03036a942ccba3c990ae12383489c7a2",
+    "crates/circuit/src/gadgets/range.rs": "d7bec1ec69238be79e194273d276659c12999017b7acaf07e75358a99f1c85ed",
     "crates/circuit/src/gadgets/witness.rs": "1466ef3a5acc46a045691ee17a5cdfed42b77b30d1d3bb6acec8f619bdf7d2e7",
     "crates/circuit/src/gadgets.rs": "db31af134edf7d9b12b74bd8bd13a3280b29ead74eca05fdd619aa72af23be4f",
     "crates/circuit/src/lib.rs": "88fdb325d5f314e587898d997578fc1b4570c4946ea60a92c3e7aad4955ae5f0",
     "crates/circuit/src/poseidon_transcript.rs": "5f0903111ff31c0759c574ff00e77a48aeee79874b880a3439b12ca4cf5a8f6c",
-    "crates/circuit/src/proof.rs": "cc99c545b6269b0c8fc671e77257e21169e57bc7b363ffb2b99c3a1e60ef01d6",
+    "crates/circuit/src/proof.rs": "3f6eef1f0d920d4fc23af919afdcbc8983f9e3ba734d15c770adbd5b846c2ee8",
     "crates/crypto/src/commitment.rs": "7566a6915760b08ccc0ca7b233def25b0bec158a6460df8f7e65f869a0bcf5b4",
     "crates/crypto/src/curve.rs": "fd73f675df438d069528587f7daa40f4807ff46d87095c8ad2c355b644569b02",
     "crates/crypto/src/diversifier.rs": "c325e09e3a275311dd79df0194a41ccda9acebea42ce91fcf534c27b319485f2",
@@ -40,7 +40,11 @@
     "crates/crypto/src/merkle.rs": "9caee9cc3f883fbc9de96ab2c48fad1c12205dfcf552752c78843ace3a937832",
     "crates/crypto/src/poseidon.rs": "3f1a21311d2378da347bef4ba3166893ced2ea8cee6e69ba12dd47da7587a5c6",
     "crates/crypto/src/secret.rs": "478a78c6d86302ca27b0fb0817d2e083e7aa619c1ade7eb59d459e7e0d5b6a69",
-    "crates/crypto/src/signature.rs": "9014bfc91ef36feede26960af07f76147afe1f7c7c73b397468a2ab84cc626aa"
+    "crates/crypto/src/signature.rs": "9014bfc91ef36feede26960af07f76147afe1f7c7c73b397468a2ab84cc626aa",
+    "crates/proof-types/src/action.rs": "5071739dcfc6ddec296f1b913904288fde677a27e8d0e672af72cdcb00a2233f",
+    "crates/proof-types/src/error.rs": "18f8a4693f4222ad173fc1a866da3bd21e1859c8fd437ea80f3b40496f35f913",
+    "crates/proof-types/src/lib.rs": "8cf33ac2c593f6dda9012ff0989d3f8a981edfd3259e547543a77752e5668f74",
+    "crates/proof-types/src/proof.rs": "71563a0cf51d8e28b3492d3fad4094b618a4f55d21e1aae92bf3989e9fb0ec50"
   },
   "source_references": [
     "plonk.rs ProvingKey fields",
@@ -51,13 +55,14 @@
   ],
   "overlay_metadata_sha256": "e90da4ef74ebc9667877e2de41b775516084ec294b8dd075ffeb7370943eaf7f",
   "critical_files_sha256": {
-    "crates/circuit/tests/prove.rs": "cdfb99ed7a6af1d383bb859503db11146849470cfb3ebcaf8c986a10ba1fed44",
-    "Cargo.toml": "2addc0e424d0bbc138518b4b31da75447c0e3f9af1f17ea796a8b3708b7f0a89",
-    "Cargo.lock": "ab152354d6998c833823c7fcff3ea9c1ffeb3f6fbada7f619d8386e32b39657d",
+    "crates/circuit/tests/prove.rs": "ae844898a33fe0490da653cc29d5c0ac90d364c703f993451620551007fa3192",
+    "Cargo.toml": "7c0ac2490c644721b2de1b8c6b50dc3a16e192a1d4836ad0608e8d0101df5da0",
+    "Cargo.lock": "c14052fc74d62f55c4fbd7f31718770439c2ab443ff8e0abd29245c7552bf871",
     "DEPENDENCY_REV": "a7534937e6b9bc95c389ad80f5a2ce96b4fea94db5adfdfededdcdab461024ff",
     "rust-toolchain.toml": "6b1cf8341d9a08d76c6deb1e9df90a0b208d0ef0d00ee05e0173e9cd4f0f425d",
-    "crates/circuit/Cargo.toml": "66048bb917a291c294fcce6cf83a03018d9126b167f9a22eef006caf5abaa5aa",
+    "crates/circuit/Cargo.toml": "7aeb1529645720323b53ba1f7a8316f83ff6875fc022b5f6491ee782f43d7100",
     "crates/crypto/Cargo.toml": "807d9321f7bb4d478b8f8081102af89c9ad122c9cb4cea7986c59bb50358e64e",
-    ".cargo/config.toml": "99127366851f0e638858689c74a6775f65d315fdf803fbffc2d2e1a9259cc5e4"
+    ".cargo/config.toml": "99127366851f0e638858689c74a6775f65d315fdf803fbffc2d2e1a9259cc5e4",
+    "crates/proof-types/Cargo.toml": "52661a4fe7f7d90381ed6e48475180677fa3ff831468384e6d4af021d514bc3e"
   }
 }

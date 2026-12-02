@@ -6,6 +6,21 @@ note encryption outside the circuit. The previous
 ek-only relation and its historical memory requirements. Its 35.52 GiB buffer
 count does not describe the restored circuit.
 
+The current proof envelope uses `KRYP`; see the
+[marker compatibility rule](../protocol/circuit.md#proof-envelope-marker-2026-11-30).
+
+The source binding also covers the engine-independent `proof-types` crate,
+which now owns the envelope encoding, public-input ordering, and plain witness
+helpers. Key generation/proving/verification remain in `circuit`. Moving these
+types does not change the audited circuit shape, retained-buffer model, or
+proof/VK/payment expectations. Source hashes include both layers so moving a
+helper out of the engine cannot bypass drift detection.
+The 2026-11-27 restoration report retains its original `RHA1` encoding evidence.
+The current complete-payment serialization pin is
+`c6eb0730faa5100f508c2d8bfa4034043b5373bdddc487d23e145c76cb9f9762`.
+It was updated only after successful transfer verification and wrong-branch
+rejection with `KRYP`; the raw Halo2 proof and VK pins are unchanged.
+
 ## Check a Linux runner
 
 This backend validation additionally checks the pinned maintenance dependency
@@ -69,6 +84,32 @@ manifests, lockfile, toolchain and overlay payload/metadata to the reviewed
 model. The complete installed Halo2 package is checked against its bound vendor
 checksum manifest. Source drift blocks execution until reviewed. This is a local
 reproducibility guard, not host/toolchain attestation.
+
+On 2026-11-30 the model's bindings for `circuit/src/error.rs`,
+`circuit/src/proof.rs`, and `circuit/tests/prove.rs` (under `crates/`) were refreshed
+after reviewing the envelope marker, host-side class/length checks, and their
+test changes. They do not alter the circuit configuration or retained polynomial
+counts. This source rebind does not replace the historical guarded run or claim
+a new RSS measurement. Direct test results are recorded in the
+[soundness map](soundness-invariants.md#kryp-marker-resolution).
+On the current development checkout, full source verification still stops at
+the missing optional sibling
+`dependency/registry/halo2_proofs/.cargo-checksum.json`. Prepare that maintenance
+checkout before attempting a guarded run; the source rebind does not waive
+the dependency/vendor check. Normal Cargo builds use the repository vendor tree.
+
+On 2026-12-01 the bindings for `circuit/src/action.rs`,
+`circuit/src/gadgets/{ecc,range}.rs`, and `circuit/tests/prove.rs` were refreshed
+after reviewing their adversarial **test-only** changes. The non-test source
+prefixes match the base revision, and the real proof/VK pins remain unchanged;
+the K12 shape and retained polynomial counts were not altered. The
+[coverage map](soundness-invariants.md#adversarial-follow-up-on-2026-12-01)
+records the bounded test results and remaining gaps. A fresh preflight reached
+the same missing maintenance-checkout checksum file and returned
+`not_ready` / exit 2. No source/vendor guard was bypassed, and no new guarded
+proof timing or RSS measurement is claimed. The
+[review source manifest](../reports/measurements/2026-12-01-security-review-sources.json)
+also pins the complete application/test inputs for reviewer handoff.
 
 ## Interpret proof and payment results
 

@@ -276,3 +276,130 @@ pub fn any_coords(point: &AnyPoint) -> (Cell, Cell) {
 pub fn affine_values(point: &pallas::Point) -> (Fp, Fp) {
     crypto::poseidon::affine_coords(point)
 }
+
+#[cfg(test)]
+mod tests {
+    use ff::PrimeField;
+    use halo2_proofs::circuit::SimpleFloorPlanner;
+    use halo2_proofs::dev::{MockProver, VerifyFailure};
+    use halo2_proofs::plonk::Circuit;
+
+    use super::*;
+    use crate::gadgets::witness::load;
+
+    /// Exercises the production short-value gadget with unrestricted field
+    /// assignments, bypassing `ActionWitness`'s u64 and bool host types.
+    #[derive(Clone, Debug, Default)]
+    struct ShortValueCircuit {
+        magnitude: Value<Fp>,
+        sign: Value<Fp>,
+    }
+
+    #[derive(Clone, Debug)]
+    struct ShortValueConfig {
+        ecc: EccGadgetConfig,
+        witness: Column<Advice>,
+    }
+
+    impl Circuit<Fp> for ShortValueCircuit {
+        type Config = ShortValueConfig;
+        type FloorPlanner = SimpleFloorPlanner;
+
+        fn without_witnesses(&self) -> Self {
+            Self::default()
+        }
+
+        fn configure(meta: &mut ConstraintSystem<Fp>) -> Self::Config {
+            let constants = meta.fixed_column();
+            meta.enable_constant(constants);
+            let advices = core::array::from_fn(|_| meta.advice_column());
+            let lagrange = core::array::from_fn(|_| meta.fixed_column());
+            let witness = meta.advice_column();
+            meta.enable_equality(witness);
+            ShortValueConfig {
+                ecc: EccGadgetConfig::configure(meta, advices, lagrange),
+                witness,
+            }
+        }
+
+        fn synthesize(
+            &self,
+            config: Self::Config,
+            mut layouter: impl Layouter<Fp>,
+        ) -> Result<(), Error> {
+            config.ecc.load_table(&mut layouter)?;
+            let magnitude = load(
+                layouter.namespace(|| "unrestricted magnitude"),
+                config.witness,
+                "unrestricted magnitude",
+                self.magnitude,
+            )?;
+            let sign = load(
+                layouter.namespace(|| "unrestricted sign"),
+                config.witness,
+                "unrestricted sign",
+                self.sign,
+            )?;
+            config
+                .ecc
+                .mul_value(layouter.namespace(|| "short value"), &magnitude, &sign)?;
+            Ok(())
+        }
+    }
+
+    fn check_short_value(magnitude: Fp, sign: Fp) -> Result<(), Vec<VerifyFailure>> {
+        let circuit = ShortValueCircuit {
+            magnitude: Value::known(magnitude),
+            sign: Value::known(sign),
+        };
+        MockProver::run(11, &circuit, vec![])
+            .expect("unrestricted scalar assignments must synthesize")
+            .verify()
+    }
+
+    #[test]
+    fn short_value_rejects_invalid_signs_after_successful_synthesis() {
+        for magnitude in [0, 1, 995, u64::MAX] {
+            for sign in [Fp::one(), -Fp::one()] {
+                assert_eq!(check_short_value(Fp::from(magnitude), sign), Ok(()));
+            }
+            for sign in [Fp::zero(), Fp::from(2), -Fp::from(2)] {
+                let failures = check_short_value(Fp::from(magnitude), sign)
+                    .expect_err("the short-value sign must be constrained to +/-1");
+                assert!(
+                    failures.iter().any(|failure| matches!(
+                        failure,
+                        VerifyFailure::ConstraintNotSatisfied { constraint, .. }
+                            if constraint.to_string().contains("sign_check")
+                    )),
+                    "expected sign constraint rejection: {failures:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn short_value_rejects_out_of_range_field_assignments() {
+        assert_eq!(check_short_value(Fp::from(u64::MAX), Fp::one()), Ok(()));
+        for magnitude in [
+            Fp::from_u128(1u128 << 64),
+            Fp::from_u128((1u128 << 64) + 5),
+            Fp::from_u128(1u128 << 65),
+            -Fp::one(),
+        ] {
+            for sign in [Fp::one(), -Fp::one()] {
+                let failures = check_short_value(magnitude, sign)
+                    .expect_err("short-value magnitude must fit 64 bits");
+                assert!(
+                    failures.iter().all(|failure| matches!(
+                        failure,
+                        VerifyFailure::ConstraintNotSatisfied { .. }
+                            | VerifyFailure::Permutation { .. }
+                            | VerifyFailure::Lookup { .. }
+                    )),
+                    "expected range constraint rejection: {failures:?}"
+                );
+            }
+        }
+    }
+}

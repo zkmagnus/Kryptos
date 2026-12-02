@@ -1,0 +1,1613 @@
+{
+  "captured_at": "2026-12-01T08:16:54.837224+07:00",
+  "status": "first remediation stage implemented; release audit remains blocked",
+  "toolchain": "rustc 1.100.0 (0ef1bc386 2026-11-09)",
+  "lockfile_before_sha256": "ab152354d6998c833823c7fcff3ea9c1ffeb3f6fbada7f619d8386e32b39657d",
+  "lockfile_after_sha256": "11f167b880f7a164f03b5e0135e64f06a408818269c12a36b2b2c1d078538d6f",
+  "locked_packages": 589,
+  "resolution_command": "cargo update -p curve25519-dalek -p url -p form_urlencoded --offline --verbose",
+  "unchanged_other_package_records": 586,
+  "package_provenance": [
+    {
+      "package": {
+        "name": "curve25519-dalek",
+        "version": "5.1.0",
+        "archive_sha256": "94c1aa5a9b7626ed65ac0cf5ea9d4f1547af89017fbac20bd4de40022fff516f"
+      },
+      "repository": "https://github.com/dalek-cryptography/curve25519-dalek/tree/main/curve25519-dalek",
+      "license": "BSD-3-Clause",
+      "created_at": "2026-11-29T06:38:12.593196Z"
+    },
+    {
+      "package": {
+        "name": "url",
+        "version": "2.5.9",
+        "archive_sha256": "f00cd2407bb42c0ef17be88d4cf020f5cceffd121665bac9b8b9493a369b3b1a"
+      },
+      "repository": "https://github.com/servo/rust-url",
+      "license": "MIT OR Apache-2.0",
+      "created_at": "2026-11-20T23:03:07.148548Z"
+    },
+    {
+      "package": {
+        "name": "form_urlencoded",
+        "version": "1.2.3",
+        "archive_sha256": "afa489199eaffb1211795df1c6236ce1ad0d41a6fa45250add73e3b02420f06e"
+      },
+      "repository": "https://github.com/servo/rust-url",
+      "license": "MIT OR Apache-2.0",
+      "created_at": "2026-11-20T23:02:49.484853Z"
+    }
+  ],
+  "vendor_verification": {
+    "packages": 580,
+    "files": 28328,
+    "protected_files": 202,
+    "protected_source_drift": []
+  },
+  "protected_sources": {
+    "files": 202,
+    "all_unchanged": true,
+    "directories": [
+      "vendor/registry/halo2_proofs",
+      "vendor/registry/randomx-bindings",
+      "vendor/patches/randomx-bindings-sys"
+    ],
+    "file_sha256": {
+      "vendor/registry/halo2_proofs/.cargo-checksum.json": "d07943634d02c5dcfe9eb46e7b5991e427c4c30ac2b0f832ce0945f6822eccce",
+      "vendor/registry/halo2_proofs/.cargo_vcs_info.json": "01e988a1979600a2a85618fc33a3d04b617b0a31687ad8f41a28008cce730ed2",
+      "vendor/registry/halo2_proofs/Cargo.toml.orig": "cee05be8dbb715e2ffe01ac2786715be63b2ef1f7f76d001a7d9a60f89cf0058",
+      "vendor/registry/halo2_proofs/README.md": "db05f8c53754a3d5f7ed8fea014a21549de870a702ad8e0cb057be9fbf8a2df7",
+      "vendor/registry/halo2_proofs/CHANGELOG.md": "d4116d4027cf0b6368e59be1f7b5efb17e7eeade20752722cc066391c497ea08",
+      "vendor/registry/halo2_proofs/Cargo.lock": "bc44278f7bb9d9e3c4536069c50118a4612bf5c738be09e750f5dd9ab1b5de15",
+      "vendor/registry/halo2_proofs/katex-header.html": "af229b3a09a1355f1653ea5603d99a15ebaf9931cea5e1096dc7f70223cc85bf",
+      "vendor/registry/halo2_proofs/Cargo.toml": "000e4fd99eae60cc85c5af69c51fec1ee37f223dee8f5aefcb0b598acb4b3fdb",
+      "vendor/registry/halo2_proofs/src/dev.rs": "1c0a9b9137eb7abebf78520e8ea7f5ccc287368c087960f05a3dd41efe1b47dc",
+      "vendor/registry/halo2_proofs/src/multicore.rs": "11b034451ede7a065bcb20a51d2cd6fd73ce258f19142d1c13b6e36ea01eac01",
+      "vendor/registry/halo2_proofs/src/circuit.rs": "1ab2feb34eb9b2e24e3a8a2b64498fea50f3f9f5e32a73f169e45fa5db466541",
+      "vendor/registry/halo2_proofs/src/transcript.rs": "1c027b2fcbe03e2846133c6fc4d26bac3d395318d3d0c0854fe3540ea989e455",
+      "vendor/registry/halo2_proofs/src/helpers.rs": "95166ec671d0a6e5f7a9df50e6c8b3918a2de6c3a067a36577a862c49dc594e7",
+      "vendor/registry/halo2_proofs/src/plonk.rs": "12b80139f13e6d51eb5913855ec6e7de89534e43ea41f989b50ddfe02f1a9a95",
+      "vendor/registry/halo2_proofs/src/arithmetic.rs": "36f493b56931ebca295d6f38b5500be6d26948830f3900836e3ae4243307bb36",
+      "vendor/registry/halo2_proofs/src/poly.rs": "fe5d6da71edce026969b05e2514234daf65348d4fd3c64f1024451b5a727f055",
+      "vendor/registry/halo2_proofs/src/lib.rs": "87ecbfa3de85666ce660fdc8bf896196b9f93585384fd6170868e84c8cf3686e",
+      "vendor/registry/halo2_proofs/examples/two-chip.rs": "5703df7f005cbd63eb59ccbcb06270d8f10199c827ecdbc004909a3a53794422",
+      "vendor/registry/halo2_proofs/examples/cost-model.rs": "d2957970bc61b7a3347bab7757469d3485ba1d5b452279c9a4f3aeb240d3daef",
+      "vendor/registry/halo2_proofs/examples/simple-example.rs": "d3b3733144e3acf0efbd4e786db2d2fa87dca424f23b326e334723f94bf08b38",
+      "vendor/registry/halo2_proofs/examples/circuit-layout.rs": "caa55737a2c75b52c6ae10eb18a4591e383dead56bf011ba988a02838b0fc2f7",
+      "vendor/registry/halo2_proofs/benches/hashtocurve.rs": "2989e241973ca9440b0308b78e21afcff37ce7f7911295b0a9d635ee017fbda7",
+      "vendor/registry/halo2_proofs/benches/dev_lookup.rs": "690f2e0ed78db54184ce4b082386ee7edd8b9fbcb7a929bd2c5462a6da725efc",
+      "vendor/registry/halo2_proofs/benches/plonk.rs": "0f89cbe66b5b54ef90448843352bf321158376df34f1b05f1ed11b673dc54036",
+      "vendor/registry/halo2_proofs/benches/msm.rs": "ce663a245f05adb653ce44b4d1c4f8d1f5a07075249cc218355a8dfb153c1a82",
+      "vendor/registry/halo2_proofs/benches/arithmetic.rs": "d180d266d27829f984b0470ceb88653bd8637770f27d02fa4466aefb5ffd357b",
+      "vendor/registry/halo2_proofs/benches/fft.rs": "a5f4788a49b46350e7bcadd1e46b52d3f5551ff8ddf6bbaa1d9368c0559eca6a",
+      "vendor/registry/halo2_proofs/tests/plonk_api.rs": "aca8a3f1330493068ff4d30d587fe75716a532f273754810ecff92eb9b7dca95",
+      "vendor/registry/halo2_proofs/tests/plonk_api_proof.bin": "22abccd530cd2d96e2d4d024dc63764fb5ce7c3874bfc212ade8dbc9d01515c6",
+      "vendor/registry/halo2_proofs/tests/fingerprint_export.rs": "7ec4b54dd46e2a6189a644cf1628809c55824ebe3f86b459e745434e4293200a",
+      "vendor/registry/halo2_proofs/proptest-regressions/plonk/assigned.txt": "a493c1f7e33394eaa5944cc492763c8f60da8b22a472095083f0802b08f5301a",
+      "vendor/registry/halo2_proofs/proptest-regressions/plonk/circuit/compress_selectors.txt": "a37f87d34470118985191b8fee01a512df338346b0f7ba03a4b66eb7d704963f",
+      "vendor/registry/halo2_proofs/src/plonk/keygen.rs": "01a92268b3e6997c4baf606454af1556003f999ae0565d94107b92fcb275b694",
+      "vendor/registry/halo2_proofs/src/plonk/lookup.rs": "d6923b5f9f82f52a646fae18e4b512c4c6ff086c09641537434177eb2e974356",
+      "vendor/registry/halo2_proofs/src/plonk/assigned.rs": "5c5e6ad6f61174b17e74664431ca65f2ea8f74b414fb9919f0dd5eac1844ed83",
+      "vendor/registry/halo2_proofs/src/plonk/circuit.rs": "697d3b0770d2fd53c9000ce2115bced32c8630f9daf9e43c92d000846d515a1a",
+      "vendor/registry/halo2_proofs/src/plonk/error.rs": "d1e92d05a98581665babbbeb254410e561338c058cc93deda4d08cf9ef927764",
+      "vendor/registry/halo2_proofs/src/plonk/permutation.rs": "8c12169e2fac91f4f2dd4a0a4576357b9a54dda21cd8e400ad088b0e24500410",
+      "vendor/registry/halo2_proofs/src/plonk/prover.rs": "97d654d0bdaacb66915d6d25fec404ece68c4e2db3a9502a643189799b489b86",
+      "vendor/registry/halo2_proofs/src/plonk/verifier.rs": "2c8cb9bec7c085b9de50eaf3dd8caa6eeb1e0254e9a555974602373e6017e91d",
+      "vendor/registry/halo2_proofs/src/plonk/vanishing.rs": "b664ff3220d71fb1d89d809d628e1969ff5bdd38edbba863733960a1213407bc",
+      "vendor/registry/halo2_proofs/src/dev/cost.rs": "716450bf3e5ff353a03ee2eb96c630e5fbc952fa1edd133544d1ebfefae85cd6",
+      "vendor/registry/halo2_proofs/src/dev/metadata.rs": "def5eafe66b5055af7e2a19da6df4393851da0892bd9b8b813191499f12beb7e",
+      "vendor/registry/halo2_proofs/src/dev/tfp.rs": "fc0c31b71e8d38d910be878b93ae14e28028637a9cb1410e66fdaa75d6f0612d",
+      "vendor/registry/halo2_proofs/src/dev/gates.rs": "8ad6eadef00f86a366bd39d10575d143697bddbad00adb888af3d8bd22c2c8db",
+      "vendor/registry/halo2_proofs/src/dev/failure.rs": "883236ee48d9499ceeffa06b7e0f683c6cb16f7f0de4bc0d8e8daa0c425d5b4e",
+      "vendor/registry/halo2_proofs/src/dev/util.rs": "6ac620e7aa930ed09789e8447c73eb44c3b19bbc6995a53753262c2935f14493",
+      "vendor/registry/halo2_proofs/src/dev/graph.rs": "e2896c24855ed9ae5eca20dd787d4a5d1b90df47806c39d3ed36a594a2377ec2",
+      "vendor/registry/halo2_proofs/src/poly/domain.rs": "7cbe623a71732c6b0e1d99f409d53feffb1db4d867e4fb40bf582f5d26ad41ab",
+      "vendor/registry/halo2_proofs/src/poly/multiopen.rs": "2dca0004c1c6eaef120c2a7318b4c83133e420aeaccedc1089df212c1e1388b9",
+      "vendor/registry/halo2_proofs/src/poly/commitment.rs": "5fa90debb5644ddcf8f44509ee9898e4952c7256f09c54b0124c70465129a670",
+      "vendor/registry/halo2_proofs/src/poly/evaluator.rs": "52783c3ac782cf5b487a9756165456bf0da2841fc6a462f076712f59f6263821",
+      "vendor/registry/halo2_proofs/src/circuit/table_layouter.rs": "703cefd2716199ab58875f73fc6b40961444207c7b10bdaa7d6569497fcb529c",
+      "vendor/registry/halo2_proofs/src/circuit/value.rs": "3dd5b834ca89c0aed59a5b37eaebc9f74dabdb47f556097e8d5717546474e16a",
+      "vendor/registry/halo2_proofs/src/circuit/floor_planner.rs": "73c23da5835a26594486155a010b48bbef7e81cf7aab3ff443e790763bcdf158",
+      "vendor/registry/halo2_proofs/src/circuit/layouter.rs": "be0d46973890b5557543da47ee781b384221fd5b9489d70809682a5a173f5dcc",
+      "vendor/registry/halo2_proofs/src/circuit/floor_planner/v1.rs": "1801cbb554cc55265dea4b2865eb59c483ad64489349b03eb5823f7590c41e18",
+      "vendor/registry/halo2_proofs/src/circuit/floor_planner/single_pass.rs": "f6f983929bbb2c37b70afddb5a1ed61ec387b9411aa297cc9ef1d565e0c9fb4e",
+      "vendor/registry/halo2_proofs/src/circuit/floor_planner/v1/strategy.rs": "aa08a851f21b8d37b7d1bc89f0cfa1ba56f9db6cff07cf1de236d9c88cc05649",
+      "vendor/registry/halo2_proofs/src/poly/multiopen/prover.rs": "28f5bf10de5059b4472714dd0751201cd97f8b98d36eebc700cfce35f265b403",
+      "vendor/registry/halo2_proofs/src/poly/multiopen/verifier.rs": "1c476358af882be7dbbf65139ce09854bbc5e2c19e7857faa9df60f24fdb2929",
+      "vendor/registry/halo2_proofs/src/poly/commitment/prover.rs": "04d2ea2f3968fb84353d34359160393ed83e23e2a123b525e0208a22ef12bb25",
+      "vendor/registry/halo2_proofs/src/poly/commitment/msm.rs": "2afe7dbe09798b3ca40121a3d4662c01660b23eced5734755a44d0f09d6e8eff",
+      "vendor/registry/halo2_proofs/src/poly/commitment/verifier.rs": "cc968a52d1e95d1a24f39a614f6a59e6ac31740705402d4c7ac2cd623679df9d",
+      "vendor/registry/halo2_proofs/src/dev/failure/emitter.rs": "7aadd3c31e3945a40d6f2d889037217a2117b4356c3efb03ef8a8933427a5f93",
+      "vendor/registry/halo2_proofs/src/dev/graph/layout.rs": "5a88133c3b1b9bccc34673f2612710703ea37ac3c6f91b4739ddf59f247161e6",
+      "vendor/registry/halo2_proofs/src/plonk/vanishing/prover.rs": "46dd52175df3c70d7007603310c7158b0236abbdede0b8232ee6fe7908c17b6f",
+      "vendor/registry/halo2_proofs/src/plonk/vanishing/verifier.rs": "84ce758c8bde1efd43d9f7882f12a17909a4036a55e775f11dedf825cf8a8e60",
+      "vendor/registry/halo2_proofs/src/plonk/permutation/keygen.rs": "211d0c1902d941739a03398b3cda0759d923569983af7c1b4a9272044f14bc1f",
+      "vendor/registry/halo2_proofs/src/plonk/permutation/prover.rs": "daf6eb0fc8e81c6ba5d05a1790ed5b1a2ec273d8529af8d5e69d9b6925599c91",
+      "vendor/registry/halo2_proofs/src/plonk/permutation/verifier.rs": "09bc9b6ac9200d1c4e3015b3ed642737375f81ddda2f38ecebec98d5a528e179",
+      "vendor/registry/halo2_proofs/src/plonk/lookup/prover.rs": "6435c7c2f57500da4530f5ca051d82518ec5c5e5dc53772a38e818b0511afd06",
+      "vendor/registry/halo2_proofs/src/plonk/lookup/verifier.rs": "b2c7f87f441a756cac394d0fc342bdeea5d6c06eea21526eaae5194207d2b6b6",
+      "vendor/registry/halo2_proofs/src/plonk/circuit/compress_selectors.rs": "95e78cb9dea30e887727a09dcf29c39fa2c9e5c6392f7c45a661ca6a9338d086",
+      "vendor/registry/halo2_proofs/src/plonk/verifier/batch.rs": "16f6dbe02c60031be6e6e7454277a081dba6ef335979fe8ddd730fbc5ee1104e",
+      "vendor/registry/halo2_proofs/src/plonk/fingerprint/mod.rs": "9c0c55aa94658ae00aa2aa6cd19219f547e9c34845469129257293713482b1bf",
+      "vendor/registry/halo2_proofs/src/plonk/fingerprint/vesta_lean.rs": "81d1ae85ad3fbcf765b97fa57ddaacd31869e1e5031975cf3cb68e34d7800fdc",
+      "vendor/registry/halo2_proofs/src/plonk/fingerprint/transcript.rs": "95d66fa2ee46eeb49551cd760c26e18008adc1bb6e620181efe63029c391bcaa",
+      "vendor/registry/randomx-bindings/.cargo-checksum.json": "c9e977650c99ee00e2f8b69eb7139d02262e4828116685150d97ac30479b0bae",
+      "vendor/registry/randomx-bindings/.cargo_vcs_info.json": "b6dc4a36994219650c1e9b7d570a0bc91d6b6d3cbb38e629c20169edfb6d2d2b",
+      "vendor/registry/randomx-bindings/Cargo.toml.orig": "c00651d27270a4fa6e63055c90658cc94fa32a860dcb984d31a10eac7459e97d",
+      "vendor/registry/randomx-bindings/README.md": "9675e42df66ae61d91dc9cea47aac0b8330bd8c9a4a389f6c326a41b3b443727",
+      "vendor/registry/randomx-bindings/LICENSE": "70831a0e6f9c4edc369de6074e86600fbc5d526f3614a1da64f24127bf97fffe",
+      "vendor/registry/randomx-bindings/Cargo.lock": "20e1dc09f3464c45d71700efc83becb556c130c3bfe7d104dceb6bb3db04a2b4",
+      "vendor/registry/randomx-bindings/Cargo.toml": "6a77f567b378bfaf397a28794e92b0e09552951f6eb48a6d9b673cddb8211ff2",
+      "vendor/registry/randomx-bindings/src/vm.rs": "7035bb57ec085f664e320c27e38f7f510961c366cdafbf15069545d79119c0ce",
+      "vendor/registry/randomx-bindings/src/error.rs": "ec73173ba630342e6335b0861793da25614afc29e5f8d327d69b0a9c7301d329",
+      "vendor/registry/randomx-bindings/src/dataset.rs": "0ddb83e28cc0d44bb08f70be724321e3b05098e244bb3463fb377d9723b646d3",
+      "vendor/registry/randomx-bindings/src/cache.rs": "bb7a835ad8ae03898cac55b4142d235608b85604e3e94000920f160e18621653",
+      "vendor/registry/randomx-bindings/src/lib.rs": "beb260a8e6704366990105aadc722c92b36a6f59165eec407e0fee722509e4eb",
+      "vendor/registry/randomx-bindings/src/flags.rs": "bec7cc6ac7a6b39de435d66d36df8aa105ecd05c071de7c64e4dc2f59f3886ab",
+      "vendor/registry/randomx-bindings/examples/multithreaded.rs": "4160dcda6e020a116afabe726a9fa614e42bfa253369536fd7afa72e929a010a",
+      "vendor/patches/randomx-bindings-sys/.cargo-checksum.json": "f12d14577f27034a38c8084fa0036a7493344d957d7873950264646c8987d0b5",
+      "vendor/patches/randomx-bindings-sys/Cargo.toml.orig": "43c3049118618ea7048dd46c300f5b958a3d222172f927157131f2f9b6c52ecd",
+      "vendor/patches/randomx-bindings-sys/build.rs": "ae26770ac8a5273e8aa1ddfc640b81a7aa070473824f5ba2cb8fea411068b9f7",
+      "vendor/patches/randomx-bindings-sys/README.md": "c697ebed611cd04d224b29c0f05ab3d03b5b846f74188ee3da6081f359e8ec16",
+      "vendor/patches/randomx-bindings-sys/.gitmodules": "6195cf2bb8f864d5e0443de848065ca42624b4866348c92db619789a6217ecbf",
+      "vendor/patches/randomx-bindings-sys/LICENSE": "7d85758a95990168395d0940b2a103b6be0c2eba3995f00cbb59d23a86c2214e",
+      "vendor/patches/randomx-bindings-sys/.gitignore": "2ebe6cb6f5289849dce5a8a6cdd77e06b1385302c862982f8e181c4782d19214",
+      "vendor/patches/randomx-bindings-sys/Cargo.toml": "fb7270b809950010835f1c922cc06821b2df617d929a6381473b989ce0c2fa06",
+      "vendor/patches/randomx-bindings-sys/src/lib.rs": "c31673a171d2fe26ab299d0d902c1b81a9376a64c42e66269b4bf04852a7d5ba",
+      "vendor/patches/randomx-bindings-sys/randomx/CMakeLists.txt": "a8a9bcfe818f18f144ba589dc4df80f60b7eeb1d286d4dc469b820a692e55677",
+      "vendor/patches/randomx-bindings-sys/randomx/src/argon2_ssse3.c": "087d0112497fdc359fed8697c8ea76e429f9910a2f3eab92d9ff398412e8e707",
+      "vendor/patches/randomx-bindings-sys/randomx/src/instructions_portable.cpp": "bd2b2f8c3753b955e1932688c70c2c2966b7c467f8139ce5a53c94276404323e",
+      "vendor/patches/randomx-bindings-sys/randomx/src/reciprocal.h": "fe6babdd370df8b42eb4e5ad1ce5ca461552d4e2a2f35eefb86b555dbf96d61d",
+      "vendor/patches/randomx-bindings-sys/randomx/src/superscalar.hpp": "7c12c3c2dadcbbe37693ff3020d7d1f1e63ce5411eb95fd9ec64ada266dbe729",
+      "vendor/patches/randomx-bindings-sys/randomx/src/jit_compiler.hpp": "74c1bb93d520428512883b79a8d0bea7ff998f3bcee082bdfbf885876fb903a3",
+      "vendor/patches/randomx-bindings-sys/randomx/src/allocator.cpp": "490f6e556c3eee2139d7e143009f868609be66e14cf5ac23a49c03d8d537f121",
+      "vendor/patches/randomx-bindings-sys/randomx/src/randomx.h": "4e32bc8a7f8e8e2b0ca4fb28138ebb92d72bb462163b83b4de1c81fdff8666f1",
+      "vendor/patches/randomx-bindings-sys/randomx/src/common.hpp": "ad06a05117d79aa6ad3312dac7308874511f5c638a52603cec7ecae2b98bbd47",
+      "vendor/patches/randomx-bindings-sys/randomx/src/virtual_memory.hpp": "d6c4c8835393332902e56aad3cd5e11c49516f496a220c321a21f498bc0bd595",
+      "vendor/patches/randomx-bindings-sys/randomx/src/instruction.cpp": "afe99f70c99d59021c21376ab8721c06ad543136e937092dd1559e991a36757b",
+      "vendor/patches/randomx-bindings-sys/randomx/src/vm_interpreted.cpp": "0f87679abed6c6e6230fda7a6860775413e86f3fe5a5799d1019f50ecb181ade",
+      "vendor/patches/randomx-bindings-sys/randomx/src/jit_compiler_x86.cpp": "7efb94e8f45a51e096679ddd5f07b3f711d2d19d0cd773c4f738a2e874eb7ba3",
+      "vendor/patches/randomx-bindings-sys/randomx/src/vm_interpreted_light.cpp": "bdc605edd7c20612ede85a2f2fc75748a435b3342dd49bc4946ba443dde43c01",
+      "vendor/patches/randomx-bindings-sys/randomx/src/assembly_generator_x86.hpp": "d2243ea7e1bb10e8696dc6523ea6715f3227c144ea6ce39cede83e62e45176ef",
+      "vendor/patches/randomx-bindings-sys/randomx/src/reciprocal.c": "ed979b3c2007034e11a1659fbb491f895f56c0711b27aa7e687e1986d8cf62fd",
+      "vendor/patches/randomx-bindings-sys/randomx/src/jit_compiler_a64_static.S": "4ec7b68a7763b88d242c798663b8b84ad71360f297537574e3d0f016fd8d6145",
+      "vendor/patches/randomx-bindings-sys/randomx/src/argon2_avx2.c": "2f92b2688de14a29a0c5778e53e19443f56b14315563d10bebaf0cd5d86705cc",
+      "vendor/patches/randomx-bindings-sys/randomx/src/blake2_generator.cpp": "6aba8e4565e38583fa1243d2ad75a2fcf2aea33de1350ce8b790abd5cfacd920",
+      "vendor/patches/randomx-bindings-sys/randomx/src/dataset.cpp": "0b847c995e096bcb7c51be44833a730a76b25288cafd2793251524116edc20b5",
+      "vendor/patches/randomx-bindings-sys/randomx/src/jit_compiler_a64.hpp": "8c67df80be5baa9cf14763df365d9178d71c2e773ea510476d22a78099ec7605",
+      "vendor/patches/randomx-bindings-sys/randomx/src/aes_hash.cpp": "01901c2b7511c00547969039317ce370ebb8d75d35f55c26a3e117dbe77b063c",
+      "vendor/patches/randomx-bindings-sys/randomx/src/bytecode_machine.cpp": "1cc8f2e8872ac9508d4e2e1297e58f50feecea6bc13c320b31f60ae86f779575",
+      "vendor/patches/randomx-bindings-sys/randomx/src/jit_compiler_fallback.hpp": "fb17f5f61a9c136e1f6e537bd09056a719fc6c14b02e15126876c5aaaad7ea4a",
+      "vendor/patches/randomx-bindings-sys/randomx/src/aes_hash.hpp": "322ee47cf6587da3cb4648db2d7c3f14ee82e9d2b7e92030e685c3546efbfe4f",
+      "vendor/patches/randomx-bindings-sys/randomx/src/jit_compiler_x86_static.S": "1aea6dbe48d099bbf5ff890aea1b21eb069df3b9959f3eeb8048b47849e0bb97",
+      "vendor/patches/randomx-bindings-sys/randomx/src/bytecode_machine.hpp": "0403c4f6c924649f7c55a2b5c18f8d3268d04a57782c94e02c058ad6fea92d0a",
+      "vendor/patches/randomx-bindings-sys/randomx/src/jit_compiler_a64_static.hpp": "6450cc9f96c2a1df4e1c5f9f3a585458e1cdb87b1b22bb1bd1feb7c9b9416faa",
+      "vendor/patches/randomx-bindings-sys/randomx/src/jit_compiler_x86_static.hpp": "988d5c0c7cf8dacb0732101fe07265b2fde0acda6b1c416a423e6787bd03145e",
+      "vendor/patches/randomx-bindings-sys/randomx/src/blake2_generator.hpp": "a74baa4c6207d8c9e003243c930e9ad35989d95cd3afc6c8768ce36870fca0a7",
+      "vendor/patches/randomx-bindings-sys/randomx/src/argon2.h": "f4a952bbdb27fd4ade4fc1c9c0128a2502c7e36bc360f458b3070efb4c56d9c8",
+      "vendor/patches/randomx-bindings-sys/randomx/src/instruction_weights.hpp": "cdc3025870d64d53685a434a2744ebaca6510e3bee8dc0ec8a46d6e962f06e4a",
+      "vendor/patches/randomx-bindings-sys/randomx/src/virtual_machine.cpp": "0be785afbefcd054a6cad3c48ff13f7182bbeb7ffe8b7f5409bcc0f9125367fa",
+      "vendor/patches/randomx-bindings-sys/randomx/src/program.hpp": "f1bb872181288c3bf4460039796f4ef708490dcf9d3cba6d0d4da00c72c1a9d4",
+      "vendor/patches/randomx-bindings-sys/randomx/src/soft_aes.cpp": "72fff42b099b43413e14f2b793d70f546e21a2737d67bae1311c98f0159fef36",
+      "vendor/patches/randomx-bindings-sys/randomx/src/intrin_portable.h": "c2f94447376fde271af2f2ad7100891863cdaaf567bbb0a33d8af7231bec34c5",
+      "vendor/patches/randomx-bindings-sys/randomx/src/randomx.cpp": "c7c1b7b7284d495f30e7eb1d2cce368d84013f2d02534111db0e6d59c5314973",
+      "vendor/patches/randomx-bindings-sys/randomx/src/superscalar.cpp": "7640fea4dd6c7cb98913b2183a755592c7c264ebfa0d39b92074c616a918758c",
+      "vendor/patches/randomx-bindings-sys/randomx/src/soft_aes.h": "91f50fa8d8a942d7fe78ad48d588f87e9eb62800ee68e1c6298cdc1c86e5fff2",
+      "vendor/patches/randomx-bindings-sys/randomx/src/vm_compiled.hpp": "c75e7af8c02738e9cc13899291ed8d4add11e41c48856c1bea15190b0e2f7a51",
+      "vendor/patches/randomx-bindings-sys/randomx/src/cpu.cpp": "ff9da23ebb0ea01427c345dbbf45817ec195b4913abb8f5d7ddffe50551ac3d9",
+      "vendor/patches/randomx-bindings-sys/randomx/src/assembly_generator_x86.cpp": "9d2f7e5125ee219b13c643be93c7c52a38c4b4553d2334487e458d0189cae9c4",
+      "vendor/patches/randomx-bindings-sys/randomx/src/argon2_core.h": "e8c7a6c0010e169d96cbc7b7116f82aa500f84bc60b05f12d2344bf7364c148e",
+      "vendor/patches/randomx-bindings-sys/randomx/src/vm_interpreted.hpp": "4a69a48c264515c6febfdd11a8b919b091beade35abe0231a2ad8a90d3921bab",
+      "vendor/patches/randomx-bindings-sys/randomx/src/dataset.hpp": "45a0c981c4615a52ae16003611153793fbcf65a8aac4046afe4b9fb2433cd182",
+      "vendor/patches/randomx-bindings-sys/randomx/src/vm_compiled_light.hpp": "cd01998bf897b01f2d34e5b64c8478e398ad74b2f327351c3ed56e6b68775856",
+      "vendor/patches/randomx-bindings-sys/randomx/src/argon2_core.c": "0a61aa1a747f53ac9d108c9ad5110681bf802643f347158f414df5fac8b17fab",
+      "vendor/patches/randomx-bindings-sys/randomx/src/jit_compiler_x86.hpp": "802e8ac6e11eab2d1bc5623a71bad800f97b6ccdda1205468fe7eb545e529e9b",
+      "vendor/patches/randomx-bindings-sys/randomx/src/vm_interpreted_light.hpp": "c9e17fc8e2ca933d82506fca33cf099e4e2d2396e1da62b561438e1665dc4bab",
+      "vendor/patches/randomx-bindings-sys/randomx/src/instruction.hpp": "aa66ada9914850ab00641a7fd31be02705218baa8caaa6819c9607681ecfc7d4",
+      "vendor/patches/randomx-bindings-sys/randomx/src/virtual_machine.hpp": "93df7c8279dbc1942adf74473bc722234c25275e37812bc490f5e7598401c235",
+      "vendor/patches/randomx-bindings-sys/randomx/src/virtual_memory.cpp": "1b31e37b04337c7a0ae6b7ffcaf2a58e5418f9133bcdcefb7156882f8dedfbc4",
+      "vendor/patches/randomx-bindings-sys/randomx/src/configuration.h": "637719f77c263cab40ca306ca0326ef37d6f6eb12564c7feb5c74c0426c74051",
+      "vendor/patches/randomx-bindings-sys/randomx/src/argon2_ref.c": "5c2f9e59e7b7f7b252a219f46dcae28f67c7e35f03a7e489eae7ed82ddffd21e",
+      "vendor/patches/randomx-bindings-sys/randomx/src/vm_compiled_light.cpp": "3bcce854e8c79d8fa403760c799789c758a3eed17bdb00ed0033627d1362f6d7",
+      "vendor/patches/randomx-bindings-sys/randomx/src/allocator.hpp": "4b8ed62b772fca75cbfe2d3a18eb1c6823576df4e9371c6988b1f0d3005f7bb8",
+      "vendor/patches/randomx-bindings-sys/randomx/src/jit_compiler_x86_static.asm": "483b4a1c791e10d63ef5a7c80f553f08be513b2d29b3e1737544fc394336d9e9",
+      "vendor/patches/randomx-bindings-sys/randomx/src/jit_compiler_a64.cpp": "58799f2d73bbabb8af86daba4bac2b9fb10daf344b9ee780117df583b65308fc",
+      "vendor/patches/randomx-bindings-sys/randomx/src/vm_compiled.cpp": "dc49183c0b864c93e555149296f5b132f9951779a54b7291abcbe2dbace69fc9",
+      "vendor/patches/randomx-bindings-sys/randomx/src/cpu.hpp": "44e5de2d9c94b0873cb9de6c1273251dee1035262ed07db2300d33b705c3d9a3",
+      "vendor/patches/randomx-bindings-sys/randomx/src/superscalar_program.hpp": "741696ef4c24b222b38bfc96c23ce72f00808ec4e18fcc9194d834d64ec5fcb1",
+      "vendor/patches/randomx-bindings-sys/randomx/src/asm/program_sshash_prefetch.inc": "84efa421595bbfe89655cf2d055565214d730d08025d2c334e53ecba6f6235c1",
+      "vendor/patches/randomx-bindings-sys/randomx/src/asm/configuration.asm": "e32986858ab7399d32a4b6eb3d130037f34c205d1da7415713ad9f6fd3105e76",
+      "vendor/patches/randomx-bindings-sys/randomx/src/asm/program_read_dataset_sshash_init.inc": "65737e6d0d9d85527a39cb1249d7b045695723bd2f14c7e43c6a70eef3f6f9a4",
+      "vendor/patches/randomx-bindings-sys/randomx/src/asm/program_sshash_load.inc": "c5a85a7a2ad8e31c78905b5591f14d18ea5293c9576c7bc1f08c63c2e55ac6e6",
+      "vendor/patches/randomx-bindings-sys/randomx/src/asm/program_read_dataset_sshash_fin.inc": "a036daeccc0dd8fe6d880068c785f9df98874bf764fc7e6d5a11249b5689e1b4",
+      "vendor/patches/randomx-bindings-sys/randomx/src/asm/program_loop_store.inc": "6de190449920c7469cdaf86fbb06efda16f866362cae4e21020af80865656d8e",
+      "vendor/patches/randomx-bindings-sys/randomx/src/asm/program_epilogue_store.inc": "4b06910eb5a0b1b03dde396042077dbc57343ad00a8ab786d38340ac55c2d79f",
+      "vendor/patches/randomx-bindings-sys/randomx/src/asm/program_sshash_constants.inc": "ac099ab22ebc891e8c9a4dc0d98fa22c8fe48f9e6143fe9c7090d93e2ecebd61",
+      "vendor/patches/randomx-bindings-sys/randomx/src/asm/program_prologue_win64.inc": "2bb512f6588a46f6675a57332722e16fc6516776e720c59fa1078c82c7f26789",
+      "vendor/patches/randomx-bindings-sys/randomx/src/asm/program_prologue_linux.inc": "9e61610bcacd5f1b9aede510e1ba5002b0b3162b4389f6eeacaaa33913652ea7",
+      "vendor/patches/randomx-bindings-sys/randomx/src/asm/program_loop_load.inc": "4bf2934b9a1a2378628b09fe14816ca91caf99ce166ab2880c6c04030d0d30f6",
+      "vendor/patches/randomx-bindings-sys/randomx/src/asm/randomx_reciprocal.inc": "374837203e27902d778be47837d3c00d0713eb8ab3ab0c9b87abbe470acf2519",
+      "vendor/patches/randomx-bindings-sys/randomx/src/asm/program_xmm_constants.inc": "5a7275138872f53b3312c3bb4fb834842c1d04a1bca91fcfa9be33072eaea4fe",
+      "vendor/patches/randomx-bindings-sys/randomx/src/asm/program_epilogue_linux.inc": "0187b457c75dbf5890af8b34050a44eb9cd8f1d53799babf214800d4722cdeb3",
+      "vendor/patches/randomx-bindings-sys/randomx/src/asm/program_epilogue_win64.inc": "0017295562d15b1228f8c8e8581a1da1d048cbb1ce8ebd5026871201d70dfc02",
+      "vendor/patches/randomx-bindings-sys/randomx/src/asm/program_read_dataset.inc": "1f23120ffbe0331042179fee59505ae9ff8fd8bc9ef096f1a9da3c08d24a80e2",
+      "vendor/patches/randomx-bindings-sys/randomx/src/tests/runtime-distr.cpp": "b852ee2a132b0246d7dc0e293022da0f948267fdad5cc58ea855d4a766f70ac9",
+      "vendor/patches/randomx-bindings-sys/randomx/src/tests/utility.hpp": "bfa02e35889083dce7ae1b419af24e87568a0e881c5f2944416163aae04edc7b",
+      "vendor/patches/randomx-bindings-sys/randomx/src/tests/stopwatch.hpp": "49689c244ba66332b24ec1b2110c809f2b5f4d09d8a27a6756bc192a98679651",
+      "vendor/patches/randomx-bindings-sys/randomx/src/tests/scratchpad-entropy.cpp": "a5fc7990af737e90129555853fa5ee9f4f484706bfe232706ca4da00d7e484d9",
+      "vendor/patches/randomx-bindings-sys/randomx/src/tests/affinity.cpp": "22159ea587869ee150430c9e43daad16610db82028d54fce01d587528260506e",
+      "vendor/patches/randomx-bindings-sys/randomx/src/tests/tests.cpp": "c8fc25f15268d14849aa740c13fc8935bd0f2d2a4879baced1b375887c8ea0ed",
+      "vendor/patches/randomx-bindings-sys/randomx/src/tests/superscalar-avalanche.cpp": "095450c5afdd748d2835ee23918c7d4cd3587e8800c95615f390b843737809e1",
+      "vendor/patches/randomx-bindings-sys/randomx/src/tests/api-example1.c": "92811fd134b31af0388a85acf6da478dbf105815dc79497e9fa531e4368edea5",
+      "vendor/patches/randomx-bindings-sys/randomx/src/tests/code-generator.cpp": "f4c5c0ab3de51267954dc84a422a2e10e214720dc354958aa1a32400b6b3a84e",
+      "vendor/patches/randomx-bindings-sys/randomx/src/tests/superscalar-stats.cpp": "5e723362d71d24f1872ad17516a35fd75ad3a8f45d8c085d37e59570136a7c0c",
+      "vendor/patches/randomx-bindings-sys/randomx/src/tests/jit-performance.cpp": "4a6212bc53ed83a71dcda3fbb25c5badc51d51ded83f723a202ab15850cbfc1c",
+      "vendor/patches/randomx-bindings-sys/randomx/src/tests/perf-simulation.cpp": "22f2553e9c5664858a6c7f082268296aaa25a5ef6fa2e6940be9b891efd37e21",
+      "vendor/patches/randomx-bindings-sys/randomx/src/tests/superscalar-init.cpp": "1dee9c068bbcf1c3735fc6d33b90325d37db30fe25cfa7f5d3e40a1ba058067c",
+      "vendor/patches/randomx-bindings-sys/randomx/src/tests/rng-tests.cpp": "0affbf804ac8f3e725ee2229ef53164c73600800b71d450eea220384f6610d9d",
+      "vendor/patches/randomx-bindings-sys/randomx/src/tests/api-example2.cpp": "a470f8ce11fd8de3e552b80a294f8912544fd6b12ed4fd722dce460b8c5c10ab",
+      "vendor/patches/randomx-bindings-sys/randomx/src/tests/benchmark.cpp": "4484a423e4955bb2e1d292447e68990ae2a403d0248103034e26cfbfcc7d00e6",
+      "vendor/patches/randomx-bindings-sys/randomx/src/tests/affinity.hpp": "e9f744bc9748ac3db9436541af7854d2edd9c525f440ebdca316fccca012ffc1",
+      "vendor/patches/randomx-bindings-sys/randomx/src/blake2/blamka-round-ref.h": "fb5066c13e1144dbabcce2a813eca0d15fbb2e20b71b58b02a05602ca61a4d48",
+      "vendor/patches/randomx-bindings-sys/randomx/src/blake2/blake2b.c": "71284511ea05c25665bdd47114ff7e63a478f2773c3af557ca2fb56db29de721",
+      "vendor/patches/randomx-bindings-sys/randomx/src/blake2/blake2-impl.h": "53a14224755794ab8ad8107b46c3988ef2e286cc5deae6a8e58f635c057db083",
+      "vendor/patches/randomx-bindings-sys/randomx/src/blake2/blamka-round-ssse3.h": "48fba2c681dd8423acc1a5bad33f4e5b179e25462b3b1f53061d3054d38d2982",
+      "vendor/patches/randomx-bindings-sys/randomx/src/blake2/blake2.h": "cda3a6be40c12e29bae4ee34838e887145e2524a170a51f58727f788d357f56f",
+      "vendor/patches/randomx-bindings-sys/randomx/src/blake2/blamka-round-avx2.h": "099bd60fc5978c782b46a72acee73ff16f8b6c2c317ec77e9174d22799dde921",
+      "vendor/patches/randomx-bindings-sys/randomx/src/blake2/endian.h": "72ec4133549838be4e0574d344fc9b57627c97060c57f9f73ddd0f4d96a2a2de"
+    }
+  },
+  "upstream_versions": [
+    {
+      "name": "arti-client",
+      "versions": [
+        {
+          "version": "0.48.0",
+          "yanked": false,
+          "created_at": "2026-11-04T14:25:59.854054Z"
+        },
+        {
+          "version": "0.47.0",
+          "yanked": false,
+          "created_at": "2026-10-01T17:00:56.921887Z"
+        },
+        {
+          "version": "0.46.0",
+          "yanked": false,
+          "created_at": "2026-09-02T09:36:53.069009Z"
+        },
+        {
+          "version": "0.45.0",
+          "yanked": false,
+          "created_at": "2026-08-03T21:12:02.068816Z"
+        },
+        {
+          "version": "0.44.0",
+          "yanked": false,
+          "created_at": "2026-06-30T16:51:28.168119Z"
+        }
+      ]
+    },
+    {
+      "name": "tor-dirmgr",
+      "versions": [
+        {
+          "version": "0.48.0",
+          "yanked": false,
+          "created_at": "2026-11-04T14:19:36.836949Z"
+        },
+        {
+          "version": "0.47.0",
+          "yanked": false,
+          "created_at": "2026-10-01T16:59:51.094814Z"
+        },
+        {
+          "version": "0.46.0",
+          "yanked": false,
+          "created_at": "2026-09-02T09:33:49.156782Z"
+        },
+        {
+          "version": "0.45.0",
+          "yanked": false,
+          "created_at": "2026-08-03T21:10:55.083101Z"
+        },
+        {
+          "version": "0.44.0",
+          "yanked": false,
+          "created_at": "2026-06-30T16:50:19.991958Z"
+        }
+      ]
+    },
+    {
+      "name": "tor-llcrypto",
+      "versions": [
+        {
+          "version": "0.48.0",
+          "yanked": false,
+          "created_at": "2026-11-04T13:53:39.331568Z"
+        },
+        {
+          "version": "0.47.0",
+          "yanked": false,
+          "created_at": "2026-10-01T16:55:32.017186Z"
+        },
+        {
+          "version": "0.46.0",
+          "yanked": false,
+          "created_at": "2026-09-02T09:17:39.593613Z"
+        },
+        {
+          "version": "0.45.0",
+          "yanked": false,
+          "created_at": "2026-08-03T21:06:29.702297Z"
+        },
+        {
+          "version": "0.44.0",
+          "yanked": false,
+          "created_at": "2026-06-30T16:46:06.279688Z"
+        }
+      ]
+    },
+    {
+      "name": "tor-key-forge",
+      "versions": [
+        {
+          "version": "0.48.0",
+          "yanked": false,
+          "created_at": "2026-11-04T13:59:16.085114Z"
+        },
+        {
+          "version": "0.47.0",
+          "yanked": false,
+          "created_at": "2026-10-01T16:57:05.222387Z"
+        },
+        {
+          "version": "0.46.0",
+          "yanked": false,
+          "created_at": "2026-09-02T09:20:19.054431Z"
+        },
+        {
+          "version": "0.45.0",
+          "yanked": false,
+          "created_at": "2026-08-03T21:08:02.249454Z"
+        },
+        {
+          "version": "0.44.0",
+          "yanked": false,
+          "created_at": "2026-06-30T16:47:34.773270Z"
+        }
+      ]
+    },
+    {
+      "name": "ssh-key-fork-arti",
+      "versions": [
+        {
+          "version": "0.6.7",
+          "yanked": false,
+          "created_at": "2026-03-16T14:28:14.389236Z"
+        }
+      ]
+    },
+    {
+      "name": "fs-mistrust",
+      "versions": [
+        {
+          "version": "0.16.1",
+          "yanked": false,
+          "created_at": "2026-11-04T13:52:50.324379Z"
+        },
+        {
+          "version": "0.16.0",
+          "yanked": false,
+          "created_at": "2026-10-01T16:55:04.410436Z"
+        },
+        {
+          "version": "0.15.1",
+          "yanked": false,
+          "created_at": "2026-08-03T21:05:57.733169Z"
+        },
+        {
+          "version": "0.15.0",
+          "yanked": false,
+          "created_at": "2026-06-30T16:45:40.096784Z"
+        },
+        {
+          "version": "0.14.2",
+          "yanked": false,
+          "created_at": "2026-06-01T17:57:14.798984Z"
+        }
+      ]
+    },
+    {
+      "name": "humantime-serde",
+      "versions": [
+        {
+          "version": "1.1.1",
+          "yanked": false,
+          "created_at": "2022-03-11T20:10:58.643233Z"
+        },
+        {
+          "version": "1.1.0",
+          "yanked": false,
+          "created_at": "2022-03-11T19:03:12.849132Z"
+        },
+        {
+          "version": "1.0.1",
+          "yanked": false,
+          "created_at": "2020-09-14T13:15:47.915474Z"
+        },
+        {
+          "version": "1.0.0",
+          "yanked": false,
+          "created_at": "2020-01-29T05:35:14.079596Z"
+        },
+        {
+          "version": "0.1.1",
+          "yanked": false,
+          "created_at": "2019-05-24T22:24:37.488063Z"
+        }
+      ]
+    },
+    {
+      "name": "typed-index-collections",
+      "versions": [
+        {
+          "version": "4.0.0-rc.1",
+          "yanked": false,
+          "created_at": "2026-11-27T14:24:10.351274Z"
+        },
+        {
+          "version": "4.0.0-alpha.3",
+          "yanked": false,
+          "created_at": "2026-11-17T15:39:51.068713Z"
+        },
+        {
+          "version": "4.0.0-alpha.2",
+          "yanked": false,
+          "created_at": "2026-09-28T17:09:18.211450Z"
+        },
+        {
+          "version": "3.5.0",
+          "yanked": false,
+          "created_at": "2026-01-18T07:52:32.627916Z"
+        },
+        {
+          "version": "3.4.0",
+          "yanked": false,
+          "created_at": "2025-12-05T08:44:13.708045Z"
+        }
+      ]
+    },
+    {
+      "name": "pwd-grp",
+      "versions": [
+        {
+          "version": "1.0.2",
+          "yanked": false,
+          "created_at": "2025-11-05T11:08:28.520959Z"
+        },
+        {
+          "version": "1.0.0",
+          "yanked": false,
+          "created_at": "2024-10-15T18:13:15.262385Z"
+        },
+        {
+          "version": "0.1.1",
+          "yanked": false,
+          "created_at": "2023-07-20T17:55:33.939870Z"
+        },
+        {
+          "version": "0.1.0",
+          "yanked": false,
+          "created_at": "2023-07-14T14:59:15.300562Z"
+        }
+      ]
+    },
+    {
+      "name": "slotmap-careful",
+      "versions": [
+        {
+          "version": "0.9.1",
+          "yanked": false,
+          "created_at": "2026-11-04T13:51:25.436806Z"
+        },
+        {
+          "version": "0.9.0",
+          "yanked": false,
+          "created_at": "2026-10-01T16:54:27.172668Z"
+        },
+        {
+          "version": "0.8.1",
+          "yanked": false,
+          "created_at": "2026-08-03T21:05:19.595148Z"
+        },
+        {
+          "version": "0.8.0",
+          "yanked": false,
+          "created_at": "2026-06-30T16:45:04.064503Z"
+        },
+        {
+          "version": "0.7.0",
+          "yanked": false,
+          "created_at": "2026-03-03T11:53:57.187708Z"
+        }
+      ]
+    },
+    {
+      "name": "serde_with",
+      "versions": [
+        {
+          "version": "3.25.0",
+          "yanked": false,
+          "created_at": "2026-11-19T22:06:28.954262Z"
+        },
+        {
+          "version": "3.24.0",
+          "yanked": false,
+          "created_at": "2026-09-26T16:44:06.919544Z"
+        },
+        {
+          "version": "3.23.0",
+          "yanked": false,
+          "created_at": "2026-09-07T23:03:03.817937Z"
+        },
+        {
+          "version": "3.22.0",
+          "yanked": false,
+          "created_at": "2026-08-09T12:48:50.790972Z"
+        },
+        {
+          "version": "3.21.0",
+          "yanked": false,
+          "created_at": "2026-06-04T18:58:46.284432Z"
+        }
+      ]
+    },
+    {
+      "name": "humantime",
+      "versions": [
+        {
+          "version": "2.4.0",
+          "yanked": false,
+          "created_at": "2026-07-02T11:38:57.566374Z"
+        },
+        {
+          "version": "2.3.0",
+          "yanked": false,
+          "created_at": "2025-09-11T12:08:34.930040Z"
+        },
+        {
+          "version": "2.2.0",
+          "yanked": false,
+          "created_at": "2025-03-12T22:26:08.298966Z"
+        },
+        {
+          "version": "2.1.0",
+          "yanked": false,
+          "created_at": "2021-01-13T20:38:22.858406Z"
+        },
+        {
+          "version": "2.0.1",
+          "yanked": false,
+          "created_at": "2020-06-11T12:36:21.326271Z"
+        }
+      ]
+    }
+  ],
+  "upstream_constraints": [
+    {
+      "name": "serde_with",
+      "version": "3.25.0",
+      "url": "https://crates.io/api/v1/crates/serde_with/3.25.0/dependencies",
+      "dependencies": [
+        {
+          "crate_id": "chrono",
+          "req": "^0.4.20",
+          "optional": true,
+          "kind": "normal"
+        }
+      ]
+    },
+    {
+      "name": "typed-index-collections",
+      "version": "4.0.0-rc.1",
+      "url": "https://crates.io/api/v1/crates/typed-index-collections/4.0.0-rc.1/dependencies",
+      "dependencies": [
+        {
+          "crate_id": "bincode",
+          "req": "^2.0.1",
+          "optional": true,
+          "kind": "normal"
+        }
+      ]
+    },
+    {
+      "name": "tor-dirmgr",
+      "version": "0.48.0",
+      "url": "https://crates.io/api/v1/crates/tor-dirmgr/0.48.0/dependencies",
+      "dependencies": [
+        {
+          "crate_id": "humantime",
+          "req": "^2",
+          "optional": false,
+          "kind": "normal"
+        },
+        {
+          "crate_id": "paste",
+          "req": "^1.0.15",
+          "optional": false,
+          "kind": "normal"
+        },
+        {
+          "crate_id": "rusqlite",
+          "req": ">=0.36.0, <0.41.0",
+          "optional": false,
+          "kind": "normal"
+        }
+      ]
+    },
+    {
+      "name": "tor-llcrypto",
+      "version": "0.48.0",
+      "url": "https://crates.io/api/v1/crates/tor-llcrypto/0.48.0/dependencies",
+      "dependencies": [
+        {
+          "crate_id": "rsa",
+          "req": "^0.9.10",
+          "optional": false,
+          "kind": "normal"
+        }
+      ]
+    },
+    {
+      "name": "tor-key-forge",
+      "version": "0.48.0",
+      "url": "https://crates.io/api/v1/crates/tor-key-forge/0.48.0/dependencies",
+      "dependencies": [
+        {
+          "crate_id": "paste",
+          "req": "^1.0.15",
+          "optional": false,
+          "kind": "normal"
+        },
+        {
+          "crate_id": "rsa",
+          "req": "^0.9.10",
+          "optional": false,
+          "kind": "normal"
+        }
+      ]
+    },
+    {
+      "name": "ssh-key-fork-arti",
+      "version": "0.6.7",
+      "url": "https://crates.io/api/v1/crates/ssh-key-fork-arti/0.6.7/dependencies",
+      "dependencies": [
+        {
+          "crate_id": "rsa",
+          "req": "^0.9",
+          "optional": true,
+          "kind": "normal"
+        }
+      ]
+    },
+    {
+      "name": "humantime-serde",
+      "version": "1.1.1",
+      "url": "https://crates.io/api/v1/crates/humantime-serde/1.1.1/dependencies",
+      "dependencies": [
+        {
+          "crate_id": "humantime",
+          "req": "^2.0.0",
+          "optional": false,
+          "kind": "normal"
+        }
+      ]
+    },
+    {
+      "name": "pwd-grp",
+      "version": "1.0.2",
+      "url": "https://crates.io/api/v1/crates/pwd-grp/1.0.2/dependencies",
+      "dependencies": [
+        {
+          "crate_id": "paste",
+          "req": "^1",
+          "optional": false,
+          "kind": "normal"
+        }
+      ]
+    },
+    {
+      "name": "slotmap-careful",
+      "version": "0.9.1",
+      "url": "https://crates.io/api/v1/crates/slotmap-careful/0.9.1/dependencies",
+      "dependencies": [
+        {
+          "crate_id": "paste",
+          "req": "^1.0.15",
+          "optional": false,
+          "kind": "normal"
+        }
+      ]
+    }
+  ],
+  "dependency_scopes": [
+    {
+      "package": "crypto-bigint",
+      "command": [
+        "cargo",
+        "tree",
+        "--locked",
+        "--offline",
+        "--prefix",
+        "none",
+        "-i",
+        "crypto-bigint",
+        "--workspace",
+        "--all-features",
+        "--target",
+        "all"
+      ],
+      "exit_code": 0,
+      "stdout": "",
+      "stderr": "warning: nothing to print.\n\nTo find dependencies that require specific target platforms, try to use option `--target all` first, and then narrow your search scope accordingly.\n"
+    },
+    {
+      "package": "bincode",
+      "command": [
+        "cargo",
+        "tree",
+        "--locked",
+        "--offline",
+        "--prefix",
+        "none",
+        "-i",
+        "bincode",
+        "--workspace",
+        "--all-features",
+        "--target",
+        "all"
+      ],
+      "exit_code": 0,
+      "stdout": "",
+      "stderr": "warning: nothing to print.\n\nTo find dependencies that require specific target platforms, try to use option `--target all` first, and then narrow your search scope accordingly.\n"
+    },
+    {
+      "package": "chrono",
+      "command": [
+        "cargo",
+        "tree",
+        "--locked",
+        "--offline",
+        "--prefix",
+        "none",
+        "-i",
+        "chrono",
+        "--workspace",
+        "--all-features",
+        "--target",
+        "all"
+      ],
+      "exit_code": 0,
+      "stdout": "",
+      "stderr": "warning: nothing to print.\n\nTo find dependencies that require specific target platforms, try to use option `--target all` first, and then narrow your search scope accordingly.\n"
+    },
+    {
+      "package": "humantime",
+      "command": [
+        "cargo",
+        "tree",
+        "--locked",
+        "--offline",
+        "--prefix",
+        "none",
+        "-i",
+        "humantime",
+        "--workspace",
+        "--all-features",
+        "--target",
+        "all"
+      ],
+      "exit_code": 0,
+      "stdout": "humantime v2.4.0\narti-client v0.48.0\np2p v0.1.0 (/home/mandala/my-blockchain/kryptos/Kryptos/crates/p2p)\nruntime v0.1.0 (/home/mandala/my-blockchain/kryptos/Kryptos/crates/runtime)\nruntime v0.1.0 (/home/mandala/my-blockchain/kryptos/Kryptos/crates/runtime)\nhumantime-serde v1.1.1\narti-client v0.48.0 (*)\ntor-circmgr v0.48.0\narti-client v0.48.0 (*)\ntor-dirclient v0.48.0\ntor-dirmgr v0.48.0\narti-client v0.48.0 (*)\ntor-hsclient v0.48.0\narti-client v0.48.0 (*)\ntor-hsservice v0.48.0\narti-client v0.48.0 (*)\np2p v0.1.0 (/home/mandala/my-blockchain/kryptos/Kryptos/crates/p2p) (*)\ntor-dirmgr v0.48.0 (*)\ntor-hsclient v0.48.0 (*)\ntor-hsservice v0.48.0 (*)\ntor-config v0.48.0\narti-client v0.48.0 (*)\np2p v0.1.0 (/home/mandala/my-blockchain/kryptos/Kryptos/crates/p2p) (*)\ntor-chanmgr v0.48.0\narti-client v0.48.0 (*)\ntor-circmgr v0.48.0 (*)\ntor-circmgr v0.48.0 (*)\ntor-dircommon v0.48.0\narti-client v0.48.0 (*)\ntor-circmgr v0.48.0 (*)\ntor-dirmgr v0.48.0 (*)\ntor-guardmgr v0.48.0\narti-client v0.48.0 (*)\np2p v0.1.0 (/home/mandala/my-blockchain/kryptos/Kryptos/crates/p2p) (*)\ntor-circmgr v0.48.0 (*)\ntor-dirmgr v0.48.0 (*)\ntor-dirmgr v0.48.0 (*)\ntor-guardmgr v0.48.0 (*)\ntor-hsclient v0.48.0 (*)\ntor-hsservice v0.48.0 (*)\ntor-keymgr v0.48.0\narti-client v0.48.0 (*)\ntor-chanmgr v0.48.0 (*)\ntor-hsclient v0.48.0 (*)\ntor-hsservice v0.48.0 (*)\ntor-linkspec v0.48.0\narti-client v0.48.0 (*)\ntor-cell v0.48.0\np2p v0.1.0 (/home/mandala/my-blockchain/kryptos/Kryptos/crates/p2p) (*)\ntor-chanmgr v0.48.0 (*)\ntor-circmgr v0.48.0 (*)\ntor-hsclient v0.48.0 (*)\ntor-hsservice v0.48.0 (*)\ntor-netdoc v0.48.0\narti-client v0.48.0 (*)\ntor-circmgr v0.48.0 (*)\ntor-consdiff v0.48.0\ntor-dirmgr v0.48.0 (*)\ntor-dirclient v0.48.0 (*)\ntor-dircommon v0.48.0 (*)\ntor-dirmgr v0.48.0 (*)\ntor-guardmgr v0.48.0 (*)\ntor-hsclient v0.48.0 (*)\ntor-hsservice v0.48.0 (*)\ntor-netdir v0.48.0\narti-client v0.48.0 (*)\ntor-chanmgr v0.48.0 (*)\ntor-circmgr v0.48.0 (*)\ntor-dirmgr v0.48.0 (*)\ntor-guardmgr v0.48.0 (*)\ntor-hsclient v0.48.0 (*)\ntor-hsservice v0.48.0 (*)\ntor-relay-selection v0.48.0\ntor-circmgr v0.48.0 (*)\ntor-guardmgr v0.48.0 (*)\ntor-hsservice v0.48.0 (*)\ntor-relay-selection v0.48.0 (*)\ntor-proto v0.48.0\narti-client v0.48.0 (*)\np2p v0.1.0 (/home/mandala/my-blockchain/kryptos/Kryptos/crates/p2p) (*)\ntor-chanmgr v0.48.0 (*)\ntor-circmgr v0.48.0 (*)\ntor-dirclient v0.48.0 (*)\ntor-dirmgr v0.48.0 (*)\ntor-guardmgr v0.48.0 (*)\ntor-hsclient v0.48.0 (*)\ntor-hsservice v0.48.0 (*)\ntor-chanmgr v0.48.0 (*)\ntor-circmgr v0.48.0 (*)\ntor-dirclient v0.48.0 (*)\ntor-dircommon v0.48.0 (*)\ntor-guardmgr v0.48.0 (*)\ntor-hsclient v0.48.0 (*)\ntor-hsservice v0.48.0 (*)\ntor-netdir v0.48.0 (*)\ntor-netdoc v0.48.0 (*)\ntor-proto v0.48.0 (*)\ntor-relay-selection v0.48.0 (*)\ntor-memquota v0.48.0\narti-client v0.48.0 (*)\ntor-cell v0.48.0 (*)\ntor-chanmgr v0.48.0 (*)\ntor-circmgr v0.48.0 (*)\ntor-hsclient v0.48.0 (*)\ntor-hscrypto v0.48.0\narti-client v0.48.0 (*)\np2p v0.1.0 (/home/mandala/my-blockchain/kryptos/Kryptos/crates/p2p) (*)\ntor-cell v0.48.0 (*)\ntor-dirclient v0.48.0 (*)\ntor-hsclient v0.48.0 (*)\ntor-hsservice v0.48.0 (*)\ntor-keymgr v0.48.0 (*)\ntor-netdir v0.48.0 (*)\ntor-netdoc v0.48.0 (*)\ntor-proto v0.48.0 (*)\ntor-linkspec v0.48.0 (*)\ntor-proto v0.48.0 (*)\ntor-units v0.48.0\ntor-cell v0.48.0 (*)\ntor-chanmgr v0.48.0 (*)\ntor-circmgr v0.48.0 (*)\ntor-guardmgr v0.48.0 (*)\ntor-hscrypto v0.48.0 (*)\ntor-netdir v0.48.0 (*)\ntor-netdoc v0.48.0 (*)\ntor-proto v0.48.0 (*)\ntor-proto v0.48.0 (*)\ntor-dircommon v0.48.0 (*)\ntor-dirmgr v0.48.0 (*)\ntor-guardmgr v0.48.0 (*)\nretry-error v0.14.1\ntor-circmgr v0.48.0 (*)\ntor-error v0.48.0\narti-client v0.48.0 (*)\ntor-bytes v0.48.0\ntor-cell v0.48.0 (*)\ntor-cert v0.48.0\ntor-cell v0.48.0 (*)\ntor-key-forge v0.48.0\ntor-hscrypto v0.48.0 (*)\ntor-keymgr v0.48.0 (*)\ntor-netdoc v0.48.0 (*)\ntor-proto v0.48.0 (*)\ntor-hsclient v0.48.0 (*)\ntor-hscrypto v0.48.0 (*)\ntor-hsservice v0.48.0 (*)\ntor-key-forge v0.48.0 (*)\ntor-keymgr v0.48.0 (*)\ntor-linkspec v0.48.0 (*)\ntor-netdoc v0.48.0 (*)\ntor-proto v0.48.0 (*)\ntor-protover v0.48.0\narti-client v0.48.0 (*)\ntor-cell v0.48.0 (*)\ntor-circmgr v0.48.0 (*)\ntor-dirmgr v0.48.0 (*)\ntor-hsclient v0.48.0 (*)\ntor-hsservice v0.48.0 (*)\ntor-linkspec v0.48.0 (*)\ntor-netdir v0.48.0 (*)\ntor-netdoc v0.48.0 (*)\ntor-proto v0.48.0 (*)\ntor-socksproto v0.48.0\ntor-chanmgr v0.48.0 (*)\ntor-cell v0.48.0 (*)\ntor-cert v0.48.0 (*)\ntor-chanmgr v0.48.0 (*)\ntor-circmgr v0.48.0 (*)\ntor-config v0.48.0 (*)\ntor-config-path v0.48.0\narti-client v0.48.0 (*)\ntor-hsservice v0.48.0 (*)\ntor-keymgr v0.48.0 (*)\ntor-consdiff v0.48.0 (*)\ntor-dirclient v0.48.0 (*)\ntor-dirmgr v0.48.0 (*)\ntor-guardmgr v0.48.0 (*)\ntor-hsclient v0.48.0 (*)\ntor-hscrypto v0.48.0 (*)\ntor-hsservice v0.48.0 (*)\ntor-key-forge v0.48.0 (*)\ntor-keymgr v0.48.0 (*)\ntor-llcrypto v0.48.0\narti-client v0.48.0 (*)\np2p v0.1.0 (/home/mandala/my-blockchain/kryptos/Kryptos/crates/p2p) (*)\ntor-bytes v0.48.0 (*)\ntor-cell v0.48.0 (*)\ntor-cert v0.48.0 (*)\ntor-chanmgr v0.48.0 (*)\ntor-checkable v0.48.0\ntor-cert v0.48.0 (*)\ntor-dircommon v0.48.0 (*)\ntor-dirmgr v0.48.0 (*)\ntor-hsclient v0.48.0 (*)\ntor-key-forge v0.48.0 (*)\ntor-netdoc v0.48.0 (*)\ntor-proto v0.48.0 (*)\ntor-consdiff v0.48.0 (*)\ntor-dirclient v0.48.0 (*)\ntor-dircommon v0.48.0 (*)\ntor-dirmgr v0.48.0 (*)\ntor-guardmgr v0.48.0 (*)\ntor-hsclient v0.48.0 (*)\ntor-hscrypto v0.48.0 (*)\ntor-hsservice v0.48.0 (*)\ntor-key-forge v0.48.0 (*)\ntor-keymgr v0.48.0 (*)\ntor-linkspec v0.48.0 (*)\ntor-netdir v0.48.0 (*)\ntor-netdoc v0.48.0 (*)\ntor-proto v0.48.0 (*)\ntor-log-ratelim v0.48.0\ntor-hsservice v0.48.0 (*)\ntor-memquota v0.48.0 (*)\ntor-proto v0.48.0 (*)\ntor-memquota v0.48.0 (*)\ntor-netdir v0.48.0 (*)\ntor-netdoc v0.48.0 (*)\ntor-persist v0.48.0\narti-client v0.48.0 (*)\ntor-circmgr v0.48.0 (*)\ntor-dirmgr v0.48.0 (*)\ntor-guardmgr v0.48.0 (*)\ntor-hsclient v0.48.0 (*)\ntor-hsservice v0.48.0 (*)\ntor-keymgr v0.48.0 (*)\ntor-proto v0.48.0 (*)\ntor-rtcompat v0.48.0\narti-client v0.48.0 (*)\np2p v0.1.0 (/home/mandala/my-blockchain/kryptos/Kryptos/crates/p2p) (*)\ntor-async-utils v0.48.0\narti-client v0.48.0 (*)\ntor-chanmgr v0.48.0 (*)\ntor-circmgr v0.48.0 (*)\ntor-dirmgr v0.48.0 (*)\ntor-guardmgr v0.48.0 (*)\ntor-hsclient v0.48.0 (*)\ntor-hsservice v0.48.0 (*)\ntor-memquota v0.48.0 (*)\ntor-proto v0.48.0 (*)\ntor-chanmgr v0.48.0 (*)\ntor-circmgr v0.48.0 (*)\ntor-config v0.48.0 (*)\ntor-dirclient v0.48.0 (*)\ntor-dirmgr v0.48.0 (*)\ntor-guardmgr v0.48.0 (*)\ntor-hsclient v0.48.0 (*)\ntor-hsservice v0.48.0 (*)\ntor-log-ratelim v0.48.0 (*)\ntor-memquota v0.48.0 (*)\ntor-proto v0.48.0 (*)\ntor-socksproto v0.48.0 (*)\ntor-hsclient v0.48.0 (*)\ntor-hsservice v0.48.0 (*)\ntor-checkable v0.48.0 (*)\ntor-dircommon v0.48.0 (*)\ntor-dirmgr v0.48.0 (*)\ntor-guardmgr v0.48.0 (*)\ntor-hscrypto v0.48.0 (*)\ntor-hsservice v0.48.0 (*)\ntor-keymgr v0.48.0 (*)\ntor-log-ratelim v0.48.0 (*)\ntor-netdir v0.48.0 (*)\ntor-netdoc v0.48.0 (*)\n",
+      "stderr": ""
+    },
+    {
+      "package": "paste",
+      "command": [
+        "cargo",
+        "tree",
+        "--locked",
+        "--offline",
+        "--prefix",
+        "none",
+        "-i",
+        "paste",
+        "--workspace",
+        "--all-features",
+        "--target",
+        "all"
+      ],
+      "exit_code": 0,
+      "stdout": "paste v1.0.15 (proc-macro)\npwd-grp v1.0.2\nfs-mistrust v0.16.1\narti-client v0.48.0\np2p v0.1.0 (/home/mandala/my-blockchain/kryptos/Kryptos/crates/p2p)\nruntime v0.1.0 (/home/mandala/my-blockchain/kryptos/Kryptos/crates/runtime)\nruntime v0.1.0 (/home/mandala/my-blockchain/kryptos/Kryptos/crates/runtime)\np2p v0.1.0 (/home/mandala/my-blockchain/kryptos/Kryptos/crates/p2p) (*)\ntor-config v0.48.0\narti-client v0.48.0 (*)\np2p v0.1.0 (/home/mandala/my-blockchain/kryptos/Kryptos/crates/p2p) (*)\ntor-chanmgr v0.48.0\narti-client v0.48.0 (*)\ntor-circmgr v0.48.0\narti-client v0.48.0 (*)\ntor-dirclient v0.48.0\ntor-dirmgr v0.48.0\narti-client v0.48.0 (*)\ntor-hsclient v0.48.0\narti-client v0.48.0 (*)\ntor-hsservice v0.48.0\narti-client v0.48.0 (*)\np2p v0.1.0 (/home/mandala/my-blockchain/kryptos/Kryptos/crates/p2p) (*)\ntor-dirmgr v0.48.0 (*)\ntor-hsclient v0.48.0 (*)\ntor-hsservice v0.48.0 (*)\ntor-circmgr v0.48.0 (*)\ntor-dircommon v0.48.0\narti-client v0.48.0 (*)\ntor-circmgr v0.48.0 (*)\ntor-dirmgr v0.48.0 (*)\ntor-guardmgr v0.48.0\narti-client v0.48.0 (*)\np2p v0.1.0 (/home/mandala/my-blockchain/kryptos/Kryptos/crates/p2p) (*)\ntor-circmgr v0.48.0 (*)\ntor-dirmgr v0.48.0 (*)\ntor-dirmgr v0.48.0 (*)\ntor-guardmgr v0.48.0 (*)\ntor-hsclient v0.48.0 (*)\ntor-hsservice v0.48.0 (*)\ntor-keymgr v0.48.0\narti-client v0.48.0 (*)\ntor-chanmgr v0.48.0 (*)\ntor-hsclient v0.48.0 (*)\ntor-hsservice v0.48.0 (*)\ntor-linkspec v0.48.0\narti-client v0.48.0 (*)\ntor-cell v0.48.0\np2p v0.1.0 (/home/mandala/my-blockchain/kryptos/Kryptos/crates/p2p) (*)\ntor-chanmgr v0.48.0 (*)\ntor-circmgr v0.48.0 (*)\ntor-hsclient v0.48.0 (*)\ntor-hsservice v0.48.0 (*)\ntor-netdoc v0.48.0\narti-client v0.48.0 (*)\ntor-circmgr v0.48.0 (*)\ntor-consdiff v0.48.0\ntor-dirmgr v0.48.0 (*)\ntor-dirclient v0.48.0 (*)\ntor-dircommon v0.48.0 (*)\ntor-dirmgr v0.48.0 (*)\ntor-guardmgr v0.48.0 (*)\ntor-hsclient v0.48.0 (*)\ntor-hsservice v0.48.0 (*)\ntor-netdir v0.48.0\narti-client v0.48.0 (*)\ntor-chanmgr v0.48.0 (*)\ntor-circmgr v0.48.0 (*)\ntor-dirmgr v0.48.0 (*)\ntor-guardmgr v0.48.0 (*)\ntor-hsclient v0.48.0 (*)\ntor-hsservice v0.48.0 (*)\ntor-relay-selection v0.48.0\ntor-circmgr v0.48.0 (*)\ntor-guardmgr v0.48.0 (*)\ntor-hsservice v0.48.0 (*)\ntor-relay-selection v0.48.0 (*)\ntor-proto v0.48.0\narti-client v0.48.0 (*)\np2p v0.1.0 (/home/mandala/my-blockchain/kryptos/Kryptos/crates/p2p) (*)\ntor-chanmgr v0.48.0 (*)\ntor-circmgr v0.48.0 (*)\ntor-dirclient v0.48.0 (*)\ntor-dirmgr v0.48.0 (*)\ntor-guardmgr v0.48.0 (*)\ntor-hsclient v0.48.0 (*)\ntor-hsservice v0.48.0 (*)\ntor-chanmgr v0.48.0 (*)\ntor-circmgr v0.48.0 (*)\ntor-dirclient v0.48.0 (*)\ntor-dircommon v0.48.0 (*)\ntor-guardmgr v0.48.0 (*)\ntor-hsclient v0.48.0 (*)\ntor-hsservice v0.48.0 (*)\ntor-netdir v0.48.0 (*)\ntor-netdoc v0.48.0 (*)\ntor-proto v0.48.0 (*)\ntor-relay-selection v0.48.0 (*)\ntor-memquota v0.48.0\narti-client v0.48.0 (*)\ntor-cell v0.48.0 (*)\ntor-chanmgr v0.48.0 (*)\ntor-circmgr v0.48.0 (*)\ntor-hsclient v0.48.0 (*)\ntor-hscrypto v0.48.0\narti-client v0.48.0 (*)\np2p v0.1.0 (/home/mandala/my-blockchain/kryptos/Kryptos/crates/p2p) (*)\ntor-cell v0.48.0 (*)\ntor-dirclient v0.48.0 (*)\ntor-hsclient v0.48.0 (*)\ntor-hsservice v0.48.0 (*)\ntor-keymgr v0.48.0 (*)\ntor-netdir v0.48.0 (*)\ntor-netdoc v0.48.0 (*)\ntor-proto v0.48.0 (*)\ntor-linkspec v0.48.0 (*)\ntor-proto v0.48.0 (*)\ntor-units v0.48.0\ntor-cell v0.48.0 (*)\ntor-chanmgr v0.48.0 (*)\ntor-circmgr v0.48.0 (*)\ntor-guardmgr v0.48.0 (*)\ntor-hscrypto v0.48.0 (*)\ntor-netdir v0.48.0 (*)\ntor-netdoc v0.48.0 (*)\ntor-proto v0.48.0 (*)\ntor-proto v0.48.0 (*)\ntor-dirmgr v0.48.0 (*)\ntor-hsservice v0.48.0 (*)\ntor-keymgr v0.48.0 (*)\ntor-persist v0.48.0\narti-client v0.48.0 (*)\ntor-circmgr v0.48.0 (*)\ntor-dirmgr v0.48.0 (*)\ntor-guardmgr v0.48.0 (*)\ntor-hsclient v0.48.0 (*)\ntor-hsservice v0.48.0 (*)\ntor-keymgr v0.48.0 (*)\nslotmap-careful v0.9.1\ntor-async-utils v0.48.0\narti-client v0.48.0 (*)\ntor-chanmgr v0.48.0 (*)\ntor-circmgr v0.48.0 (*)\ntor-dirmgr v0.48.0 (*)\ntor-guardmgr v0.48.0 (*)\ntor-hsclient v0.48.0 (*)\ntor-hsservice v0.48.0 (*)\ntor-memquota v0.48.0 (*)\ntor-proto v0.48.0 (*)\ntor-hsclient v0.48.0 (*)\ntor-memquota v0.48.0 (*)\ntor-proto v0.48.0 (*)\ntor-basic-utils v0.48.0\narti-client v0.48.0 (*)\ntor-async-utils v0.48.0 (*)\ntor-cell v0.48.0 (*)\ntor-chanmgr v0.48.0 (*)\ntor-circmgr v0.48.0 (*)\ntor-config v0.48.0 (*)\ntor-dircommon v0.48.0 (*)\ntor-dirmgr v0.48.0 (*)\ntor-guardmgr v0.48.0 (*)\ntor-hsclient v0.48.0 (*)\ntor-hscrypto v0.48.0 (*)\ntor-hsservice v0.48.0 (*)\ntor-keymgr v0.48.0 (*)\ntor-linkspec v0.48.0 (*)\ntor-memquota v0.48.0 (*)\ntor-netdir v0.48.0 (*)\ntor-netdoc v0.48.0 (*)\ntor-persist v0.48.0 (*)\ntor-proto v0.48.0 (*)\ntor-protover v0.48.0\narti-client v0.48.0 (*)\ntor-cell v0.48.0 (*)\ntor-circmgr v0.48.0 (*)\ntor-dirmgr v0.48.0 (*)\ntor-hsclient v0.48.0 (*)\ntor-hsservice v0.48.0 (*)\ntor-linkspec v0.48.0 (*)\ntor-netdir v0.48.0 (*)\ntor-netdoc v0.48.0 (*)\ntor-proto v0.48.0 (*)\ntor-relay-selection v0.48.0 (*)\ntor-cell v0.48.0 (*)\ntor-config v0.48.0 (*)\ntor-dirmgr v0.48.0 (*)\ntor-error v0.48.0\narti-client v0.48.0 (*)\ntor-bytes v0.48.0\ntor-cell v0.48.0 (*)\ntor-cert v0.48.0\ntor-cell v0.48.0 (*)\ntor-key-forge v0.48.0\ntor-hscrypto v0.48.0 (*)\ntor-keymgr v0.48.0 (*)\ntor-netdoc v0.48.0 (*)\ntor-proto v0.48.0 (*)\ntor-hsclient v0.48.0 (*)\ntor-hscrypto v0.48.0 (*)\ntor-hsservice v0.48.0 (*)\ntor-key-forge v0.48.0 (*)\ntor-keymgr v0.48.0 (*)\ntor-linkspec v0.48.0 (*)\ntor-netdoc v0.48.0 (*)\ntor-proto v0.48.0 (*)\ntor-protover v0.48.0 (*)\ntor-socksproto v0.48.0\ntor-chanmgr v0.48.0 (*)\ntor-cell v0.48.0 (*)\ntor-cert v0.48.0 (*)\ntor-chanmgr v0.48.0 (*)\ntor-circmgr v0.48.0 (*)\ntor-config v0.48.0 (*)\ntor-config-path v0.48.0\narti-client v0.48.0 (*)\ntor-hsservice v0.48.0 (*)\ntor-keymgr v0.48.0 (*)\ntor-consdiff v0.48.0 (*)\ntor-dirclient v0.48.0 (*)\ntor-dirmgr v0.48.0 (*)\ntor-guardmgr v0.48.0 (*)\ntor-hsclient v0.48.0 (*)\ntor-hscrypto v0.48.0 (*)\ntor-hsservice v0.48.0 (*)\ntor-key-forge v0.48.0 (*)\ntor-keymgr v0.48.0 (*)\ntor-llcrypto v0.48.0\narti-client v0.48.0 (*)\np2p v0.1.0 (/home/mandala/my-blockchain/kryptos/Kryptos/crates/p2p) (*)\ntor-bytes v0.48.0 (*)\ntor-cell v0.48.0 (*)\ntor-cert v0.48.0 (*)\ntor-chanmgr v0.48.0 (*)\ntor-checkable v0.48.0\ntor-cert v0.48.0 (*)\ntor-dircommon v0.48.0 (*)\ntor-dirmgr v0.48.0 (*)\ntor-hsclient v0.48.0 (*)\ntor-key-forge v0.48.0 (*)\ntor-netdoc v0.48.0 (*)\ntor-proto v0.48.0 (*)\ntor-consdiff v0.48.0 (*)\ntor-dirclient v0.48.0 (*)\ntor-dircommon v0.48.0 (*)\ntor-dirmgr v0.48.0 (*)\ntor-guardmgr v0.48.0 (*)\ntor-hsclient v0.48.0 (*)\ntor-hscrypto v0.48.0 (*)\ntor-hsservice v0.48.0 (*)\ntor-key-forge v0.48.0 (*)\ntor-keymgr v0.48.0 (*)\ntor-linkspec v0.48.0 (*)\ntor-netdir v0.48.0 (*)\ntor-netdoc v0.48.0 (*)\ntor-proto v0.48.0 (*)\ntor-log-ratelim v0.48.0\ntor-hsservice v0.48.0 (*)\ntor-memquota v0.48.0 (*)\ntor-proto v0.48.0 (*)\ntor-memquota v0.48.0 (*)\ntor-netdir v0.48.0 (*)\ntor-netdoc v0.48.0 (*)\ntor-persist v0.48.0 (*)\ntor-proto v0.48.0 (*)\ntor-rtcompat v0.48.0\narti-client v0.48.0 (*)\np2p v0.1.0 (/home/mandala/my-blockchain/kryptos/Kryptos/crates/p2p) (*)\ntor-async-utils v0.48.0 (*)\ntor-chanmgr v0.48.0 (*)\ntor-circmgr v0.48.0 (*)\ntor-config v0.48.0 (*)\ntor-dirclient v0.48.0 (*)\ntor-dirmgr v0.48.0 (*)\ntor-guardmgr v0.48.0 (*)\ntor-hsclient v0.48.0 (*)\ntor-hsservice v0.48.0 (*)\ntor-log-ratelim v0.48.0 (*)\ntor-memquota v0.48.0 (*)\ntor-proto v0.48.0 (*)\ntor-socksproto v0.48.0 (*)\ntor-hscrypto v0.48.0 (*)\ntor-key-forge v0.48.0 (*)\ntor-memquota v0.48.0 (*)\ntor-memquota-cost v0.48.0\ntor-llcrypto v0.48.0 (*)\ntor-memquota v0.48.0 (*)\ntor-netdoc v0.48.0 (*)\ntor-persist v0.48.0 (*)\ntor-protover v0.48.0 (*)\ntor-rtcompat v0.48.0 (*)\n",
+      "stderr": ""
+    },
+    {
+      "package": "curve25519-dalek",
+      "command": [
+        "cargo",
+        "tree",
+        "--locked",
+        "--offline",
+        "--prefix",
+        "none",
+        "-i",
+        "curve25519-dalek",
+        "--workspace",
+        "--all-features",
+        "--target",
+        "all"
+      ],
+      "exit_code": 0,
+      "stdout": "curve25519-dalek v5.1.0\ned25519-dalek v3.0.0\ntor-llcrypto v0.48.0\narti-client v0.48.0\np2p v0.1.0 (/home/mandala/my-blockchain/kryptos/Kryptos/crates/p2p)\nruntime v0.1.0 (/home/mandala/my-blockchain/kryptos/Kryptos/crates/runtime)\nruntime v0.1.0 (/home/mandala/my-blockchain/kryptos/Kryptos/crates/runtime)\np2p v0.1.0 (/home/mandala/my-blockchain/kryptos/Kryptos/crates/p2p) (*)\ntor-bytes v0.48.0\ntor-cell v0.48.0\np2p v0.1.0 (/home/mandala/my-blockchain/kryptos/Kryptos/crates/p2p) (*)\ntor-chanmgr v0.48.0\narti-client v0.48.0 (*)\ntor-circmgr v0.48.0\narti-client v0.48.0 (*)\ntor-dirclient v0.48.0\ntor-dirmgr v0.48.0\narti-client v0.48.0 (*)\ntor-hsclient v0.48.0\narti-client v0.48.0 (*)\ntor-hsservice v0.48.0\narti-client v0.48.0 (*)\np2p v0.1.0 (/home/mandala/my-blockchain/kryptos/Kryptos/crates/p2p) (*)\ntor-dirmgr v0.48.0 (*)\ntor-hsclient v0.48.0 (*)\ntor-hsservice v0.48.0 (*)\ntor-circmgr v0.48.0 (*)\ntor-hsclient v0.48.0 (*)\ntor-hsservice v0.48.0 (*)\ntor-netdoc v0.48.0\narti-client v0.48.0 (*)\ntor-circmgr v0.48.0 (*)\ntor-consdiff v0.48.0\ntor-dirmgr v0.48.0 (*)\ntor-dirclient v0.48.0 (*)\ntor-dircommon v0.48.0\narti-client v0.48.0 (*)\ntor-circmgr v0.48.0 (*)\ntor-dirmgr v0.48.0 (*)\ntor-guardmgr v0.48.0\narti-client v0.48.0 (*)\np2p v0.1.0 (/home/mandala/my-blockchain/kryptos/Kryptos/crates/p2p) (*)\ntor-circmgr v0.48.0 (*)\ntor-dirmgr v0.48.0 (*)\ntor-dirmgr v0.48.0 (*)\ntor-guardmgr v0.48.0 (*)\ntor-hsclient v0.48.0 (*)\ntor-hsservice v0.48.0 (*)\ntor-netdir v0.48.0\narti-client v0.48.0 (*)\ntor-chanmgr v0.48.0 (*)\ntor-circmgr v0.48.0 (*)\ntor-dirmgr v0.48.0 (*)\ntor-guardmgr v0.48.0 (*)\ntor-hsclient v0.48.0 (*)\ntor-hsservice v0.48.0 (*)\ntor-relay-selection v0.48.0\ntor-circmgr v0.48.0 (*)\ntor-guardmgr v0.48.0 (*)\ntor-hsservice v0.48.0 (*)\ntor-relay-selection v0.48.0 (*)\ntor-proto v0.48.0\narti-client v0.48.0 (*)\np2p v0.1.0 (/home/mandala/my-blockchain/kryptos/Kryptos/crates/p2p) (*)\ntor-chanmgr v0.48.0 (*)\ntor-circmgr v0.48.0 (*)\ntor-dirclient v0.48.0 (*)\ntor-dirmgr v0.48.0 (*)\ntor-guardmgr v0.48.0 (*)\ntor-hsclient v0.48.0 (*)\ntor-hsservice v0.48.0 (*)\ntor-cert v0.48.0\ntor-cell v0.48.0 (*)\ntor-key-forge v0.48.0\ntor-hscrypto v0.48.0\narti-client v0.48.0 (*)\np2p v0.1.0 (/home/mandala/my-blockchain/kryptos/Kryptos/crates/p2p) (*)\ntor-cell v0.48.0 (*)\ntor-dirclient v0.48.0 (*)\ntor-hsclient v0.48.0 (*)\ntor-hsservice v0.48.0 (*)\ntor-keymgr v0.48.0\narti-client v0.48.0 (*)\ntor-chanmgr v0.48.0 (*)\ntor-hsclient v0.48.0 (*)\ntor-hsservice v0.48.0 (*)\ntor-netdir v0.48.0 (*)\ntor-netdoc v0.48.0 (*)\ntor-proto v0.48.0 (*)\ntor-keymgr v0.48.0 (*)\ntor-netdoc v0.48.0 (*)\ntor-proto v0.48.0 (*)\ntor-hsclient v0.48.0 (*)\ntor-hscrypto v0.48.0 (*)\ntor-hsservice v0.48.0 (*)\ntor-key-forge v0.48.0 (*)\ntor-keymgr v0.48.0 (*)\ntor-linkspec v0.48.0\narti-client v0.48.0 (*)\ntor-cell v0.48.0 (*)\ntor-chanmgr v0.48.0 (*)\ntor-circmgr v0.48.0 (*)\ntor-dirclient v0.48.0 (*)\ntor-dircommon v0.48.0 (*)\ntor-guardmgr v0.48.0 (*)\ntor-hsclient v0.48.0 (*)\ntor-hsservice v0.48.0 (*)\ntor-netdir v0.48.0 (*)\ntor-netdoc v0.48.0 (*)\ntor-proto v0.48.0 (*)\ntor-relay-selection v0.48.0 (*)\ntor-netdoc v0.48.0 (*)\ntor-proto v0.48.0 (*)\ntor-protover v0.48.0\narti-client v0.48.0 (*)\ntor-cell v0.48.0 (*)\ntor-circmgr v0.48.0 (*)\ntor-dirmgr v0.48.0 (*)\ntor-hsclient v0.48.0 (*)\ntor-hsservice v0.48.0 (*)\ntor-linkspec v0.48.0 (*)\ntor-netdir v0.48.0 (*)\ntor-netdoc v0.48.0 (*)\ntor-proto v0.48.0 (*)\ntor-socksproto v0.48.0\ntor-chanmgr v0.48.0 (*)\ntor-cell v0.48.0 (*)\ntor-cert v0.48.0 (*)\ntor-chanmgr v0.48.0 (*)\ntor-checkable v0.48.0\ntor-cert v0.48.0 (*)\ntor-dircommon v0.48.0 (*)\ntor-dirmgr v0.48.0 (*)\ntor-hsclient v0.48.0 (*)\ntor-key-forge v0.48.0 (*)\ntor-netdoc v0.48.0 (*)\ntor-proto v0.48.0 (*)\ntor-consdiff v0.48.0 (*)\ntor-dirclient v0.48.0 (*)\ntor-dircommon v0.48.0 (*)\ntor-dirmgr v0.48.0 (*)\ntor-guardmgr v0.48.0 (*)\ntor-hsclient v0.48.0 (*)\ntor-hscrypto v0.48.0 (*)\ntor-hsservice v0.48.0 (*)\ntor-key-forge v0.48.0 (*)\ntor-keymgr v0.48.0 (*)\ntor-linkspec v0.48.0 (*)\ntor-netdir v0.48.0 (*)\ntor-netdoc v0.48.0 (*)\ntor-proto v0.48.0 (*)\ntor-llcrypto v0.48.0 (*)\nx25519-dalek v3.0.0\ntor-llcrypto v0.48.0 (*)\n",
+      "stderr": ""
+    },
+    {
+      "package": "url",
+      "command": [
+        "cargo",
+        "tree",
+        "--locked",
+        "--offline",
+        "--prefix",
+        "none",
+        "-i",
+        "url",
+        "--workspace",
+        "--all-features",
+        "--target",
+        "all"
+      ],
+      "exit_code": 0,
+      "stdout": "url v2.5.9\nasync-native-tls v0.6.0\ntor-rtcompat v0.48.0\narti-client v0.48.0\np2p v0.1.0 (/home/mandala/my-blockchain/kryptos/Kryptos/crates/p2p)\nruntime v0.1.0 (/home/mandala/my-blockchain/kryptos/Kryptos/crates/runtime)\nruntime v0.1.0 (/home/mandala/my-blockchain/kryptos/Kryptos/crates/runtime)\np2p v0.1.0 (/home/mandala/my-blockchain/kryptos/Kryptos/crates/p2p) (*)\ntor-async-utils v0.48.0\narti-client v0.48.0 (*)\ntor-chanmgr v0.48.0\narti-client v0.48.0 (*)\ntor-circmgr v0.48.0\narti-client v0.48.0 (*)\ntor-dirclient v0.48.0\ntor-dirmgr v0.48.0\narti-client v0.48.0 (*)\ntor-hsclient v0.48.0\narti-client v0.48.0 (*)\ntor-hsservice v0.48.0\narti-client v0.48.0 (*)\np2p v0.1.0 (/home/mandala/my-blockchain/kryptos/Kryptos/crates/p2p) (*)\ntor-dirmgr v0.48.0 (*)\ntor-hsclient v0.48.0 (*)\ntor-hsservice v0.48.0 (*)\ntor-circmgr v0.48.0 (*)\ntor-dirmgr v0.48.0 (*)\ntor-guardmgr v0.48.0\narti-client v0.48.0 (*)\np2p v0.1.0 (/home/mandala/my-blockchain/kryptos/Kryptos/crates/p2p) (*)\ntor-circmgr v0.48.0 (*)\ntor-dirmgr v0.48.0 (*)\ntor-hsclient v0.48.0 (*)\ntor-hsservice v0.48.0 (*)\ntor-memquota v0.48.0\narti-client v0.48.0 (*)\ntor-cell v0.48.0\np2p v0.1.0 (/home/mandala/my-blockchain/kryptos/Kryptos/crates/p2p) (*)\ntor-chanmgr v0.48.0 (*)\ntor-circmgr v0.48.0 (*)\ntor-hsclient v0.48.0 (*)\ntor-hsservice v0.48.0 (*)\ntor-netdoc v0.48.0\narti-client v0.48.0 (*)\ntor-circmgr v0.48.0 (*)\ntor-consdiff v0.48.0\ntor-dirmgr v0.48.0 (*)\ntor-dirclient v0.48.0 (*)\ntor-dircommon v0.48.0\narti-client v0.48.0 (*)\ntor-circmgr v0.48.0 (*)\ntor-dirmgr v0.48.0 (*)\ntor-guardmgr v0.48.0 (*)\ntor-dirmgr v0.48.0 (*)\ntor-guardmgr v0.48.0 (*)\ntor-hsclient v0.48.0 (*)\ntor-hsservice v0.48.0 (*)\ntor-netdir v0.48.0\narti-client v0.48.0 (*)\ntor-chanmgr v0.48.0 (*)\ntor-circmgr v0.48.0 (*)\ntor-dirmgr v0.48.0 (*)\ntor-guardmgr v0.48.0 (*)\ntor-hsclient v0.48.0 (*)\ntor-hsservice v0.48.0 (*)\ntor-relay-selection v0.48.0\ntor-circmgr v0.48.0 (*)\ntor-guardmgr v0.48.0 (*)\ntor-hsservice v0.48.0 (*)\ntor-relay-selection v0.48.0 (*)\ntor-proto v0.48.0\narti-client v0.48.0 (*)\np2p v0.1.0 (/home/mandala/my-blockchain/kryptos/Kryptos/crates/p2p) (*)\ntor-chanmgr v0.48.0 (*)\ntor-circmgr v0.48.0 (*)\ntor-dirclient v0.48.0 (*)\ntor-dirmgr v0.48.0 (*)\ntor-guardmgr v0.48.0 (*)\ntor-hsclient v0.48.0 (*)\ntor-hsservice v0.48.0 (*)\ntor-chanmgr v0.48.0 (*)\ntor-circmgr v0.48.0 (*)\ntor-hsclient v0.48.0 (*)\ntor-hscrypto v0.48.0\narti-client v0.48.0 (*)\np2p v0.1.0 (/home/mandala/my-blockchain/kryptos/Kryptos/crates/p2p) (*)\ntor-cell v0.48.0 (*)\ntor-dirclient v0.48.0 (*)\ntor-hsclient v0.48.0 (*)\ntor-hsservice v0.48.0 (*)\ntor-keymgr v0.48.0\narti-client v0.48.0 (*)\ntor-chanmgr v0.48.0 (*)\ntor-hsclient v0.48.0 (*)\ntor-hsservice v0.48.0 (*)\ntor-netdir v0.48.0 (*)\ntor-netdoc v0.48.0 (*)\ntor-proto v0.48.0 (*)\ntor-linkspec v0.48.0\narti-client v0.48.0 (*)\ntor-cell v0.48.0 (*)\ntor-chanmgr v0.48.0 (*)\ntor-circmgr v0.48.0 (*)\ntor-dirclient v0.48.0 (*)\ntor-dircommon v0.48.0 (*)\ntor-guardmgr v0.48.0 (*)\ntor-hsclient v0.48.0 (*)\ntor-hsservice v0.48.0 (*)\ntor-netdir v0.48.0 (*)\ntor-netdoc v0.48.0 (*)\ntor-proto v0.48.0 (*)\ntor-relay-selection v0.48.0 (*)\ntor-proto v0.48.0 (*)\ntor-units v0.48.0\ntor-cell v0.48.0 (*)\ntor-chanmgr v0.48.0 (*)\ntor-circmgr v0.48.0 (*)\ntor-guardmgr v0.48.0 (*)\ntor-hscrypto v0.48.0 (*)\ntor-netdir v0.48.0 (*)\ntor-netdoc v0.48.0 (*)\ntor-proto v0.48.0 (*)\ntor-proto v0.48.0 (*)\ntor-chanmgr v0.48.0 (*)\ntor-circmgr v0.48.0 (*)\ntor-config v0.48.0\narti-client v0.48.0 (*)\np2p v0.1.0 (/home/mandala/my-blockchain/kryptos/Kryptos/crates/p2p) (*)\ntor-chanmgr v0.48.0 (*)\ntor-circmgr v0.48.0 (*)\ntor-dircommon v0.48.0 (*)\ntor-dirmgr v0.48.0 (*)\ntor-guardmgr v0.48.0 (*)\ntor-hsclient v0.48.0 (*)\ntor-hsservice v0.48.0 (*)\ntor-keymgr v0.48.0 (*)\ntor-linkspec v0.48.0 (*)\ntor-memquota v0.48.0 (*)\ntor-proto v0.48.0 (*)\ntor-dirclient v0.48.0 (*)\ntor-dirmgr v0.48.0 (*)\ntor-guardmgr v0.48.0 (*)\ntor-hsclient v0.48.0 (*)\ntor-hsservice v0.48.0 (*)\ntor-log-ratelim v0.48.0\ntor-hsservice v0.48.0 (*)\ntor-memquota v0.48.0 (*)\ntor-proto v0.48.0 (*)\ntor-memquota v0.48.0 (*)\ntor-proto v0.48.0 (*)\ntor-chanmgr v0.48.0 (*)\n",
+      "stderr": ""
+    },
+    {
+      "package": "rsa",
+      "command": [
+        "cargo",
+        "tree",
+        "--locked",
+        "--offline",
+        "--prefix",
+        "none",
+        "-i",
+        "rsa",
+        "--workspace",
+        "--all-features",
+        "--target",
+        "all"
+      ],
+      "exit_code": 0,
+      "stdout": "rsa v0.9.10\nssh-key-fork-arti v0.6.7\ntor-key-forge v0.48.0\ntor-hscrypto v0.48.0\narti-client v0.48.0\np2p v0.1.0 (/home/mandala/my-blockchain/kryptos/Kryptos/crates/p2p)\nruntime v0.1.0 (/home/mandala/my-blockchain/kryptos/Kryptos/crates/runtime)\nruntime v0.1.0 (/home/mandala/my-blockchain/kryptos/Kryptos/crates/runtime)\np2p v0.1.0 (/home/mandala/my-blockchain/kryptos/Kryptos/crates/p2p) (*)\ntor-cell v0.48.0\np2p v0.1.0 (/home/mandala/my-blockchain/kryptos/Kryptos/crates/p2p) (*)\ntor-chanmgr v0.48.0\narti-client v0.48.0 (*)\ntor-circmgr v0.48.0\narti-client v0.48.0 (*)\ntor-dirclient v0.48.0\ntor-dirmgr v0.48.0\narti-client v0.48.0 (*)\ntor-hsclient v0.48.0\narti-client v0.48.0 (*)\ntor-hsservice v0.48.0\narti-client v0.48.0 (*)\np2p v0.1.0 (/home/mandala/my-blockchain/kryptos/Kryptos/crates/p2p) (*)\ntor-dirmgr v0.48.0 (*)\ntor-hsclient v0.48.0 (*)\ntor-hsservice v0.48.0 (*)\ntor-circmgr v0.48.0 (*)\ntor-hsclient v0.48.0 (*)\ntor-hsservice v0.48.0 (*)\ntor-netdoc v0.48.0\narti-client v0.48.0 (*)\ntor-circmgr v0.48.0 (*)\ntor-consdiff v0.48.0\ntor-dirmgr v0.48.0 (*)\ntor-dirclient v0.48.0 (*)\ntor-dircommon v0.48.0\narti-client v0.48.0 (*)\ntor-circmgr v0.48.0 (*)\ntor-dirmgr v0.48.0 (*)\ntor-guardmgr v0.48.0\narti-client v0.48.0 (*)\np2p v0.1.0 (/home/mandala/my-blockchain/kryptos/Kryptos/crates/p2p) (*)\ntor-circmgr v0.48.0 (*)\ntor-dirmgr v0.48.0 (*)\ntor-dirmgr v0.48.0 (*)\ntor-guardmgr v0.48.0 (*)\ntor-hsclient v0.48.0 (*)\ntor-hsservice v0.48.0 (*)\ntor-netdir v0.48.0\narti-client v0.48.0 (*)\ntor-chanmgr v0.48.0 (*)\ntor-circmgr v0.48.0 (*)\ntor-dirmgr v0.48.0 (*)\ntor-guardmgr v0.48.0 (*)\ntor-hsclient v0.48.0 (*)\ntor-hsservice v0.48.0 (*)\ntor-relay-selection v0.48.0\ntor-circmgr v0.48.0 (*)\ntor-guardmgr v0.48.0 (*)\ntor-hsservice v0.48.0 (*)\ntor-relay-selection v0.48.0 (*)\ntor-proto v0.48.0\narti-client v0.48.0 (*)\np2p v0.1.0 (/home/mandala/my-blockchain/kryptos/Kryptos/crates/p2p) (*)\ntor-chanmgr v0.48.0 (*)\ntor-circmgr v0.48.0 (*)\ntor-dirclient v0.48.0 (*)\ntor-dirmgr v0.48.0 (*)\ntor-guardmgr v0.48.0 (*)\ntor-hsclient v0.48.0 (*)\ntor-hsservice v0.48.0 (*)\ntor-dirclient v0.48.0 (*)\ntor-hsclient v0.48.0 (*)\ntor-hsservice v0.48.0 (*)\ntor-keymgr v0.48.0\narti-client v0.48.0 (*)\ntor-chanmgr v0.48.0 (*)\ntor-hsclient v0.48.0 (*)\ntor-hsservice v0.48.0 (*)\ntor-netdir v0.48.0 (*)\ntor-netdoc v0.48.0 (*)\ntor-proto v0.48.0 (*)\ntor-keymgr v0.48.0 (*)\ntor-keymgr v0.48.0 (*)\ntor-key-forge v0.48.0 (*)\ntor-llcrypto v0.48.0\narti-client v0.48.0 (*)\np2p v0.1.0 (/home/mandala/my-blockchain/kryptos/Kryptos/crates/p2p) (*)\ntor-bytes v0.48.0\ntor-cell v0.48.0 (*)\ntor-cert v0.48.0\ntor-cell v0.48.0 (*)\ntor-key-forge v0.48.0 (*)\ntor-netdoc v0.48.0 (*)\ntor-proto v0.48.0 (*)\ntor-hsclient v0.48.0 (*)\ntor-hscrypto v0.48.0 (*)\ntor-hsservice v0.48.0 (*)\ntor-key-forge v0.48.0 (*)\ntor-keymgr v0.48.0 (*)\ntor-linkspec v0.48.0\narti-client v0.48.0 (*)\ntor-cell v0.48.0 (*)\ntor-chanmgr v0.48.0 (*)\ntor-circmgr v0.48.0 (*)\ntor-dirclient v0.48.0 (*)\ntor-dircommon v0.48.0 (*)\ntor-guardmgr v0.48.0 (*)\ntor-hsclient v0.48.0 (*)\ntor-hsservice v0.48.0 (*)\ntor-netdir v0.48.0 (*)\ntor-netdoc v0.48.0 (*)\ntor-proto v0.48.0 (*)\ntor-relay-selection v0.48.0 (*)\ntor-netdoc v0.48.0 (*)\ntor-proto v0.48.0 (*)\ntor-protover v0.48.0\narti-client v0.48.0 (*)\ntor-cell v0.48.0 (*)\ntor-circmgr v0.48.0 (*)\ntor-dirmgr v0.48.0 (*)\ntor-hsclient v0.48.0 (*)\ntor-hsservice v0.48.0 (*)\ntor-linkspec v0.48.0 (*)\ntor-netdir v0.48.0 (*)\ntor-netdoc v0.48.0 (*)\ntor-proto v0.48.0 (*)\ntor-socksproto v0.48.0\ntor-chanmgr v0.48.0 (*)\ntor-cell v0.48.0 (*)\ntor-cert v0.48.0 (*)\ntor-chanmgr v0.48.0 (*)\ntor-checkable v0.48.0\ntor-cert v0.48.0 (*)\ntor-dircommon v0.48.0 (*)\ntor-dirmgr v0.48.0 (*)\ntor-hsclient v0.48.0 (*)\ntor-key-forge v0.48.0 (*)\ntor-netdoc v0.48.0 (*)\ntor-proto v0.48.0 (*)\ntor-consdiff v0.48.0 (*)\ntor-dirclient v0.48.0 (*)\ntor-dircommon v0.48.0 (*)\ntor-dirmgr v0.48.0 (*)\ntor-guardmgr v0.48.0 (*)\ntor-hsclient v0.48.0 (*)\ntor-hscrypto v0.48.0 (*)\ntor-hsservice v0.48.0 (*)\ntor-key-forge v0.48.0 (*)\ntor-keymgr v0.48.0 (*)\ntor-linkspec v0.48.0 (*)\ntor-netdir v0.48.0 (*)\ntor-netdoc v0.48.0 (*)\ntor-proto v0.48.0 (*)\n",
+      "stderr": ""
+    },
+    {
+      "package": "libsqlite3-sys",
+      "command": [
+        "cargo",
+        "tree",
+        "--locked",
+        "--offline",
+        "--prefix",
+        "none",
+        "-i",
+        "libsqlite3-sys",
+        "--workspace",
+        "--all-features",
+        "--target",
+        "all"
+      ],
+      "exit_code": 0,
+      "stdout": "libsqlite3-sys v0.38.2\nrusqlite v0.40.2\ntor-dirmgr v0.48.0\narti-client v0.48.0\np2p v0.1.0 (/home/mandala/my-blockchain/kryptos/Kryptos/crates/p2p)\nruntime v0.1.0 (/home/mandala/my-blockchain/kryptos/Kryptos/crates/runtime)\nruntime v0.1.0 (/home/mandala/my-blockchain/kryptos/Kryptos/crates/runtime)\n",
+      "stderr": ""
+    }
+  ],
+  "security_snapshot_replay": {
+    "updated_packages": 3,
+    "repeat_check_updated_packages": 0,
+    "read_only_check": true,
+    "archives": "Previously authenticated official crates.io archives, served locally without network",
+    "expected_versions": [
+      [
+        "curve25519-dalek",
+        "5.1.0"
+      ],
+      [
+        "form_urlencoded",
+        "1.2.3"
+      ],
+      [
+        "url",
+        "2.5.9"
+      ]
+    ]
+  },
+  "dependency_regressions": {
+    "harness": "/tmp/kryptos-dependency-remediation-2026-12-01/regressions",
+    "target_dir": "/tmp/kryptos-dependency-remediation-2026-12-01/regression-target",
+    "cargo_build_jobs": 2,
+    "rustc": "rustc 1.100.0 (0ef1bc386 2026-11-09)",
+    "exact_packages": [
+      {
+        "name": "curve25519-dalek",
+        "version": "5.1.0",
+        "source": "registry+https://github.com/rust-lang/crates.io-index",
+        "checksum": "94c1aa5a9b7626ed65ac0cf5ea9d4f1547af89017fbac20bd4de40022fff516f"
+      },
+      {
+        "name": "url",
+        "version": "2.5.9",
+        "source": "registry+https://github.com/rust-lang/crates.io-index",
+        "checksum": "f00cd2407bb42c0ef17be88d4cf020f5cceffd121665bac9b8b9493a369b3b1a"
+      }
+    ],
+    "source_sha256": {
+      "regressions/Cargo.toml": "7e4cb194183f45674fec0cc8ebb0e8895b7ffa87c9293161619cceceeef18400",
+      "regressions/Cargo.lock": "b5e1fb84b0ab5699ca9cd0701140c37143004dbbe7cb0e9169c6c404865c5c5d",
+      "regressions/.cargo/config.toml": "62022521098e06a63ba2d0a7e6ee477380cadbcfbcac5896ce7786edce14e685",
+      "regressions/src/lib.rs": "3044b19456655a099765144122a9f01b57ccf3ef9b0a6e03ea2c42a3821dacc2"
+    },
+    "runs": [
+      {
+        "command": "env CARGO_BUILD_JOBS=2 RUSTFLAGS='-C target-cpu=native' cargo test --offline",
+        "cwd": "/tmp/kryptos-dependency-remediation-2026-12-01/regressions",
+        "exit_status": 0,
+        "passed": 3,
+        "failed": 0,
+        "log": "/tmp/kryptos-dependency-remediation-2026-12-01/regression-native.log"
+      },
+      {
+        "command": "env CARGO_BUILD_JOBS=2 RUSTFLAGS='-C target-cpu=native --cfg curve25519_dalek_backend=\"serial\"' cargo test --locked --offline",
+        "cwd": "/tmp/kryptos-dependency-remediation-2026-12-01/regressions",
+        "exit_status": 0,
+        "passed": 3,
+        "failed": 0,
+        "log": "/tmp/kryptos-dependency-remediation-2026-12-01/regression-serial.log"
+      },
+      {
+        "command": "env CARGO_BUILD_JOBS=2 RUSTFLAGS='-C target-cpu=native --cfg curve25519_dalek_backend=\"avx512\"' cargo test --locked --offline --no-run",
+        "cwd": "/tmp/kryptos-dependency-remediation-2026-12-01/regressions",
+        "exit_status": 0,
+        "executed": false,
+        "log": "/tmp/kryptos-dependency-remediation-2026-12-01/regression-avx512-compile.log"
+      }
+    ],
+    "backend_build_outputs": [
+      {
+        "file": "/tmp/kryptos-dependency-remediation-2026-12-01/regression-target/debug/build/curve25519-dalek-6e2b05044d8bea6f/output",
+        "cfg": [
+          "cargo:rustc-cfg=curve25519_dalek_backend=\"simd\"",
+          "cargo:rustc-cfg=curve25519_dalek_backend=\"avx512\""
+        ]
+      },
+      {
+        "file": "/tmp/kryptos-dependency-remediation-2026-12-01/regression-target/debug/build/curve25519-dalek-7b461128e0cf5991/output",
+        "cfg": [
+          "cargo:rustc-cfg=curve25519_dalek_backend=\"simd\""
+        ]
+      },
+      {
+        "file": "/tmp/kryptos-dependency-remediation-2026-12-01/regression-target/debug/build/curve25519-dalek-8211a079d2f8ee27/output",
+        "cfg": [
+          "cargo:rustc-cfg=curve25519_dalek_backend=\"serial\""
+        ]
+      }
+    ],
+    "cpu": {
+      "avx2": true,
+      "avx512ifma": false,
+      "avx512vl": false,
+      "cfg_log": "/tmp/kryptos-dependency-remediation-2026-12-01/regression-host-cfg.txt"
+    },
+    "limitation": "Native/serial vectors passed. AVX-512 override compiled but was not executed: host lacks AVX-512 IFMA and VL. This is not affected-hardware runtime validation.",
+    "coverage": [
+      "Dalek upstream vartime_multiscalar_mul_negate_lazy_regression vector with three prime-order points and expected compressed sum; both variable-time and constant-time algorithms",
+      "URL origin() and quirks::origin() on 10,000 nested blob prefixes; opaque null result",
+      "Eight ordinary, single-blob, malformed, file and ftp-origin cases"
+    ],
+    "harness_sources": {
+      "Cargo.toml": "[package]\nname = \"kryptos-dependency-regressions\"\nversion = \"0.0.0\"\nedition = \"2021\"\npublish = false\n\n[workspace]\n\n[dependencies]\ncurve25519-dalek = \"=5.1.0\"\nurl = \"=2.5.9\"\n\n[profile.dev]\ndebug = 0\n\n[profile.test]\ndebug = 0\n",
+      "Cargo.lock": "# This file is automatically @generated by Cargo.\n# It is not intended for manual editing.\nversion = 4\n\n[[package]]\nname = \"cfg-if\"\nversion = \"1.0.5\"\nsource = \"registry+https://github.com/rust-lang/crates.io-index\"\nchecksum = \"4e7648175b45a9a48536d676f68d918270699102aa8dab5496df06904c914600\"\n\n[[package]]\nname = \"cpufeatures\"\nversion = \"0.3.1\"\nsource = \"registry+https://github.com/rust-lang/crates.io-index\"\nchecksum = \"5ca28b0ae3115b884660db4118d803791fd6756b6e88f39c0f3f7859060d7566\"\ndependencies = [\n \"libc\",\n]\n\n[[package]]\nname = \"curve25519-dalek\"\nversion = \"5.1.0\"\nsource = \"registry+https://github.com/rust-lang/crates.io-index\"\nchecksum = \"94c1aa5a9b7626ed65ac0cf5ea9d4f1547af89017fbac20bd4de40022fff516f\"\ndependencies = [\n \"cfg-if\",\n \"cpufeatures\",\n \"curve25519-dalek-derive\",\n \"fiat-crypto\",\n \"rustc_version\",\n \"subtle\",\n \"zeroize\",\n]\n\n[[package]]\nname = \"curve25519-dalek-derive\"\nversion = \"0.1.1\"\nsource = \"registry+https://github.com/rust-lang/crates.io-index\"\nchecksum = \"f46882e17999c6cc590af592290432be3bce0428cb0d5f8b6715e4dc7b383eb3\"\ndependencies = [\n \"proc-macro2\",\n \"quote\",\n \"syn 2.0.119\",\n]\n\n[[package]]\nname = \"displaydoc\"\nversion = \"0.2.7\"\nsource = \"registry+https://github.com/rust-lang/crates.io-index\"\nchecksum = \"c6232dd377dcc64799954cbd3a9bb882e9cdc1308ccd87b1c098f1fb2eaf82a8\"\ndependencies = [\n \"proc-macro2\",\n \"quote\",\n \"syn 3.0.10\",\n]\n\n[[package]]\nname = \"fiat-crypto\"\nversion = \"0.3.0\"\nsource = \"registry+https://github.com/rust-lang/crates.io-index\"\nchecksum = \"64cd1e32ddd350061ae6edb1b082d7c54915b5c672c389143b9a63403a109f24\"\n\n[[package]]\nname = \"form_urlencoded\"\nversion = \"1.2.3\"\nsource = \"registry+https://github.com/rust-lang/crates.io-index\"\nchecksum = \"afa489199eaffb1211795df1c6236ce1ad0d41a6fa45250add73e3b02420f06e\"\ndependencies = [\n \"percent-encoding\",\n]\n\n[[package]]\nname = \"icu_collections\"\nversion = \"2.4.0\"\nsource = \"registry+https://github.com/rust-lang/crates.io-index\"\nchecksum = \"fe090a42a0d3140fed8c63263ed1fecc02422cb2f4bfe55cd8de2de1b8e105dd\"\ndependencies = [\n \"displaydoc\",\n \"potential_utf\",\n \"utf8_iter\",\n \"yoke\",\n \"zerofrom\",\n \"zerovec\",\n]\n\n[[package]]\nname = \"icu_locale_core\"\nversion = \"2.4.0\"\nsource = \"registry+https://github.com/rust-lang/crates.io-index\"\nchecksum = \"25d29b57c17c6528d0dc4c2141cfa2d08200465acb537a3909c8b9b8a4a984c0\"\ndependencies = [\n \"displaydoc\",\n \"litemap\",\n \"tinystr\",\n \"writeable\",\n \"zerovec\",\n]\n\n[[package]]\nname = \"icu_normalizer\"\nversion = \"2.4.0\"\nsource = \"registry+https://github.com/rust-lang/crates.io-index\"\nchecksum = \"404a3b8c486f205c87fe7f23ab6894d84a4ad76d6e4671ae1981ba7def87c599\"\ndependencies = [\n \"icu_collections\",\n \"icu_normalizer_data\",\n \"icu_properties\",\n \"icu_provider\",\n \"smallvec\",\n \"zerovec\",\n]\n\n[[package]]\nname = \"icu_normalizer_data\"\nversion = \"2.4.0\"\nsource = \"registry+https://github.com/rust-lang/crates.io-index\"\nchecksum = \"20f0088bfb7441f7a37fa0c9e20cb1e9cba1cac6b9ce8cd2a6dc44294f8e8cbc\"\n\n[[package]]\nname = \"icu_properties\"\nversion = \"2.4.0\"\nsource = \"registry+https://github.com/rust-lang/crates.io-index\"\nchecksum = \"2ea83d991c56158f7cf898bf86436c1dfe7c07ee82fe88951f2695c9f37a379f\"\ndependencies = [\n \"displaydoc\",\n \"icu_collections\",\n \"icu_locale_core\",\n \"icu_properties_data\",\n \"icu_provider\",\n \"zerotrie\",\n \"zerovec\",\n]\n\n[[package]]\nname = \"icu_properties_data\"\nversion = \"2.4.0\"\nsource = \"registry+https://github.com/rust-lang/crates.io-index\"\nchecksum = \"b98f29af82d02b163fe50161388350e743bb3107cc8e8c2f7314cb505faddfcf\"\n\n[[package]]\nname = \"icu_provider\"\nversion = \"2.4.0\"\nsource = \"registry+https://github.com/rust-lang/crates.io-index\"\nchecksum = \"413099315636c588ee8f011190b329b971a09a8fae9d157e01dcae8379468514\"\ndependencies = [\n \"displaydoc\",\n \"icu_locale_core\",\n \"writeable\",\n \"yoke\",\n \"zerofrom\",\n \"zerotrie\",\n \"zerovec\",\n]\n\n[[package]]\nname = \"idna\"\nversion = \"1.1.0\"\nsource = \"registry+https://github.com/rust-lang/crates.io-index\"\nchecksum = \"3b0875f23caa03898994f6ddc501886a45c7d3d62d04d2d90788d47be1b1e4de\"\ndependencies = [\n \"idna_adapter\",\n \"smallvec\",\n \"utf8_iter\",\n]\n\n[[package]]\nname = \"idna_adapter\"\nversion = \"1.2.2\"\nsource = \"registry+https://github.com/rust-lang/crates.io-index\"\nchecksum = \"cb68373c0d6620ef8105e855e7745e18b0d00d3bdb07fb532e434244cdb9a714\"\ndependencies = [\n \"icu_normalizer\",\n \"icu_properties\",\n]\n\n[[package]]\nname = \"kryptos-dependency-regressions\"\nversion = \"0.0.0\"\ndependencies = [\n \"curve25519-dalek\",\n \"url\",\n]\n\n[[package]]\nname = \"libc\"\nversion = \"0.2.191\"\nsource = \"registry+https://github.com/rust-lang/crates.io-index\"\nchecksum = \"65cd87c9a6d60536580b316ad985726104730a5151c99845f2490428ef91240a\"\n\n[[package]]\nname = \"litemap\"\nversion = \"0.8.3\"\nsource = \"registry+https://github.com/rust-lang/crates.io-index\"\nchecksum = \"47d9d19d1d6efa0109d2f65ff4c85cddd50bd572e5a00127ab10987290bcefae\"\n\n[[package]]\nname = \"percent-encoding\"\nversion = \"2.3.2\"\nsource = \"registry+https://github.com/rust-lang/crates.io-index\"\nchecksum = \"9b4f627cb1b25917193a259e49bdad08f671f8d9708acfd5fe0a8c1455d87220\"\n\n[[package]]\nname = \"potential_utf\"\nversion = \"0.1.6\"\nsource = \"registry+https://github.com/rust-lang/crates.io-index\"\nchecksum = \"d83eb9bc6d8e5cf568e7a1101d60ee05e81ed50ea106026f3d18deeb046d7661\"\ndependencies = [\n \"zerovec\",\n]\n\n[[package]]\nname = \"proc-macro2\"\nversion = \"1.0.107\"\nsource = \"registry+https://github.com/rust-lang/crates.io-index\"\nchecksum = \"985e7ec9bb745e6ce6535b544d84d6cd6f7ad8bd711c398938ae983b91a766d9\"\ndependencies = [\n \"unicode-ident\",\n]\n\n[[package]]\nname = \"quote\"\nversion = \"1.0.47\"\nsource = \"registry+https://github.com/rust-lang/crates.io-index\"\nchecksum = \"1fbf4db142a473a8d80c26bbf18454ed458bf8d26c8219c331daecfdbd079001\"\ndependencies = [\n \"proc-macro2\",\n]\n\n[[package]]\nname = \"rustc_version\"\nversion = \"0.4.1\"\nsource = \"registry+https://github.com/rust-lang/crates.io-index\"\nchecksum = \"cfcb3a22ef46e85b45de6ee7e79d063319ebb6594faafcf1c225ea92ab6e9b92\"\ndependencies = [\n \"semver\",\n]\n\n[[package]]\nname = \"semver\"\nversion = \"1.0.28\"\nsource = \"registry+https://github.com/rust-lang/crates.io-index\"\nchecksum = \"8a7852d02fc848982e0c167ef163aaff9cd91dc640ba85e263cb1ce46fae51cd\"\n\n[[package]]\nname = \"serde\"\nversion = \"1.0.229\"\nsource = \"registry+https://github.com/rust-lang/crates.io-index\"\nchecksum = \"4148590afebada386688f18773da617792bf2ef03ffc1e4cbd2b1d45b023e0ba\"\ndependencies = [\n \"serde_core\",\n]\n\n[[package]]\nname = \"serde_core\"\nversion = \"1.0.229\"\nsource = \"registry+https://github.com/rust-lang/crates.io-index\"\nchecksum = \"67dca2c9c51e58a4791a4b1ed58308b39c64224d349a935ab5039aa360942a48\"\ndependencies = [\n \"serde_derive\",\n]\n\n[[package]]\nname = \"serde_derive\"\nversion = \"1.0.229\"\nsource = \"registry+https://github.com/rust-lang/crates.io-index\"\nchecksum = \"e7a5d71263a5a7d47b41f6b3f06ba276f10cc18b0931f1799f710578e2309348\"\ndependencies = [\n \"proc-macro2\",\n \"quote\",\n \"syn 3.0.10\",\n]\n\n[[package]]\nname = \"smallvec\"\nversion = \"1.16.5\"\nsource = \"registry+https://github.com/rust-lang/crates.io-index\"\nchecksum = \"149309498a5f7334b12ddae0cad8aba81ce785fe91755068867e017cf98fee46\"\n\n[[package]]\nname = \"stable_deref_trait\"\nversion = \"1.2.1\"\nsource = \"registry+https://github.com/rust-lang/crates.io-index\"\nchecksum = \"6ce2be8dc25455e1f91df71bfa12ad37d7af1092ae736f3a6cd0e37bc7810596\"\n\n[[package]]\nname = \"subtle\"\nversion = \"2.6.1\"\nsource = \"registry+https://github.com/rust-lang/crates.io-index\"\nchecksum = \"13c2bddecc57b384dee18652358fb23172facb8a2c51ccc10d74c157bdea3292\"\n\n[[package]]\nname = \"syn\"\nversion = \"2.0.119\"\nsource = \"registry+https://github.com/rust-lang/crates.io-index\"\nchecksum = \"872831b642d1a07999a962a351ed35b955ea2cfc8f3862091e2a240a84f17297\"\ndependencies = [\n \"proc-macro2\",\n \"quote\",\n \"unicode-ident\",\n]\n\n[[package]]\nname = \"syn\"\nversion = \"3.0.10\"\nsource = \"registry+https://github.com/rust-lang/crates.io-index\"\nchecksum = \"4ae9ccbea3a7b0b09443036490c8f34a8b1b760fd345e5c0dae0aac718faea79\"\ndependencies = [\n \"proc-macro2\",\n \"quote\",\n \"unicode-ident\",\n]\n\n[[package]]\nname = \"synstructure\"\nversion = \"0.14.0\"\nsource = \"registry+https://github.com/rust-lang/crates.io-index\"\nchecksum = \"901704edd0dfe137f1987838ee4f259e4e063c31371bdb423f7ae38ec6f77f02\"\ndependencies = [\n \"proc-macro2\",\n \"quote\",\n \"syn 3.0.10\",\n]\n\n[[package]]\nname = \"tinystr\"\nversion = \"0.8.5\"\nsource = \"registry+https://github.com/rust-lang/crates.io-index\"\nchecksum = \"abc840c238154d58f9e86b2792261edfde565a17696e1cda1a449de27979801a\"\ndependencies = [\n \"displaydoc\",\n \"zerovec\",\n]\n\n[[package]]\nname = \"unicode-ident\"\nversion = \"1.0.27\"\nsource = \"registry+https://github.com/rust-lang/crates.io-index\"\nchecksum = \"a2c754d6c33795a1c324727428e5a7dedb5b06195f9890bdbcba760d3e246563\"\n\n[[package]]\nname = \"url\"\nversion = \"2.5.9\"\nsource = \"registry+https://github.com/rust-lang/crates.io-index\"\nchecksum = \"f00cd2407bb42c0ef17be88d4cf020f5cceffd121665bac9b8b9493a369b3b1a\"\ndependencies = [\n \"form_urlencoded\",\n \"idna\",\n \"percent-encoding\",\n \"serde\",\n]\n\n[[package]]\nname = \"utf8_iter\"\nversion = \"1.1.0\"\nsource = \"registry+https://github.com/rust-lang/crates.io-index\"\nchecksum = \"af3bd9d3e571c26fcce9d033b87ea5ab061b8d2ffe9b7a5675d810d68f03edf0\"\ndependencies = [\n \"utf_types\",\n]\n\n[[package]]\nname = \"utf_types\"\nversion = \"1.0.0\"\nsource = \"registry+https://github.com/rust-lang/crates.io-index\"\nchecksum = \"3a3b425286980a367278453f3b6d28cdcb134b574e5a35824a6ff5eebad50bb6\"\n\n[[package]]\nname = \"writeable\"\nversion = \"0.6.4\"\nsource = \"registry+https://github.com/rust-lang/crates.io-index\"\nchecksum = \"3ad82d2a33cdc9674dc7465672f271e096168fcdbe0f799d9e6db8c5892679dc\"\n\n[[package]]\nname = \"yoke\"\nversion = \"0.8.4\"\nsource = \"registry+https://github.com/rust-lang/crates.io-index\"\nchecksum = \"417ef3fcf6c300b7dbd25c85531a746931c02ad536f3cf4786ed1e88223340b3\"\ndependencies = [\n \"stable_deref_trait\",\n \"yoke-derive\",\n \"zerofrom\",\n]\n\n[[package]]\nname = \"yoke-derive\"\nversion = \"0.8.4\"\nsource = \"registry+https://github.com/rust-lang/crates.io-index\"\nchecksum = \"ec8ebde2db3681e8c9980cc27822030e68752690ddfa9473e739aeb4dbde6d71\"\ndependencies = [\n \"proc-macro2\",\n \"quote\",\n \"syn 3.0.10\",\n \"synstructure\",\n]\n\n[[package]]\nname = \"zerofrom\"\nversion = \"0.1.8\"\nsource = \"registry+https://github.com/rust-lang/crates.io-index\"\nchecksum = \"0ec05a11813ea801ff6d75110ad09cd0824ddba17dfe17128ea0d5f68e6c5272\"\ndependencies = [\n \"zerofrom-derive\",\n]\n\n[[package]]\nname = \"zerofrom-derive\"\nversion = \"0.1.8\"\nsource = \"registry+https://github.com/rust-lang/crates.io-index\"\nchecksum = \"f75b4683f6c7f45248d4d64056a24298c6281e0993356d7d1b4a1a962ef10d4a\"\ndependencies = [\n \"proc-macro2\",\n \"quote\",\n \"syn 3.0.10\",\n \"synstructure\",\n]\n\n[[package]]\nname = \"zeroize\"\nversion = \"1.9.1\"\nsource = \"registry+https://github.com/rust-lang/crates.io-index\"\nchecksum = \"e13084392c5e4bc371903e2935a5eaeed24905a7511356b883835e18a78f6879\"\n\n[[package]]\nname = \"zerotrie\"\nversion = \"0.2.5\"\nsource = \"registry+https://github.com/rust-lang/crates.io-index\"\nchecksum = \"4ea269c3bd32f0a32c321907a2ae912ba6f4649bb0fc764a15627e99a7095a3f\"\ndependencies = [\n \"displaydoc\",\n \"yoke\",\n \"zerofrom\",\n]\n\n[[package]]\nname = \"zerovec\"\nversion = \"0.11.9\"\nsource = \"registry+https://github.com/rust-lang/crates.io-index\"\nchecksum = \"f58a2799cfe9a1670c7ea8edbd52ef8edb93cb37a7f83bf31ba9e35d9dae6a40\"\ndependencies = [\n \"yoke\",\n \"zerofrom\",\n \"zerovec-derive\",\n]\n\n[[package]]\nname = \"zerovec-derive\"\nversion = \"0.11.7\"\nsource = \"registry+https://github.com/rust-lang/crates.io-index\"\nchecksum = \"c3743ddbf47738d929cd1ae2e199d40d0162979dfe31aef8ae646d2bf00bf97a\"\ndependencies = [\n \"proc-macro2\",\n \"quote\",\n \"syn 3.0.10\",\n]\n",
+      ".cargo/config.toml": "[source.crates-io]\nreplace-with = \"vendored-sources\"\n[source.vendored-sources]\ndirectory = \"/home/mandala/my-blockchain/kryptos/Kryptos/vendor/registry\"\n[net]\noffline = true\n[build]\njobs = 2\ntarget-dir = \"/tmp/kryptos-dependency-remediation-2026-12-01/regression-target\"\n",
+      "src/lib.rs": "#[cfg(test)]\nmod tests {\n    use curve25519_dalek::{\n        edwards::{CompressedEdwardsY, EdwardsPoint},\n        scalar::Scalar,\n        traits::{MultiscalarMul, VartimeMultiscalarMul},\n    };\n    use url::Url;\n\n    fn hex32(value: &str) -> [u8; 32] {\n        assert_eq!(value.len(), 64);\n        std::array::from_fn(|i| u8::from_str_radix(&value[2 * i..2 * i + 2], 16).unwrap())\n    }\n\n    // Upstream curve25519-dalek 5.1.0 src/edwards.rs:\n    // vartime_multiscalar_mul_negate_lazy_regression (BSD-3-Clause).\n    #[test]\n    fn vartime_multiscalar_mul_negate_lazy_regression() {\n        let points = [\n            \"9fcf3efa6d9a76544361721c251451d40f9b8ddfb6e5fa7f2f259511cb593cdf\",\n            \"bf3f1a1b1eeffe7b314612bc48d227fe6b4af13d7ee2e4abe3466ecda70ba0d0\",\n            \"35d9a062e4f3baf9f2c050e43bd9acf67781133c5ce256e7f5abdc29419164de\",\n        ].map(|hex| CompressedEdwardsY(hex32(hex)).decompress().unwrap());\n        let expected = CompressedEdwardsY(hex32(\n            \"3467c6aa0cee2f61068fdcbd788b52ca056af230f04c5c3ba057f2eaaeb96b97\"\n        ));\n        for point in &points {\n            assert!(point.is_torsion_free());\n        }\n        assert_eq!((points[0] + points[1] + points[2]).compress(), expected);\n        let result = EdwardsPoint::vartime_multiscalar_mul([Scalar::ONE; 3], &points);\n        assert_eq!(result.compress(), expected);\n        assert_eq!(result.compress().decompress(), Some(result));\n        assert_eq!(result, EdwardsPoint::multiscalar_mul([Scalar::ONE; 3], &points));\n    }\n\n    // Upstream url 2.5.9 tests/unit.rs uses the same 10,000-prefix case.\n    #[test]\n    fn deeply_nested_blob_origins_are_opaque_without_stack_overflow() {\n        let nested = format!(\"{}http://example.net/\", \"blob:\".repeat(10_000));\n        let parsed = Url::parse(&nested).unwrap();\n        assert!(!parsed.origin().is_tuple());\n        assert_eq!(parsed.origin().ascii_serialization(), \"null\");\n        assert_eq!(url::quirks::origin(&parsed), \"null\");\n    }\n\n    #[test]\n    fn normal_and_single_blob_origins_preserve_expected_semantics() {\n        let cases = [\n            (\"http://example.net/path\", \"http://example.net\"),\n            (\"https://example.net:443/path\", \"https://example.net\"),\n            (\"https://example.net:8443/path\", \"https://example.net:8443\"),\n            (\"blob:http://example.net/id\", \"http://example.net\"),\n            (\"blob:https://example.net/id\", \"https://example.net\"),\n            (\"blob:file:///tmp/test\", \"null\"),\n            (\"blob:ftp://example.net/id\", \"null\"),\n            (\"blob:malformed//\", \"null\"),\n        ];\n        for (input, expected) in cases {\n            let parsed = Url::parse(input).unwrap();\n            assert_eq!(parsed.origin().ascii_serialization(), expected, \"{input}\");\n            assert_eq!(url::quirks::origin(&parsed), expected, \"{input}\");\n        }\n    }\n}\n"
+    },
+    "upstream_regression_license_file": "vendor/registry/curve25519-dalek/LICENSE"
+  },
+  "checks": [
+    {
+      "command": "CARGO_BUILD_JOBS=2 cargo build --workspace --locked --offline",
+      "exit_status": 0,
+      "log_sha256": "35fc67f533f0ac1af711cfe6ea9cae42853115b03deab01a7fac6e5bce64a4e8",
+      "last_line": "    Finished `dev` profile [unoptimized] target(s) in 47.53s"
+    },
+    {
+      "command": "CARGO_BUILD_JOBS=2 cargo check --workspace --all-targets --all-features --locked --offline",
+      "exit_status": 0,
+      "log_sha256": "ccb09bf8924a78377517fa7e640f1a44a4fb15ecfbd48fa74622cdd94b41bddc",
+      "last_line": "    Finished `dev` profile [unoptimized] target(s) in 30.75s"
+    },
+    {
+      "command": "CARGO_BUILD_JOBS=2 cargo test -p crypto -p p2p --locked --offline -- --test-threads=1",
+      "exit_status": 0,
+      "passed": 241,
+      "failed": 0,
+      "ignored": 2,
+      "log_sha256": "776788bef8e4a9f7797497f937f94e3605a9caf62e828f43a737a488f7d4c8bf",
+      "log_path": "/tmp/kryptos-dependency-remediation-2026-12-01/crypto-p2p-tests.log",
+      "result_lines": [
+        "test result: ok. 112 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.59s",
+        "test result: ok. 1 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s",
+        "test transport::tests::disk_onion_identity_corruption_is_rejected_without_overwrite ... ok",
+        "test transport::tests::disk_onion_identity_removal_requires_a_new_persisted_identity ... ok",
+        "test transport::tests::disk_onion_identity_survives_reopen ... ok",
+        "test result: ok. 123 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.99s",
+        "test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s",
+        "test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s",
+        "test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.52s",
+        "test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s"
+      ],
+      "error_lines": []
+    },
+    {
+      "command": "CARGO_BUILD_JOBS=2 cargo test -p runtime --test tor_embedded --test discovery --test sync --test rpc_real_tor --locked --offline -- --test-threads=1",
+      "exit_status": 0,
+      "passed": 16,
+      "failed": 0,
+      "ignored": 2,
+      "log_sha256": "5666d8e249eed1e561a5a410dcbfd88464597d17e62d051ce690fad64bf87fbd",
+      "log_path": "/tmp/kryptos-dependency-remediation-2026-12-01/runtime-recovery-tests.log",
+      "result_lines": [
+        "test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 90.67s",
+        "test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s",
+        "test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 164.12s",
+        "test result: ok. 1 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 13.06s"
+      ],
+      "error_lines": []
+    },
+    {
+      "command": "CARGO_BUILD_JOBS=2 cargo test -p p2p --lib disk_onion_identity --locked --offline -- --nocapture",
+      "exit_status": 0,
+      "passed": 3,
+      "failed": 0,
+      "ignored": 0,
+      "log_sha256": "190f038a7bca53db086ff17e34b0158a0f81dadf47c8afa8282f8f7c3e965528",
+      "log_path": "/tmp/kryptos-dependency-remediation-2026-12-01/keystore-tests.log",
+      "result_lines": [
+        "test transport::tests::disk_onion_identity_corruption_is_rejected_without_overwrite ... ok",
+        "test transport::tests::disk_onion_identity_removal_requires_a_new_persisted_identity ... ok",
+        "test transport::tests::disk_onion_identity_survives_reopen ... ok",
+        "test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 120 filtered out; finished in 0.01s"
+      ],
+      "error_lines": []
+    },
+    {
+      "command": "CARGO_BUILD_JOBS=2 timeout --signal=TERM 240s cargo test -p p2p --test real_tor --locked --offline -- --ignored --nocapture",
+      "exit_status": 0,
+      "passed": 1,
+      "failed": 0,
+      "ignored": 0,
+      "log_sha256": "00def33d7a58abe7c92bc190adc0c573bad2b49b3750f3b00547b6070aae3818",
+      "log_path": "/tmp/kryptos-dependency-remediation-2026-12-01/public-tor-tests.log",
+      "result_lines": [
+        "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 55.78s"
+      ],
+      "error_lines": [
+        "TRACE 55.772s ERROR tor_circmgr message=Unable to flush state on circuit manager drop error=Problem loading or storing state",
+        "TRACE 55.773s ERROR tor_circmgr message=Unable to flush state on circuit manager drop error=Problem loading or storing state"
+      ]
+    },
+    {
+      "command": "python3 -B -m unittest discover -s scripts/tests -p 'test_*.py'",
+      "exit_status": 0,
+      "ran": 107,
+      "passed": 100,
+      "skipped": 7,
+      "log_sha256": "4d4162195dbad389e89f4e29a594cd9b62e22f8a47be94a9d6d10695846327e6",
+      "result": "s.........................................ssssss...........................................................\n----------------------------------------------------------------------\nRan 107 tests in 3.527s\n\nOK (skipped=7)"
+    },
+    {
+      "command": "cargo fmt --all -- --check",
+      "exit_status": 0
+    },
+    {
+      "command": "python3 scripts/checks/check_tor_network.py",
+      "exit_status": 0,
+      "result": "Tor-only guard passed: zero production TCP dials; binds allowed only in rpc::bind_local; no local DNS."
+    },
+    {
+      "command": "git diff --check (changed application/helper/documentation paths)",
+      "exit_status": 0
+    }
+  ],
+  "audit": {
+    "command": "CARGO_NET_OFFLINE=false cargo audit --deny warnings --db /tmp/kryptos-dependency-audit-2026-12-01 --json",
+    "exit_status": 1,
+    "fresh_fetch": true,
+    "yanked_check_disabled": false,
+    "advisory_ignores": [],
+    "raw_result": {
+      "database": {
+        "advisory-count": 1591,
+        "last-commit": "8cfccd2c20916f01964332b40623bc7cb8e1f211",
+        "last-updated": "2026-11-30T14:01:19+01:00"
+      },
+      "lockfile": {
+        "dependency-count": 589
+      },
+      "settings": {
+        "target_arch": [],
+        "target_os": [],
+        "severity": null,
+        "ignore": [],
+        "informational_warnings": [
+          "unmaintained",
+          "unsound",
+          "notice"
+        ]
+      },
+      "vulnerabilities": {
+        "found": true,
+        "count": 3,
+        "list": [
+          {
+            "advisory": {
+              "id": "RUSTSEC-2026-0387",
+              "package": "crypto-bigint",
+              "title": "Multiple timing variability issues in operations intended to be constant-time",
+              "description": "## Summary\n\nSeveral operations intended to be constant-time could execute secret-dependent\nbranches, depending on the compiler and target CPU. These include subtraction,\nzero counting, division, and Montgomery multiplication.\n\nAdditionally, `UintRef` equality could terminate at the first unequal limb,\nand `BoxedMontyForm::invert` branched on whether an inverse exists.\n\n## Impact\n\nApplications using affected operations on secret integers may leak information\nthrough timing or microarchitectural side channels. This includes information\nabout intermediate arithmetic values, matching limbs, and invertibility.\n\nSuch leakage could potentially enable recovery of cryptographic secrets.\nPractical exploitability depends on the downstream algorithm, compiler, target\nCPU, and an attacker's ability to observe the side channel.\n\n## Resolution\n\nUpgrade to v0.7.6, which removes the identified branches, updates `ctutils` to\ninclude its constant-time fixes, and adds BINSEC-based regression checks using\n`cargo checkct` for arithmetic on multiple targets.",
+              "date": "2026-10-23",
+              "aliases": [],
+              "related": [],
+              "collection": "crates",
+              "categories": [
+                "crypto-failure"
+              ],
+              "keywords": [],
+              "cvss": null,
+              "informational": null,
+              "references": [],
+              "source": null,
+              "url": "https://github.com/RustCrypto/crypto-bigint/pull/1365",
+              "withdrawn": null,
+              "license": "CC-BY-4.0",
+              "expect-deleted": false
+            },
+            "versions": {
+              "patched": [
+                ">=0.7.6"
+              ],
+              "unaffected": []
+            },
+            "affected": null,
+            "package": {
+              "name": "crypto-bigint",
+              "version": "0.5.5",
+              "source": "registry+https://github.com/rust-lang/crates.io-index",
+              "checksum": "0dc92fb57ca44df6db8059111ab3af99a63d5d0f8375d9972e319a379c6bab76",
+              "dependencies": [
+                {
+                  "name": "generic-array",
+                  "version": "0.14.7",
+                  "source": "registry+https://github.com/rust-lang/crates.io-index"
+                },
+                {
+                  "name": "rand_core",
+                  "version": "0.6.4",
+                  "source": "registry+https://github.com/rust-lang/crates.io-index"
+                },
+                {
+                  "name": "subtle",
+                  "version": "2.6.1",
+                  "source": "registry+https://github.com/rust-lang/crates.io-index"
+                },
+                {
+                  "name": "zeroize",
+                  "version": "1.9.1",
+                  "source": "registry+https://github.com/rust-lang/crates.io-index"
+                }
+              ],
+              "replace": null
+            }
+          },
+          {
+            "advisory": {
+              "id": "RUSTSEC-2026-0459",
+              "package": "libsqlite3-sys",
+              "title": "`libsqlite3-sys` via C SQLite CVE-2026-119375",
+              "description": "SQLite versions before 3.54.0 can return uninitialized page-cache memory when a process opens a database file together with a sibling write-ahead-log (`-wal`) file whose page size differs from the database's. A crafted pair of files can make ordinary queries return stale bytes from the process's memory. The attack vector is local and needs the victim to open the files.\n\nAs `libsqlite3-sys` bundles SQLite when it is built from its bundled source (the `bundled` feature, which `rusqlite`'s `bundled` feature enables), it is susceptible to the vulnerability. The releases `0.6.0` to `0.38.2` bundle SQLite `3.13.0` to `3.53.2` and are affected; the earlier releases contain no SQLite source. `libsqlite3-sys` was updated to bundle the patched version of SQLite in `0.39.0` (SQLite `3.54.0`) and `0.39.1` (SQLite `3.54.1`), released with [`rusqlite` 0.41](https://github.com/rusqlite/rusqlite/releases/tag/v0.41.0). `libsqlite3-sys` `0.39` declares Rust 1.88 and `rusqlite` `0.41` declares Rust 1.89.\n\nOnly a process that opens a database file, with its `-wal`, that a less trusted party could have written is exposed. A build that links a system SQLite instead of the bundled source is not affected by the copy in this crate; its exposure is that of the system library's version. The `bundled-sqlcipher` feature builds SQLCipher instead of SQLite; in `0.39.0` and `0.39.1` it depends on `sqlcipher-src =419.0.6`, which bundles SQLite `3.53.4` and is affected.",
+              "date": "2026-10-30",
+              "aliases": [
+                "CVE-2026-119375",
+                "GHSA-72w2-rjgg-q729"
+              ],
+              "related": [],
+              "collection": "crates",
+              "categories": [
+                "memory-exposure"
+              ],
+              "keywords": [
+                "sqlite",
+                "wal",
+                "uninitialized-memory",
+                "information-disclosure"
+              ],
+              "cvss": "CVSS:4.0/AV:L/AC:L/AT:N/PR:N/UI:P/VC:H/VI:N/VA:N/SC:N/SI:N/SA:N",
+              "informational": null,
+              "references": [
+                "https://sqlite.org/bugs/info/2026-08-17T15:54:41Z",
+                "https://github.com/sqlite/sqlite/commit/e5bf119821f25be1d7f10ef0a2edbe175289166e",
+                "https://sqlite.org/releaselog/3_54_0.html",
+                "https://github.com/rusqlite/rusqlite/releases/tag/v0.41.0"
+              ],
+              "source": null,
+              "url": "https://nvd.nist.gov/vuln/detail/CVE-2026-119375",
+              "withdrawn": null,
+              "license": "CC0-1.0",
+              "expect-deleted": false
+            },
+            "versions": {
+              "patched": [
+                ">=0.39.0"
+              ],
+              "unaffected": [
+                "<0.6.0"
+              ]
+            },
+            "affected": null,
+            "package": {
+              "name": "libsqlite3-sys",
+              "version": "0.38.2",
+              "source": "registry+https://github.com/rust-lang/crates.io-index",
+              "checksum": "f1d20bef17f513b9b3004532233187769cd072d790971f4e4da0e346eb6401e8",
+              "dependencies": [
+                {
+                  "name": "pkg-config",
+                  "version": "0.3.34",
+                  "source": "registry+https://github.com/rust-lang/crates.io-index"
+                },
+                {
+                  "name": "vcpkg",
+                  "version": "0.2.15",
+                  "source": "registry+https://github.com/rust-lang/crates.io-index"
+                }
+              ],
+              "replace": null
+            }
+          },
+          {
+            "advisory": {
+              "id": "RUSTSEC-2023-0071",
+              "package": "rsa",
+              "title": "Marvin Attack: potential key recovery through timing sidechannels",
+              "description": "### Impact\nDue to a non-constant-time implementation, information about the private key is leaked through timing information which is observable over the network. An attacker may be able to use that information to recover the key.\n\n### Patches\nThe `rsa` v0.10 series includes a migration to `crypto-bigint` and constant-time mitigations recommended in `draft-irtf-cfrg-rsa-guidance`. Upgrading to this release should resolve all known constant-time issues.\n\n### References\nThis vulnerability was discovered as part of the \"[Marvin Attack]\", which revealed several implementations of RSA including OpenSSL had not properly mitigated timing sidechannel attacks.\n\n[Marvin Attack]: https://people.redhat.com/~hkario/marvin/",
+              "date": "2023-11-22",
+              "aliases": [
+                "CVE-2023-49092",
+                "GHSA-c38w-74pg-36hr",
+                "GHSA-4grx-2x9w-596c"
+              ],
+              "related": [],
+              "collection": "crates",
+              "categories": [
+                "crypto-failure"
+              ],
+              "keywords": [
+                "cryptography"
+              ],
+              "cvss": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:N/A:N",
+              "informational": null,
+              "references": [
+                "https://github.com/RustCrypto/RSA/issues/19#issuecomment-1822995643",
+                "https://people.redhat.com/~hkario/marvin/",
+                "https://github.com/RustCrypto/RSA/pull/394",
+                "https://github.com/RustCrypto/RSA/pull/680",
+                "https://github.com/RustCrypto/RSA/pull/702"
+              ],
+              "source": null,
+              "url": "https://github.com/RustCrypto/RSA/issues/626",
+              "withdrawn": null,
+              "license": "CC0-1.0",
+              "expect-deleted": false
+            },
+            "versions": {
+              "patched": [
+                ">=0.10.0"
+              ],
+              "unaffected": []
+            },
+            "affected": null,
+            "package": {
+              "name": "rsa",
+              "version": "0.9.10",
+              "source": "registry+https://github.com/rust-lang/crates.io-index",
+              "checksum": "b8573f03f5883dcaebdfcf4725caa1ecb9c15b2ef50c43a07b816e06799bb12d",
+              "dependencies": [
+                {
+                  "name": "const-oid",
+                  "version": "0.9.6",
+                  "source": "registry+https://github.com/rust-lang/crates.io-index"
+                },
+                {
+                  "name": "digest",
+                  "version": "0.10.7",
+                  "source": "registry+https://github.com/rust-lang/crates.io-index"
+                },
+                {
+                  "name": "num-bigint-dig",
+                  "version": "0.8.6",
+                  "source": "registry+https://github.com/rust-lang/crates.io-index"
+                },
+                {
+                  "name": "num-integer",
+                  "version": "0.1.47",
+                  "source": "registry+https://github.com/rust-lang/crates.io-index"
+                },
+                {
+                  "name": "num-traits",
+                  "version": "0.2.19",
+                  "source": "registry+https://github.com/rust-lang/crates.io-index"
+                },
+                {
+                  "name": "pkcs1",
+                  "version": "0.7.5",
+                  "source": "registry+https://github.com/rust-lang/crates.io-index"
+                },
+                {
+                  "name": "pkcs8",
+                  "version": "0.10.2",
+                  "source": "registry+https://github.com/rust-lang/crates.io-index"
+                },
+                {
+                  "name": "rand_core",
+                  "version": "0.6.4",
+                  "source": "registry+https://github.com/rust-lang/crates.io-index"
+                },
+                {
+                  "name": "sha2",
+                  "version": "0.10.9",
+                  "source": "registry+https://github.com/rust-lang/crates.io-index"
+                },
+                {
+                  "name": "signature",
+                  "version": "2.2.0",
+                  "source": "registry+https://github.com/rust-lang/crates.io-index"
+                },
+                {
+                  "name": "spki",
+                  "version": "0.7.3",
+                  "source": "registry+https://github.com/rust-lang/crates.io-index"
+                },
+                {
+                  "name": "subtle",
+                  "version": "2.6.1",
+                  "source": "registry+https://github.com/rust-lang/crates.io-index"
+                },
+                {
+                  "name": "zeroize",
+                  "version": "1.9.1",
+                  "source": "registry+https://github.com/rust-lang/crates.io-index"
+                }
+              ],
+              "replace": null
+            }
+          }
+        ]
+      },
+      "warnings": {
+        "unmaintained": [
+          {
+            "kind": "unmaintained",
+            "package": {
+              "name": "bincode",
+              "version": "2.0.1",
+              "source": "registry+https://github.com/rust-lang/crates.io-index",
+              "checksum": "36eaf5d7b090263e8150820482d5d93cd964a81e4019913c972f4edcc6edb740",
+              "dependencies": [
+                {
+                  "name": "serde",
+                  "version": "1.0.229",
+                  "source": "registry+https://github.com/rust-lang/crates.io-index"
+                },
+                {
+                  "name": "unty",
+                  "version": "0.0.4",
+                  "source": "registry+https://github.com/rust-lang/crates.io-index"
+                }
+              ],
+              "replace": null
+            },
+            "advisory": {
+              "id": "RUSTSEC-2025-0141",
+              "package": "bincode",
+              "title": "Bincode is unmaintained",
+              "description": "Due to a doxxing and harassment incident, the bincode team has taken the decision to cease development permanently.\n\nThe team considers version 1.3.3 a complete version of bincode that is not in need of any updates.\n\n## Alternatives to consider\n\n* [wincode](https://crates.io/crates/wincode)\n* [postcard](https://crates.io/crates/postcard)\n* [bitcode](https://crates.io/crates/bitcode)\n* [rkyv](https://crates.io/crates/rkyv)",
+              "date": "2025-12-16",
+              "aliases": [],
+              "related": [],
+              "collection": "crates",
+              "categories": [],
+              "keywords": [],
+              "cvss": null,
+              "informational": "unmaintained",
+              "references": [],
+              "source": null,
+              "url": "https://git.sr.ht/~stygianentity/bincode/tree/v3.0/item/README.md",
+              "withdrawn": null,
+              "license": "CC0-1.0",
+              "expect-deleted": false
+            },
+            "affected": null,
+            "versions": {
+              "patched": [],
+              "unaffected": []
+            }
+          },
+          {
+            "kind": "unmaintained",
+            "package": {
+              "name": "chrono",
+              "version": "0.4.45",
+              "source": "registry+https://github.com/rust-lang/crates.io-index",
+              "checksum": "1aa79e62e7697b8e29b513a68abacf485adcd1fe8284a4316c5ae868e6633327",
+              "dependencies": [
+                {
+                  "name": "iana-time-zone",
+                  "version": "0.1.65",
+                  "source": "registry+https://github.com/rust-lang/crates.io-index"
+                },
+                {
+                  "name": "num-traits",
+                  "version": "0.2.19",
+                  "source": "registry+https://github.com/rust-lang/crates.io-index"
+                },
+                {
+                  "name": "serde",
+                  "version": "1.0.229",
+                  "source": "registry+https://github.com/rust-lang/crates.io-index"
+                },
+                {
+                  "name": "windows-link",
+                  "version": "0.2.1",
+                  "source": "registry+https://github.com/rust-lang/crates.io-index"
+                }
+              ],
+              "replace": null
+            },
+            "advisory": {
+              "id": "RUSTSEC-2026-0543",
+              "package": "chrono",
+              "title": "chrono is unmaintained",
+              "description": "The chrono crate is unmaintained; all versions are affected.\n\nRecommended alternatives:\n\n- [jiff](https://crates.io/crates/jiff)\n- [time](https://crates.io/crates/time)",
+              "date": "2026-09-14",
+              "aliases": [],
+              "related": [],
+              "collection": "crates",
+              "categories": [],
+              "keywords": [],
+              "cvss": null,
+              "informational": "unmaintained",
+              "references": [],
+              "source": null,
+              "url": "https://github.com/chronotope/chrono/issues/1768",
+              "withdrawn": null,
+              "license": "CC0-1.0",
+              "expect-deleted": false
+            },
+            "affected": null,
+            "versions": {
+              "patched": [],
+              "unaffected": []
+            }
+          },
+          {
+            "kind": "unmaintained",
+            "package": {
+              "name": "humantime",
+              "version": "2.4.0",
+              "source": "registry+https://github.com/rust-lang/crates.io-index",
+              "checksum": "15cdd26707701c53297e2fa6afb323d55fbc1d0810c3aec078ae3ef0424c3c15",
+              "replace": null
+            },
+            "advisory": {
+              "id": "RUSTSEC-2026-0542",
+              "package": "humantime",
+              "title": "humantime is unmaintained",
+              "description": "Because chrono is now unmaintained and humantime wraps chrono, it is also unmaintained; all\nversions are affected.",
+              "date": "2026-09-14",
+              "aliases": [],
+              "related": [],
+              "collection": "crates",
+              "categories": [],
+              "keywords": [],
+              "cvss": null,
+              "informational": "unmaintained",
+              "references": [],
+              "source": null,
+              "url": "https://github.com/chronotope/chrono/issues/1768",
+              "withdrawn": null,
+              "license": "CC0-1.0",
+              "expect-deleted": false
+            },
+            "affected": null,
+            "versions": {
+              "patched": [],
+              "unaffected": []
+            }
+          },
+          {
+            "kind": "unmaintained",
+            "package": {
+              "name": "paste",
+              "version": "1.0.15",
+              "source": "registry+https://github.com/rust-lang/crates.io-index",
+              "checksum": "57c0d7b74b563b49d38dae00a0c37d4d6de9b432382b2892f0574ddcae73fd0a",
+              "replace": null
+            },
+            "advisory": {
+              "id": "RUSTSEC-2024-0436",
+              "package": "paste",
+              "title": "paste - no longer maintained",
+              "description": "The creator of the crate `paste` has stated in the [`README.md`](https://github.com/dtolnay/paste/blob/master/README.md) \nthat this project is not longer maintained as well as archived the repository\n\n## Possible Alternative(s)\n\n- [`pastey`]: a fork of paste and is aimed to be a drop-in replacement with additional features for paste crate\n- [`with_builtin_macros`]: crate providing a [superset of `paste`'s functionality including general `macro_rules!` eager expansions](https://docs.rs/with_builtin_macros/0.1.0/with_builtin_macros/macro.with_eager_expansions.html)  and `concat!`/`concat_idents!` macros\n\n[`pastey`]: https://crates.io/crates/pastey\n[`with_builtin_macros`]: https://crates.io/crates/with_builtin_macros",
+              "date": "2024-10-07",
+              "aliases": [],
+              "related": [],
+              "collection": "crates",
+              "categories": [],
+              "keywords": [],
+              "cvss": null,
+              "informational": "unmaintained",
+              "references": [],
+              "source": null,
+              "url": "https://github.com/dtolnay/paste",
+              "withdrawn": null,
+              "license": "CC0-1.0",
+              "expect-deleted": false
+            },
+            "affected": null,
+            "versions": {
+              "patched": [],
+              "unaffected": []
+            }
+          }
+        ]
+      }
+    }
+  },
+  "system_sqlite": {
+    "pkg_config_version": "3.46.1",
+    "packages": "libsqlite3-0:amd64\t3.46.1-7+deb13u2\nlibsqlite3-dev:amd64\t3.46.1-7+deb13u2",
+    "linked_library": "/lib/x86_64-linux-gnu/libsqlite3.so.0",
+    "backport_verified": false,
+    "system_packages_changed": false
+  },
+  "environment_notes": [
+    "Arti private-filesystem tests were executed outside the sandbox because the sandbox presents / as owned by UID 65534; production permission checks were kept enabled.",
+    "Native and serial dependency regression tests ran. AVX-512 compiled only; required IFMA/VL hardware is unavailable.",
+    "Public P2P smoke passed but logged two state-flush errors on circuit-manager drop; this smoke does not prove durable shutdown persistence."
+  ],
+  "public_rpc_recovery": {
+    "command": "CARGO_BUILD_JOBS=2 timeout --signal=TERM 240s cargo test -p runtime --test rpc_real_tor --locked --offline -- --ignored --nocapture",
+    "exit_status": 0,
+    "passed": 1,
+    "failed": 0,
+    "ignored": 0,
+    "log_sha256": "65bf7254e9f86bea481116c853e3071d809e0ed44dc60acebd66baac1f66ba5d",
+    "log_path": "/tmp/kryptos-dependency-remediation-2026-12-01/public-tor-rpc-tests.log",
+    "result_lines": [
+      "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 127.18s"
+    ],
+    "error_lines": []
+  }
+}

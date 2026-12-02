@@ -278,8 +278,8 @@ tag from its hash domain, and aliases for the Poseidon parameters.
 | [p2p::sync::REQUEST_TIMEOUT](../../crates/p2p/src/sync.rs#L25) | Production | [sync.rs:118](../../crates/p2p/src/sync.rs#L118) |
 | [p2p::sync::HEADERS_LOW_WATER](../../crates/p2p/src/sync.rs#L27) | Production | [sync.rs:30](../../crates/p2p/src/sync.rs#L30) |
 | [p2p::sync::MAX_QUEUED_HEADERS](../../crates/p2p/src/sync.rs#L30) | Production | [sync.rs:179](../../crates/p2p/src/sync.rs#L179) |
-| [p2p::transport::HANDSHAKE_TIMEOUT](../../crates/p2p/src/transport.rs#L32) | Production | [transport.rs:91](../../crates/p2p/src/transport.rs#L91) |
-| [p2p::transport::CONNECT_TIMEOUT](../../crates/p2p/src/transport.rs#L34) | Production | [transport.rs:90](../../crates/p2p/src/transport.rs#L90) |
+| [runtime::tor::HANDSHAKE_TIMEOUT](../../crates/runtime/src/tor/network.rs#L26) | Production | [network.rs:77](../../crates/runtime/src/tor/network.rs#L77) |
+| [runtime::tor::CONNECT_TIMEOUT](../../crates/runtime/src/tor/network.rs#L28) | Production | [network.rs:76](../../crates/runtime/src/tor/network.rs#L76) |
 
 ### wallet (8)
 

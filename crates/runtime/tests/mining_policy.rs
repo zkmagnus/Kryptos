@@ -15,9 +15,10 @@ use common::{ScriptedService, TorFixture};
 use p2p::address::NetAddr;
 use p2p::message::Message;
 use p2p::peer::version_info;
-use p2p::transport::{split, test_support, ConnectionReader, ConnectionWriter};
+use p2p::transport::{split, ConnectionReader, ConnectionWriter};
 use runtime::config::{Config, DEFAULT_P2P_PORT};
 use runtime::node::{spawn_with_network, Event, Handle, NotReady, Request, Response};
+use runtime::tor::test_support;
 use tokio::sync::oneshot;
 use tokio::time::sleep;
 

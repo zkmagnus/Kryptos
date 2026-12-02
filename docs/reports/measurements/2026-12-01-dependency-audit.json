@@ -1,0 +1,1035 @@
+{
+  "report_date": "2026-12-01",
+  "timezone": "Asia/Jakarta",
+  "fresh_fetch": {
+    "command": [
+      "cargo",
+      "audit",
+      "--deny",
+      "warnings",
+      "--db",
+      "/tmp/kryptos-dependency-audit-2026-12-01",
+      "--json"
+    ],
+    "env": {
+      "CARGO_NET_OFFLINE": "false"
+    },
+    "exit_code": 1,
+    "sandbox_network_first_attempt": "failed; retry with require_escalated succeeded",
+    "database_commit": "8cfccd2c20916f01964332b40623bc7cb8e1f211",
+    "database_commit_date": "2026-11-30T14:01:19+01:00",
+    "advisory_count": 1591,
+    "locked_package_count": 589
+  },
+  "captured_audit_command": {
+    "command": [
+      "cargo",
+      "audit",
+      "--deny",
+      "warnings",
+      "--db",
+      "/tmp/kryptos-dependency-audit-2026-12-01",
+      "--no-fetch",
+      "--json"
+    ],
+    "env": {
+      "CARGO_NET_OFFLINE": "false"
+    },
+    "exit_code": 1,
+    "executed_at_utc": "2026-12-01T00:17:30.158853+00:00",
+    "lockfile_sha256": "ab152354d6998c833823c7fcff3ea9c1ffeb3f6fbada7f619d8386e32b39657d"
+  },
+  "capture_note": "Raw cargo-audit JSON below was captured with --no-fetch immediately after the fresh-fetch run; cargo-audit emits null database commit/date in no-fetch mode. The fetched checkout commit/date are independently recorded above.",
+  "yanked_check": {
+    "disabled": false,
+    "no_yanked_flag_used": false,
+    "warnings_reported": [
+      "unmaintained"
+    ],
+    "stderr": ""
+  },
+  "raw_audit": {
+    "database": {
+      "advisory-count": 1591,
+      "last-commit": null,
+      "last-updated": null
+    },
+    "lockfile": {
+      "dependency-count": 589
+    },
+    "settings": {
+      "target_arch": [],
+      "target_os": [],
+      "severity": null,
+      "ignore": [],
+      "informational_warnings": [
+        "unmaintained",
+        "unsound",
+        "notice"
+      ]
+    },
+    "vulnerabilities": {
+      "found": true,
+      "count": 5,
+      "list": [
+        {
+          "advisory": {
+            "id": "RUSTSEC-2026-0387",
+            "package": "crypto-bigint",
+            "title": "Multiple timing variability issues in operations intended to be constant-time",
+            "description": "## Summary\n\nSeveral operations intended to be constant-time could execute secret-dependent\nbranches, depending on the compiler and target CPU. These include subtraction,\nzero counting, division, and Montgomery multiplication.\n\nAdditionally, `UintRef` equality could terminate at the first unequal limb,\nand `BoxedMontyForm::invert` branched on whether an inverse exists.\n\n## Impact\n\nApplications using affected operations on secret integers may leak information\nthrough timing or microarchitectural side channels. This includes information\nabout intermediate arithmetic values, matching limbs, and invertibility.\n\nSuch leakage could potentially enable recovery of cryptographic secrets.\nPractical exploitability depends on the downstream algorithm, compiler, target\nCPU, and an attacker's ability to observe the side channel.\n\n## Resolution\n\nUpgrade to v0.7.6, which removes the identified branches, updates `ctutils` to\ninclude its constant-time fixes, and adds BINSEC-based regression checks using\n`cargo checkct` for arithmetic on multiple targets.",
+            "date": "2026-10-23",
+            "aliases": [],
+            "related": [],
+            "collection": "crates",
+            "categories": [
+              "crypto-failure"
+            ],
+            "keywords": [],
+            "cvss": null,
+            "informational": null,
+            "references": [],
+            "source": null,
+            "url": "https://github.com/RustCrypto/crypto-bigint/pull/1365",
+            "withdrawn": null,
+            "license": "CC-BY-4.0",
+            "expect-deleted": false
+          },
+          "versions": {
+            "patched": [
+              ">=0.7.6"
+            ],
+            "unaffected": []
+          },
+          "affected": null,
+          "package": {
+            "name": "crypto-bigint",
+            "version": "0.5.5",
+            "source": "registry+https://github.com/rust-lang/crates.io-index",
+            "checksum": "0dc92fb57ca44df6db8059111ab3af99a63d5d0f8375d9972e319a379c6bab76",
+            "dependencies": [
+              {
+                "name": "generic-array",
+                "version": "0.14.7",
+                "source": "registry+https://github.com/rust-lang/crates.io-index"
+              },
+              {
+                "name": "rand_core",
+                "version": "0.6.4",
+                "source": "registry+https://github.com/rust-lang/crates.io-index"
+              },
+              {
+                "name": "subtle",
+                "version": "2.6.1",
+                "source": "registry+https://github.com/rust-lang/crates.io-index"
+              },
+              {
+                "name": "zeroize",
+                "version": "1.9.1",
+                "source": "registry+https://github.com/rust-lang/crates.io-index"
+              }
+            ],
+            "replace": null
+          }
+        },
+        {
+          "advisory": {
+            "id": "RUSTSEC-2026-0620",
+            "package": "curve25519-dalek",
+            "title": "Scalar Multiplication Arithmetic Bug in AVX-512 Backend",
+            "description": "## Summary\n\nAny user using the AVX-512 backend of `curve25519-dalek` could have produced incorrect outputs on computations involving a scalar multiplication on an attacker-chosen Edwards or Ristretto point. This affects all versions of `curve25519-dalek` in the range `1.1.0–5.0.0`, inclusive. No other backends are affected: `serial`, `fiat`, and `simd` (AVX2) are all fine.\n\n## Who Is Affected\n\nAnyone who used `curve25519-dalek` with the AVX-512 backend. Here is how that would happen, based on crate version:\n\n|Version|How AVX-512 backend is enabled|\n|-------|----------------------|\n|`5.0.0` | The crate must be compiled with `--cfg curve25519_dalek_backend=\"avx512\"` or built with `target_feature=+avx512ifma,+avx512vl` (or `-C target-cpu=native` on an AVX-512 target) on `rustc` ≥ 1.89 or nightly. In addition, the CPU it's being run on must have those features (runtime selection) |\n|`4.2.0–5.0.0-rc.1` | The crate must be compiled with `--cfg curve25519_dalek_backend=\"unstable_avx512\"` on nightly. |\n|`4.0.0–4.1.3` | The crate must be compiled with nightly and the CPU it's being run on must have `avx512ifma` and `avx512vl` (i.e., runtime backend selection). |\n|`1.1.0–3.2.1` | The nightly-only `simd_backend` feature must be set and the build must have `target_feature=+avx512ifma` |\n\n## Impact\n\nOn the AVX-512 backend, Edwards or Ristretto computations including scalar multiplication with an attacker-chosen point could be made to be incorrect. No other backends are affected. x-only multiplication used in `x25519-dalek` is unaffected. `ed25519-dalek` _may_ be affected, though, in the worst case, a valid signature under an attacker-chosen public key would appear as invalid.\n\n## Workaround\n\nThe workaround depends on the version you're using:\n\n|Version|Workaround|\n|-------|----------|\n|`5.0.0` | Do not compile with `--cfg curve25519_dalek_backend=\"avx512\"` and do not build with `target_feature=+avx512ifma,+avx512vl` or `-C target-cpu=native` on an AVX-512 target. You can set `--cfg curve25519_dalek_backend=\"simd\"` instead. |\n|`4.2.0–5.0.0-rc.1` | Do not set `--cfg curve25519_dalek_backend=\"unstable_avx512\"`. Or compile on stable. |\n|`4.0.0–4.1.3` | Override the backend to `--cfg curve25519_dalek_backend=\"serial\"`, or compile on stable. |\n|`1.1.0–3.2.1` | Do not set the `simd_backend` feature. Or do not set `target_feature=+avx512ifma` or `-C target-cpu=native` on an AVX-512 target in the build. |\n\n## More Details\n\nA more complete writeup can be found at https://github.com/dalek-cryptography/curve25519-dalek/issues/934",
+            "date": "2026-11-29",
+            "aliases": [],
+            "related": [],
+            "collection": "crates",
+            "categories": [
+              "crypto-failure"
+            ],
+            "keywords": [],
+            "cvss": null,
+            "informational": null,
+            "references": [],
+            "source": null,
+            "url": "https://github.com/dalek-cryptography/curve25519-dalek/issues/934",
+            "withdrawn": null,
+            "license": "CC0-1.0",
+            "expect-deleted": false
+          },
+          "versions": {
+            "patched": [
+              ">=5.1.0"
+            ],
+            "unaffected": [
+              "<1.1.0"
+            ]
+          },
+          "affected": {
+            "arch": [
+              "x86_64"
+            ],
+            "os": [],
+            "functions": {}
+          },
+          "package": {
+            "name": "curve25519-dalek",
+            "version": "5.0.0",
+            "source": "registry+https://github.com/rust-lang/crates.io-index",
+            "checksum": "b5eed333089e2e1c1ac8c6c0398e5e2497b4c9926ca6d0365ed1e099afa5bc23",
+            "dependencies": [
+              {
+                "name": "cfg-if",
+                "version": "1.0.5",
+                "source": "registry+https://github.com/rust-lang/crates.io-index"
+              },
+              {
+                "name": "cpufeatures",
+                "version": "0.3.1",
+                "source": "registry+https://github.com/rust-lang/crates.io-index"
+              },
+              {
+                "name": "curve25519-dalek-derive",
+                "version": "0.1.1",
+                "source": "registry+https://github.com/rust-lang/crates.io-index"
+              },
+              {
+                "name": "digest",
+                "version": "0.11.3",
+                "source": "registry+https://github.com/rust-lang/crates.io-index"
+              },
+              {
+                "name": "fiat-crypto",
+                "version": "0.3.0",
+                "source": "registry+https://github.com/rust-lang/crates.io-index"
+              },
+              {
+                "name": "rand_core",
+                "version": "0.10.1",
+                "source": "registry+https://github.com/rust-lang/crates.io-index"
+              },
+              {
+                "name": "rustc_version",
+                "version": "0.4.1",
+                "source": "registry+https://github.com/rust-lang/crates.io-index"
+              },
+              {
+                "name": "subtle",
+                "version": "2.6.1",
+                "source": "registry+https://github.com/rust-lang/crates.io-index"
+              },
+              {
+                "name": "zeroize",
+                "version": "1.9.1",
+                "source": "registry+https://github.com/rust-lang/crates.io-index"
+              }
+            ],
+            "replace": null
+          }
+        },
+        {
+          "advisory": {
+            "id": "RUSTSEC-2026-0459",
+            "package": "libsqlite3-sys",
+            "title": "`libsqlite3-sys` via C SQLite CVE-2026-119375",
+            "description": "SQLite versions before 3.54.0 can return uninitialized page-cache memory when a process opens a database file together with a sibling write-ahead-log (`-wal`) file whose page size differs from the database's. A crafted pair of files can make ordinary queries return stale bytes from the process's memory. The attack vector is local and needs the victim to open the files.\n\nAs `libsqlite3-sys` bundles SQLite when it is built from its bundled source (the `bundled` feature, which `rusqlite`'s `bundled` feature enables), it is susceptible to the vulnerability. The releases `0.6.0` to `0.38.2` bundle SQLite `3.13.0` to `3.53.2` and are affected; the earlier releases contain no SQLite source. `libsqlite3-sys` was updated to bundle the patched version of SQLite in `0.39.0` (SQLite `3.54.0`) and `0.39.1` (SQLite `3.54.1`), released with [`rusqlite` 0.41](https://github.com/rusqlite/rusqlite/releases/tag/v0.41.0). `libsqlite3-sys` `0.39` declares Rust 1.88 and `rusqlite` `0.41` declares Rust 1.89.\n\nOnly a process that opens a database file, with its `-wal`, that a less trusted party could have written is exposed. A build that links a system SQLite instead of the bundled source is not affected by the copy in this crate; its exposure is that of the system library's version. The `bundled-sqlcipher` feature builds SQLCipher instead of SQLite; in `0.39.0` and `0.39.1` it depends on `sqlcipher-src =419.0.6`, which bundles SQLite `3.53.4` and is affected.",
+            "date": "2026-10-30",
+            "aliases": [
+              "CVE-2026-119375",
+              "GHSA-72w2-rjgg-q729"
+            ],
+            "related": [],
+            "collection": "crates",
+            "categories": [
+              "memory-exposure"
+            ],
+            "keywords": [
+              "sqlite",
+              "wal",
+              "uninitialized-memory",
+              "information-disclosure"
+            ],
+            "cvss": "CVSS:4.0/AV:L/AC:L/AT:N/PR:N/UI:P/VC:H/VI:N/VA:N/SC:N/SI:N/SA:N",
+            "informational": null,
+            "references": [
+              "https://sqlite.org/bugs/info/2026-08-17T15:54:41Z",
+              "https://github.com/sqlite/sqlite/commit/e5bf119821f25be1d7f10ef0a2edbe175289166e",
+              "https://sqlite.org/releaselog/3_54_0.html",
+              "https://github.com/rusqlite/rusqlite/releases/tag/v0.41.0"
+            ],
+            "source": null,
+            "url": "https://nvd.nist.gov/vuln/detail/CVE-2026-119375",
+            "withdrawn": null,
+            "license": "CC0-1.0",
+            "expect-deleted": false
+          },
+          "versions": {
+            "patched": [
+              ">=0.39.0"
+            ],
+            "unaffected": [
+              "<0.6.0"
+            ]
+          },
+          "affected": null,
+          "package": {
+            "name": "libsqlite3-sys",
+            "version": "0.38.2",
+            "source": "registry+https://github.com/rust-lang/crates.io-index",
+            "checksum": "f1d20bef17f513b9b3004532233187769cd072d790971f4e4da0e346eb6401e8",
+            "dependencies": [
+              {
+                "name": "pkg-config",
+                "version": "0.3.34",
+                "source": "registry+https://github.com/rust-lang/crates.io-index"
+              },
+              {
+                "name": "vcpkg",
+                "version": "0.2.15",
+                "source": "registry+https://github.com/rust-lang/crates.io-index"
+              }
+            ],
+            "replace": null
+          }
+        },
+        {
+          "advisory": {
+            "id": "RUSTSEC-2023-0071",
+            "package": "rsa",
+            "title": "Marvin Attack: potential key recovery through timing sidechannels",
+            "description": "### Impact\nDue to a non-constant-time implementation, information about the private key is leaked through timing information which is observable over the network. An attacker may be able to use that information to recover the key.\n\n### Patches\nThe `rsa` v0.10 series includes a migration to `crypto-bigint` and constant-time mitigations recommended in `draft-irtf-cfrg-rsa-guidance`. Upgrading to this release should resolve all known constant-time issues.\n\n### References\nThis vulnerability was discovered as part of the \"[Marvin Attack]\", which revealed several implementations of RSA including OpenSSL had not properly mitigated timing sidechannel attacks.\n\n[Marvin Attack]: https://people.redhat.com/~hkario/marvin/",
+            "date": "2023-11-22",
+            "aliases": [
+              "CVE-2023-49092",
+              "GHSA-c38w-74pg-36hr",
+              "GHSA-4grx-2x9w-596c"
+            ],
+            "related": [],
+            "collection": "crates",
+            "categories": [
+              "crypto-failure"
+            ],
+            "keywords": [
+              "cryptography"
+            ],
+            "cvss": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:N/A:N",
+            "informational": null,
+            "references": [
+              "https://github.com/RustCrypto/RSA/issues/19#issuecomment-1822995643",
+              "https://people.redhat.com/~hkario/marvin/",
+              "https://github.com/RustCrypto/RSA/pull/394",
+              "https://github.com/RustCrypto/RSA/pull/680",
+              "https://github.com/RustCrypto/RSA/pull/702"
+            ],
+            "source": null,
+            "url": "https://github.com/RustCrypto/RSA/issues/626",
+            "withdrawn": null,
+            "license": "CC0-1.0",
+            "expect-deleted": false
+          },
+          "versions": {
+            "patched": [
+              ">=0.10.0"
+            ],
+            "unaffected": []
+          },
+          "affected": null,
+          "package": {
+            "name": "rsa",
+            "version": "0.9.10",
+            "source": "registry+https://github.com/rust-lang/crates.io-index",
+            "checksum": "b8573f03f5883dcaebdfcf4725caa1ecb9c15b2ef50c43a07b816e06799bb12d",
+            "dependencies": [
+              {
+                "name": "const-oid",
+                "version": "0.9.6",
+                "source": "registry+https://github.com/rust-lang/crates.io-index"
+              },
+              {
+                "name": "digest",
+                "version": "0.10.7",
+                "source": "registry+https://github.com/rust-lang/crates.io-index"
+              },
+              {
+                "name": "num-bigint-dig",
+                "version": "0.8.6",
+                "source": "registry+https://github.com/rust-lang/crates.io-index"
+              },
+              {
+                "name": "num-integer",
+                "version": "0.1.47",
+                "source": "registry+https://github.com/rust-lang/crates.io-index"
+              },
+              {
+                "name": "num-traits",
+                "version": "0.2.19",
+                "source": "registry+https://github.com/rust-lang/crates.io-index"
+              },
+              {
+                "name": "pkcs1",
+                "version": "0.7.5",
+                "source": "registry+https://github.com/rust-lang/crates.io-index"
+              },
+              {
+                "name": "pkcs8",
+                "version": "0.10.2",
+                "source": "registry+https://github.com/rust-lang/crates.io-index"
+              },
+              {
+                "name": "rand_core",
+                "version": "0.6.4",
+                "source": "registry+https://github.com/rust-lang/crates.io-index"
+              },
+              {
+                "name": "sha2",
+                "version": "0.10.9",
+                "source": "registry+https://github.com/rust-lang/crates.io-index"
+              },
+              {
+                "name": "signature",
+                "version": "2.2.0",
+                "source": "registry+https://github.com/rust-lang/crates.io-index"
+              },
+              {
+                "name": "spki",
+                "version": "0.7.3",
+                "source": "registry+https://github.com/rust-lang/crates.io-index"
+              },
+              {
+                "name": "subtle",
+                "version": "2.6.1",
+                "source": "registry+https://github.com/rust-lang/crates.io-index"
+              },
+              {
+                "name": "zeroize",
+                "version": "1.9.1",
+                "source": "registry+https://github.com/rust-lang/crates.io-index"
+              }
+            ],
+            "replace": null
+          }
+        },
+        {
+          "advisory": {
+            "id": "RUSTSEC-2026-0592",
+            "package": "url",
+            "title": "Stack overflow in `Url::origin()` on nested `blob:` URLs",
+            "description": "In `url` 2.5.8 and earlier, `Url::origin()` handled a `blob:` URL by parsing its path as another URL and calling itself on the result. It did so regardless of the inner URL's scheme, `blob` included. Each `blob:` prefix cost one stack frame, with no limit on nesting depth. `Url::parse()` accepts a URL with 10,000 `blob:` prefixes followed by `https://example.com/` (50,020 bytes in total); calling `Url::origin()` on it overflowed the default 2 MiB stack of a spawned thread.\n\nA stack overflow aborts the whole process, and `catch_unwind()` does not catch it. One such URL crashes any program that calls `Url::origin()` on untrusted input. `url::quirks::origin()` also calls `Url::origin()`. For example, Servo's `URL.origin` DOM getter calls `url::quirks::origin()`, so a script on a page can trigger the overflow.\n\n`url` 2.5.9 follows the URL Standard: `Url::origin()` takes the origin of the inner URL only when its scheme is `http`, `https`, or `file`, returns an opaque origin otherwise, and never calls itself. A `blob:` URL with another inner scheme that previously produced a tuple origin, such as `blob:ws://...` or `blob:blob:https://...`, now returns an opaque origin.",
+            "date": "2026-11-20",
+            "aliases": [
+              "GHSA-hrj5-67jp-wqp9"
+            ],
+            "related": [],
+            "collection": "crates",
+            "categories": [
+              "denial-of-service"
+            ],
+            "keywords": [
+              "stack-overflow",
+              "recursion",
+              "blob"
+            ],
+            "cvss": null,
+            "informational": null,
+            "references": [],
+            "source": null,
+            "url": "https://github.com/servo/rust-url/pull/1186",
+            "withdrawn": null,
+            "license": "CC0-1.0",
+            "expect-deleted": false
+          },
+          "versions": {
+            "patched": [
+              ">=2.5.9"
+            ],
+            "unaffected": []
+          },
+          "affected": {
+            "arch": [],
+            "os": [],
+            "functions": {
+              "url::Url::origin": [
+                "<=2.5.8"
+              ],
+              "url::quirks::origin": [
+                "<=2.5.8"
+              ]
+            }
+          },
+          "package": {
+            "name": "url",
+            "version": "2.5.8",
+            "source": "registry+https://github.com/rust-lang/crates.io-index",
+            "checksum": "ff67a8a4397373c3ef660812acab3268222035010ab8680ec4215f38ba3d0eed",
+            "dependencies": [
+              {
+                "name": "form_urlencoded",
+                "version": "1.2.2",
+                "source": "registry+https://github.com/rust-lang/crates.io-index"
+              },
+              {
+                "name": "idna",
+                "version": "1.1.0",
+                "source": "registry+https://github.com/rust-lang/crates.io-index"
+              },
+              {
+                "name": "percent-encoding",
+                "version": "2.3.2",
+                "source": "registry+https://github.com/rust-lang/crates.io-index"
+              },
+              {
+                "name": "serde",
+                "version": "1.0.229",
+                "source": "registry+https://github.com/rust-lang/crates.io-index"
+              }
+            ],
+            "replace": null
+          }
+        }
+      ]
+    },
+    "warnings": {
+      "unmaintained": [
+        {
+          "kind": "unmaintained",
+          "package": {
+            "name": "bincode",
+            "version": "2.0.1",
+            "source": "registry+https://github.com/rust-lang/crates.io-index",
+            "checksum": "36eaf5d7b090263e8150820482d5d93cd964a81e4019913c972f4edcc6edb740",
+            "dependencies": [
+              {
+                "name": "serde",
+                "version": "1.0.229",
+                "source": "registry+https://github.com/rust-lang/crates.io-index"
+              },
+              {
+                "name": "unty",
+                "version": "0.0.4",
+                "source": "registry+https://github.com/rust-lang/crates.io-index"
+              }
+            ],
+            "replace": null
+          },
+          "advisory": {
+            "id": "RUSTSEC-2025-0141",
+            "package": "bincode",
+            "title": "Bincode is unmaintained",
+            "description": "Due to a doxxing and harassment incident, the bincode team has taken the decision to cease development permanently.\n\nThe team considers version 1.3.3 a complete version of bincode that is not in need of any updates.\n\n## Alternatives to consider\n\n* [wincode](https://crates.io/crates/wincode)\n* [postcard](https://crates.io/crates/postcard)\n* [bitcode](https://crates.io/crates/bitcode)\n* [rkyv](https://crates.io/crates/rkyv)",
+            "date": "2025-12-16",
+            "aliases": [],
+            "related": [],
+            "collection": "crates",
+            "categories": [],
+            "keywords": [],
+            "cvss": null,
+            "informational": "unmaintained",
+            "references": [],
+            "source": null,
+            "url": "https://git.sr.ht/~stygianentity/bincode/tree/v3.0/item/README.md",
+            "withdrawn": null,
+            "license": "CC0-1.0",
+            "expect-deleted": false
+          },
+          "affected": null,
+          "versions": {
+            "patched": [],
+            "unaffected": []
+          }
+        },
+        {
+          "kind": "unmaintained",
+          "package": {
+            "name": "chrono",
+            "version": "0.4.45",
+            "source": "registry+https://github.com/rust-lang/crates.io-index",
+            "checksum": "1aa79e62e7697b8e29b513a68abacf485adcd1fe8284a4316c5ae868e6633327",
+            "dependencies": [
+              {
+                "name": "iana-time-zone",
+                "version": "0.1.65",
+                "source": "registry+https://github.com/rust-lang/crates.io-index"
+              },
+              {
+                "name": "num-traits",
+                "version": "0.2.19",
+                "source": "registry+https://github.com/rust-lang/crates.io-index"
+              },
+              {
+                "name": "serde",
+                "version": "1.0.229",
+                "source": "registry+https://github.com/rust-lang/crates.io-index"
+              },
+              {
+                "name": "windows-link",
+                "version": "0.2.1",
+                "source": "registry+https://github.com/rust-lang/crates.io-index"
+              }
+            ],
+            "replace": null
+          },
+          "advisory": {
+            "id": "RUSTSEC-2026-0543",
+            "package": "chrono",
+            "title": "chrono is unmaintained",
+            "description": "The chrono crate is unmaintained; all versions are affected.\n\nRecommended alternatives:\n\n- [jiff](https://crates.io/crates/jiff)\n- [time](https://crates.io/crates/time)",
+            "date": "2026-09-14",
+            "aliases": [],
+            "related": [],
+            "collection": "crates",
+            "categories": [],
+            "keywords": [],
+            "cvss": null,
+            "informational": "unmaintained",
+            "references": [],
+            "source": null,
+            "url": "https://github.com/chronotope/chrono/issues/1768",
+            "withdrawn": null,
+            "license": "CC0-1.0",
+            "expect-deleted": false
+          },
+          "affected": null,
+          "versions": {
+            "patched": [],
+            "unaffected": []
+          }
+        },
+        {
+          "kind": "unmaintained",
+          "package": {
+            "name": "humantime",
+            "version": "2.4.0",
+            "source": "registry+https://github.com/rust-lang/crates.io-index",
+            "checksum": "15cdd26707701c53297e2fa6afb323d55fbc1d0810c3aec078ae3ef0424c3c15",
+            "replace": null
+          },
+          "advisory": {
+            "id": "RUSTSEC-2026-0542",
+            "package": "humantime",
+            "title": "humantime is unmaintained",
+            "description": "Because chrono is now unmaintained and humantime wraps chrono, it is also unmaintained; all\nversions are affected.",
+            "date": "2026-09-14",
+            "aliases": [],
+            "related": [],
+            "collection": "crates",
+            "categories": [],
+            "keywords": [],
+            "cvss": null,
+            "informational": "unmaintained",
+            "references": [],
+            "source": null,
+            "url": "https://github.com/chronotope/chrono/issues/1768",
+            "withdrawn": null,
+            "license": "CC0-1.0",
+            "expect-deleted": false
+          },
+          "affected": null,
+          "versions": {
+            "patched": [],
+            "unaffected": []
+          }
+        },
+        {
+          "kind": "unmaintained",
+          "package": {
+            "name": "paste",
+            "version": "1.0.15",
+            "source": "registry+https://github.com/rust-lang/crates.io-index",
+            "checksum": "57c0d7b74b563b49d38dae00a0c37d4d6de9b432382b2892f0574ddcae73fd0a",
+            "replace": null
+          },
+          "advisory": {
+            "id": "RUSTSEC-2024-0436",
+            "package": "paste",
+            "title": "paste - no longer maintained",
+            "description": "The creator of the crate `paste` has stated in the [`README.md`](https://github.com/dtolnay/paste/blob/master/README.md) \nthat this project is not longer maintained as well as archived the repository\n\n## Possible Alternative(s)\n\n- [`pastey`]: a fork of paste and is aimed to be a drop-in replacement with additional features for paste crate\n- [`with_builtin_macros`]: crate providing a [superset of `paste`'s functionality including general `macro_rules!` eager expansions](https://docs.rs/with_builtin_macros/0.1.0/with_builtin_macros/macro.with_eager_expansions.html)  and `concat!`/`concat_idents!` macros\n\n[`pastey`]: https://crates.io/crates/pastey\n[`with_builtin_macros`]: https://crates.io/crates/with_builtin_macros",
+            "date": "2024-10-07",
+            "aliases": [],
+            "related": [],
+            "collection": "crates",
+            "categories": [],
+            "keywords": [],
+            "cvss": null,
+            "informational": "unmaintained",
+            "references": [],
+            "source": null,
+            "url": "https://github.com/dtolnay/paste",
+            "withdrawn": null,
+            "license": "CC0-1.0",
+            "expect-deleted": false
+          },
+          "affected": null,
+          "versions": {
+            "patched": [],
+            "unaffected": []
+          }
+        }
+      ]
+    }
+  },
+  "scope_checks": [
+    {
+      "package": "crypto-bigint",
+      "scope": "default",
+      "exit": 0,
+      "head": [],
+      "stderr": "warning: nothing to print.\n\nTo find dependencies that require specific target platforms, try to use option `--target all` first, and then narrow your search scope accordingly."
+    },
+    {
+      "package": "crypto-bigint",
+      "scope": "all-features-targets",
+      "exit": 0,
+      "head": [],
+      "stderr": "warning: nothing to print.\n\nTo find dependencies that require specific target platforms, try to use option `--target all` first, and then narrow your search scope accordingly."
+    },
+    {
+      "package": "curve25519-dalek@5.0.0",
+      "scope": "default",
+      "exit": 0,
+      "head": [
+        "curve25519-dalek v5.0.0",
+        "ed25519-dalek v3.0.0",
+        "tor-llcrypto v0.48.0",
+        "arti-client v0.48.0",
+        "p2p v0.1.0 (/home/mandala/my-blockchain/kryptos/Kryptos/crates/p2p)",
+        "runtime v0.1.0 (/home/mandala/my-blockchain/kryptos/Kryptos/crates/runtime)",
+        "runtime v0.1.0 (/home/mandala/my-blockchain/kryptos/Kryptos/crates/runtime)",
+        "p2p v0.1.0 (/home/mandala/my-blockchain/kryptos/Kryptos/crates/p2p) (*)",
+        "tor-bytes v0.48.0",
+        "tor-cell v0.48.0",
+        "p2p v0.1.0 (/home/mandala/my-blockchain/kryptos/Kryptos/crates/p2p) (*)",
+        "tor-chanmgr v0.48.0",
+        "arti-client v0.48.0 (*)",
+        "tor-circmgr v0.48.0",
+        "arti-client v0.48.0 (*)",
+        "tor-dirclient v0.48.0",
+        "tor-dirmgr v0.48.0",
+        "arti-client v0.48.0 (*)",
+        "tor-hsclient v0.48.0",
+        "arti-client v0.48.0 (*)"
+      ],
+      "stderr": ""
+    },
+    {
+      "package": "curve25519-dalek@5.0.0",
+      "scope": "all-features-targets",
+      "exit": 0,
+      "head": [
+        "curve25519-dalek v5.0.0",
+        "ed25519-dalek v3.0.0",
+        "tor-llcrypto v0.48.0",
+        "arti-client v0.48.0",
+        "p2p v0.1.0 (/home/mandala/my-blockchain/kryptos/Kryptos/crates/p2p)",
+        "runtime v0.1.0 (/home/mandala/my-blockchain/kryptos/Kryptos/crates/runtime)",
+        "runtime v0.1.0 (/home/mandala/my-blockchain/kryptos/Kryptos/crates/runtime)",
+        "p2p v0.1.0 (/home/mandala/my-blockchain/kryptos/Kryptos/crates/p2p) (*)",
+        "tor-bytes v0.48.0",
+        "tor-cell v0.48.0",
+        "p2p v0.1.0 (/home/mandala/my-blockchain/kryptos/Kryptos/crates/p2p) (*)",
+        "tor-chanmgr v0.48.0",
+        "arti-client v0.48.0 (*)",
+        "tor-circmgr v0.48.0",
+        "arti-client v0.48.0 (*)",
+        "tor-dirclient v0.48.0",
+        "tor-dirmgr v0.48.0",
+        "arti-client v0.48.0 (*)",
+        "tor-hsclient v0.48.0",
+        "arti-client v0.48.0 (*)"
+      ],
+      "stderr": ""
+    },
+    {
+      "package": "libsqlite3-sys",
+      "scope": "default",
+      "exit": 0,
+      "head": [
+        "libsqlite3-sys v0.38.2",
+        "rusqlite v0.40.2",
+        "tor-dirmgr v0.48.0",
+        "arti-client v0.48.0",
+        "p2p v0.1.0 (/home/mandala/my-blockchain/kryptos/Kryptos/crates/p2p)",
+        "runtime v0.1.0 (/home/mandala/my-blockchain/kryptos/Kryptos/crates/runtime)",
+        "runtime v0.1.0 (/home/mandala/my-blockchain/kryptos/Kryptos/crates/runtime)"
+      ],
+      "stderr": ""
+    },
+    {
+      "package": "libsqlite3-sys",
+      "scope": "all-features-targets",
+      "exit": 0,
+      "head": [
+        "libsqlite3-sys v0.38.2",
+        "rusqlite v0.40.2",
+        "tor-dirmgr v0.48.0",
+        "arti-client v0.48.0",
+        "p2p v0.1.0 (/home/mandala/my-blockchain/kryptos/Kryptos/crates/p2p)",
+        "runtime v0.1.0 (/home/mandala/my-blockchain/kryptos/Kryptos/crates/runtime)",
+        "runtime v0.1.0 (/home/mandala/my-blockchain/kryptos/Kryptos/crates/runtime)"
+      ],
+      "stderr": ""
+    },
+    {
+      "package": "rsa",
+      "scope": "default",
+      "exit": 0,
+      "head": [
+        "rsa v0.9.10",
+        "ssh-key-fork-arti v0.6.7",
+        "tor-key-forge v0.48.0",
+        "tor-hscrypto v0.48.0",
+        "arti-client v0.48.0",
+        "p2p v0.1.0 (/home/mandala/my-blockchain/kryptos/Kryptos/crates/p2p)",
+        "runtime v0.1.0 (/home/mandala/my-blockchain/kryptos/Kryptos/crates/runtime)",
+        "runtime v0.1.0 (/home/mandala/my-blockchain/kryptos/Kryptos/crates/runtime)",
+        "p2p v0.1.0 (/home/mandala/my-blockchain/kryptos/Kryptos/crates/p2p) (*)",
+        "tor-cell v0.48.0",
+        "p2p v0.1.0 (/home/mandala/my-blockchain/kryptos/Kryptos/crates/p2p) (*)",
+        "tor-chanmgr v0.48.0",
+        "arti-client v0.48.0 (*)",
+        "tor-circmgr v0.48.0",
+        "arti-client v0.48.0 (*)",
+        "tor-dirclient v0.48.0",
+        "tor-dirmgr v0.48.0",
+        "arti-client v0.48.0 (*)",
+        "tor-hsclient v0.48.0",
+        "arti-client v0.48.0 (*)"
+      ],
+      "stderr": ""
+    },
+    {
+      "package": "rsa",
+      "scope": "all-features-targets",
+      "exit": 0,
+      "head": [
+        "rsa v0.9.10",
+        "ssh-key-fork-arti v0.6.7",
+        "tor-key-forge v0.48.0",
+        "tor-hscrypto v0.48.0",
+        "arti-client v0.48.0",
+        "p2p v0.1.0 (/home/mandala/my-blockchain/kryptos/Kryptos/crates/p2p)",
+        "runtime v0.1.0 (/home/mandala/my-blockchain/kryptos/Kryptos/crates/runtime)",
+        "runtime v0.1.0 (/home/mandala/my-blockchain/kryptos/Kryptos/crates/runtime)",
+        "p2p v0.1.0 (/home/mandala/my-blockchain/kryptos/Kryptos/crates/p2p) (*)",
+        "tor-cell v0.48.0",
+        "p2p v0.1.0 (/home/mandala/my-blockchain/kryptos/Kryptos/crates/p2p) (*)",
+        "tor-chanmgr v0.48.0",
+        "arti-client v0.48.0 (*)",
+        "tor-circmgr v0.48.0",
+        "arti-client v0.48.0 (*)",
+        "tor-dirclient v0.48.0",
+        "tor-dirmgr v0.48.0",
+        "arti-client v0.48.0 (*)",
+        "tor-hsclient v0.48.0",
+        "arti-client v0.48.0 (*)"
+      ],
+      "stderr": ""
+    },
+    {
+      "package": "url",
+      "scope": "default",
+      "exit": 0,
+      "head": [
+        "url v2.5.8",
+        "async-native-tls v0.6.0",
+        "tor-rtcompat v0.48.0",
+        "arti-client v0.48.0",
+        "p2p v0.1.0 (/home/mandala/my-blockchain/kryptos/Kryptos/crates/p2p)",
+        "runtime v0.1.0 (/home/mandala/my-blockchain/kryptos/Kryptos/crates/runtime)",
+        "runtime v0.1.0 (/home/mandala/my-blockchain/kryptos/Kryptos/crates/runtime)",
+        "p2p v0.1.0 (/home/mandala/my-blockchain/kryptos/Kryptos/crates/p2p) (*)",
+        "tor-async-utils v0.48.0",
+        "arti-client v0.48.0 (*)",
+        "tor-chanmgr v0.48.0",
+        "arti-client v0.48.0 (*)",
+        "tor-circmgr v0.48.0",
+        "arti-client v0.48.0 (*)",
+        "tor-dirclient v0.48.0",
+        "tor-dirmgr v0.48.0",
+        "arti-client v0.48.0 (*)",
+        "tor-hsclient v0.48.0",
+        "arti-client v0.48.0 (*)",
+        "tor-hsservice v0.48.0"
+      ],
+      "stderr": ""
+    },
+    {
+      "package": "url",
+      "scope": "all-features-targets",
+      "exit": 0,
+      "head": [
+        "url v2.5.8",
+        "async-native-tls v0.6.0",
+        "tor-rtcompat v0.48.0",
+        "arti-client v0.48.0",
+        "p2p v0.1.0 (/home/mandala/my-blockchain/kryptos/Kryptos/crates/p2p)",
+        "runtime v0.1.0 (/home/mandala/my-blockchain/kryptos/Kryptos/crates/runtime)",
+        "runtime v0.1.0 (/home/mandala/my-blockchain/kryptos/Kryptos/crates/runtime)",
+        "p2p v0.1.0 (/home/mandala/my-blockchain/kryptos/Kryptos/crates/p2p) (*)",
+        "tor-async-utils v0.48.0",
+        "arti-client v0.48.0 (*)",
+        "tor-chanmgr v0.48.0",
+        "arti-client v0.48.0 (*)",
+        "tor-circmgr v0.48.0",
+        "arti-client v0.48.0 (*)",
+        "tor-dirclient v0.48.0",
+        "tor-dirmgr v0.48.0",
+        "arti-client v0.48.0 (*)",
+        "tor-hsclient v0.48.0",
+        "arti-client v0.48.0 (*)",
+        "tor-hsservice v0.48.0"
+      ],
+      "stderr": ""
+    },
+    {
+      "package": "bincode",
+      "scope": "default",
+      "exit": 0,
+      "head": [],
+      "stderr": "warning: nothing to print.\n\nTo find dependencies that require specific target platforms, try to use option `--target all` first, and then narrow your search scope accordingly."
+    },
+    {
+      "package": "bincode",
+      "scope": "all-features-targets",
+      "exit": 0,
+      "head": [],
+      "stderr": "warning: nothing to print.\n\nTo find dependencies that require specific target platforms, try to use option `--target all` first, and then narrow your search scope accordingly."
+    },
+    {
+      "package": "chrono",
+      "scope": "default",
+      "exit": 0,
+      "head": [],
+      "stderr": "warning: nothing to print.\n\nTo find dependencies that require specific target platforms, try to use option `--target all` first, and then narrow your search scope accordingly."
+    },
+    {
+      "package": "chrono",
+      "scope": "all-features-targets",
+      "exit": 0,
+      "head": [],
+      "stderr": "warning: nothing to print.\n\nTo find dependencies that require specific target platforms, try to use option `--target all` first, and then narrow your search scope accordingly."
+    },
+    {
+      "package": "humantime",
+      "scope": "default",
+      "exit": 0,
+      "head": [
+        "humantime v2.4.0",
+        "arti-client v0.48.0",
+        "p2p v0.1.0 (/home/mandala/my-blockchain/kryptos/Kryptos/crates/p2p)",
+        "runtime v0.1.0 (/home/mandala/my-blockchain/kryptos/Kryptos/crates/runtime)",
+        "runtime v0.1.0 (/home/mandala/my-blockchain/kryptos/Kryptos/crates/runtime)",
+        "humantime-serde v1.1.1",
+        "arti-client v0.48.0 (*)",
+        "tor-circmgr v0.48.0",
+        "arti-client v0.48.0 (*)",
+        "tor-dirclient v0.48.0",
+        "tor-dirmgr v0.48.0",
+        "arti-client v0.48.0 (*)",
+        "tor-hsclient v0.48.0",
+        "arti-client v0.48.0 (*)",
+        "tor-hsservice v0.48.0",
+        "arti-client v0.48.0 (*)",
+        "p2p v0.1.0 (/home/mandala/my-blockchain/kryptos/Kryptos/crates/p2p) (*)",
+        "tor-dirmgr v0.48.0 (*)",
+        "tor-hsclient v0.48.0 (*)",
+        "tor-hsservice v0.48.0 (*)"
+      ],
+      "stderr": ""
+    },
+    {
+      "package": "humantime",
+      "scope": "all-features-targets",
+      "exit": 0,
+      "head": [
+        "humantime v2.4.0",
+        "arti-client v0.48.0",
+        "p2p v0.1.0 (/home/mandala/my-blockchain/kryptos/Kryptos/crates/p2p)",
+        "runtime v0.1.0 (/home/mandala/my-blockchain/kryptos/Kryptos/crates/runtime)",
+        "runtime v0.1.0 (/home/mandala/my-blockchain/kryptos/Kryptos/crates/runtime)",
+        "humantime-serde v1.1.1",
+        "arti-client v0.48.0 (*)",
+        "tor-circmgr v0.48.0",
+        "arti-client v0.48.0 (*)",
+        "tor-dirclient v0.48.0",
+        "tor-dirmgr v0.48.0",
+        "arti-client v0.48.0 (*)",
+        "tor-hsclient v0.48.0",
+        "arti-client v0.48.0 (*)",
+        "tor-hsservice v0.48.0",
+        "arti-client v0.48.0 (*)",
+        "p2p v0.1.0 (/home/mandala/my-blockchain/kryptos/Kryptos/crates/p2p) (*)",
+        "tor-dirmgr v0.48.0 (*)",
+        "tor-hsclient v0.48.0 (*)",
+        "tor-hsservice v0.48.0 (*)"
+      ],
+      "stderr": ""
+    },
+    {
+      "package": "paste",
+      "scope": "default",
+      "exit": 0,
+      "head": [
+        "paste v1.0.15 (proc-macro)",
+        "pwd-grp v1.0.2",
+        "fs-mistrust v0.16.1",
+        "arti-client v0.48.0",
+        "p2p v0.1.0 (/home/mandala/my-blockchain/kryptos/Kryptos/crates/p2p)",
+        "runtime v0.1.0 (/home/mandala/my-blockchain/kryptos/Kryptos/crates/runtime)",
+        "runtime v0.1.0 (/home/mandala/my-blockchain/kryptos/Kryptos/crates/runtime)",
+        "p2p v0.1.0 (/home/mandala/my-blockchain/kryptos/Kryptos/crates/p2p) (*)",
+        "tor-config v0.48.0",
+        "arti-client v0.48.0 (*)",
+        "p2p v0.1.0 (/home/mandala/my-blockchain/kryptos/Kryptos/crates/p2p) (*)",
+        "tor-chanmgr v0.48.0",
+        "arti-client v0.48.0 (*)",
+        "tor-circmgr v0.48.0",
+        "arti-client v0.48.0 (*)",
+        "tor-dirclient v0.48.0",
+        "tor-dirmgr v0.48.0",
+        "arti-client v0.48.0 (*)",
+        "tor-hsclient v0.48.0",
+        "arti-client v0.48.0 (*)"
+      ],
+      "stderr": ""
+    },
+    {
+      "package": "paste",
+      "scope": "all-features-targets",
+      "exit": 0,
+      "head": [
+        "paste v1.0.15 (proc-macro)",
+        "pwd-grp v1.0.2",
+        "fs-mistrust v0.16.1",
+        "arti-client v0.48.0",
+        "p2p v0.1.0 (/home/mandala/my-blockchain/kryptos/Kryptos/crates/p2p)",
+        "runtime v0.1.0 (/home/mandala/my-blockchain/kryptos/Kryptos/crates/runtime)",
+        "runtime v0.1.0 (/home/mandala/my-blockchain/kryptos/Kryptos/crates/runtime)",
+        "p2p v0.1.0 (/home/mandala/my-blockchain/kryptos/Kryptos/crates/p2p) (*)",
+        "tor-config v0.48.0",
+        "arti-client v0.48.0 (*)",
+        "p2p v0.1.0 (/home/mandala/my-blockchain/kryptos/Kryptos/crates/p2p) (*)",
+        "tor-chanmgr v0.48.0",
+        "arti-client v0.48.0 (*)",
+        "tor-circmgr v0.48.0",
+        "arti-client v0.48.0 (*)",
+        "tor-dirclient v0.48.0",
+        "tor-dirmgr v0.48.0",
+        "arti-client v0.48.0 (*)",
+        "tor-hsclient v0.48.0",
+        "arti-client v0.48.0 (*)"
+      ],
+      "stderr": ""
+    }
+  ],
+  "host": {
+    "rustc": "rustc 1.100.0 (0ef1bc386 2026-11-09)\nbinary: rustc\ncommit-hash: 0ef1bc386059596dada8fb65b50425aab2ea637a\ncommit-date: 2026-11-09\nhost: x86_64-unknown-linux-gnu\nrelease: 1.100.0\nLLVM version: 23.1.5\n",
+    "native_cfg": "debug_assertions\npanic=\"unwind\"\ntarget_abi=\"\"\ntarget_arch=\"x86_64\"\ntarget_endian=\"little\"\ntarget_env=\"gnu\"\ntarget_family=\"unix\"\ntarget_feature=\"adx\"\ntarget_feature=\"aes\"\ntarget_feature=\"avx\"\ntarget_feature=\"avx2\"\ntarget_feature=\"bmi1\"\ntarget_feature=\"bmi2\"\ntarget_feature=\"cmpxchg16b\"\ntarget_feature=\"f16c\"\ntarget_feature=\"fma\"\ntarget_feature=\"fxsr\"\ntarget_feature=\"lzcnt\"\ntarget_feature=\"movbe\"\ntarget_feature=\"pclmulqdq\"\ntarget_feature=\"popcnt\"\ntarget_feature=\"rdrand\"\ntarget_feature=\"rdseed\"\ntarget_feature=\"sse\"\ntarget_feature=\"sse2\"\ntarget_feature=\"sse3\"\ntarget_feature=\"sse4.1\"\ntarget_feature=\"sse4.2\"\ntarget_feature=\"ssse3\"\ntarget_feature=\"xsave\"\ntarget_feature=\"xsavec\"\ntarget_feature=\"xsaveopt\"\ntarget_feature=\"xsaves\"\ntarget_has_atomic=\"16\"\ntarget_has_atomic=\"32\"\ntarget_has_atomic=\"64\"\ntarget_has_atomic=\"8\"\ntarget_has_atomic=\"ptr\"\ntarget_has_atomic_primitive_alignment=\"16\"\ntarget_has_atomic_primitive_alignment=\"32\"\ntarget_has_atomic_primitive_alignment=\"64\"\ntarget_has_atomic_primitive_alignment=\"8\"\ntarget_has_atomic_primitive_alignment=\"ptr\"\ntarget_os=\"linux\"\ntarget_pointer_width=\"64\"\ntarget_vendor=\"unknown\"\nunix\n",
+    "sqlite_pkg_config": "3.46.1",
+    "rustflags_env": null,
+    "cargo_encoded_rustflags_env": null
+  },
+  "changes": {
+    "dependency_versions_updated": false,
+    "lockfile_modified": false,
+    "vendor_modified": false,
+    "advisory_ignores_added": false
+  }
+}

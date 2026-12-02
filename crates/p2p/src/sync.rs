@@ -8,7 +8,7 @@
 
 use std::collections::{HashMap, VecDeque};
 
-use chain::target::ChainWork;
+use chain_types::ChainWork;
 use protocol::block::{BlockHash, BlockHeader};
 
 use crate::message::{MAX_HEADERS, MAX_LOCATOR};
@@ -915,7 +915,7 @@ mod tests {
 
     #[test]
     fn insufficient_chainwork_never_requests_bodies() {
-        use chain::target::U256;
+        use chain_types::U256;
         let headers = chain(3);
         let mut sync = BlockSync::new();
         let work = ChainWork::from_u256(U256::from(2));
@@ -938,7 +938,7 @@ mod tests {
 
     #[test]
     fn empty_response_retains_verified_work() {
-        use chain::target::U256;
+        use chain_types::U256;
         let headers = chain(u32::try_from(MAX_HEADERS + 1).unwrap());
         let mut sync = BlockSync::new();
         let work = ChainWork::from_u256(U256::from(20));
@@ -1041,7 +1041,7 @@ mod tests {
 
     #[test]
     fn below_threshold_scan_can_spool_multiple_windows_before_body_admission() {
-        use chain::target::U256;
+        use chain_types::U256;
         let count = MAX_HEADERS.saturating_mul(4);
         let headers = chain(u32::try_from(count.saturating_add(1)).unwrap());
         let required = ChainWork::from_u256(U256::from(count));
@@ -1158,7 +1158,7 @@ mod tests {
 
     #[test]
     fn refreshed_local_tip_work_blocks_further_body_requests() {
-        use chain::target::U256;
+        use chain_types::U256;
         let headers = chain(5);
         let mut sync = BlockSync::new();
         let work = ChainWork::from_u256(U256::from(10));

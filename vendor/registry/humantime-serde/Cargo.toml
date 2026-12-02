@@ -20,7 +20,8 @@ keywords = ["serde", "humantime", "time", "duration"]
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/jean-airoldie/humantime-serde"
 [dependencies.humantime]
-version = "2.0.0"
+version = "=0.1.0"
+package = "kryptos-time-compat"
 
 [dependencies.serde]
 version = "1.0"

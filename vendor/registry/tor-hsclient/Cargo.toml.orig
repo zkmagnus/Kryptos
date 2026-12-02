@@ -96,7 +96,7 @@ tracing = "0.1.44"
 web-time-compat = { version = "0.3.0", path = "../web-time-compat" }
 
 [dev-dependencies]
-humantime = "2"
+humantime = { package = "kryptos-time-compat", version = "=0.1.0" }
 tokio-crate = { package = "tokio", version = "1.54.1", features = ["full"] }
 tor-async-utils = { path = "../tor-async-utils", version = "0.48.0" }
 tor-basic-utils = { path = "../tor-basic-utils", version = "0.48.0" }
