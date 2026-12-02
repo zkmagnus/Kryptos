@@ -11,6 +11,7 @@
 mod common;
 
 use chain::chain::{Chain, Import};
+use chain::difficulty::{next_target, Sample};
 use chain::genesis::genesis;
 use chain::params::{ChainParams, Upgrade};
 use chain::snapshot::{verify_snapshot, SnapshotPayload};
@@ -458,15 +459,27 @@ fn with_corrupted_proof(block: &Block) -> Block {
     Block::new(block.header().clone(), txs)
 }
 
-/// Re-mines a sibling with a block hash below `tip_hash`, preserving its
+/// Re-mines a sibling with a PoW output above `tip_hash`'s output, preserving its
 /// transactions and state roots. This lets tests exercise a losing equal-work
 /// branch independently of the stable fork-choice tie-break.
 fn mine_below_tip(h: &Harness, block: &Block, tip_hash: protocol::block::BlockHash) -> Block {
+    let tip_solution = h
+        .chain
+        .store()
+        .block(&tip_hash)
+        .unwrap()
+        .unwrap()
+        .header()
+        .solution
+        .as_bytes()
+        .to_owned();
     let mut header = block.header().clone();
     for nonce in 0u64..1_000_000 {
         header.nonce = [0; 32];
         header.nonce[..8].copy_from_slice(&nonce.to_le_bytes());
-        if h.chain.pow().try_nonce(&mut header).unwrap() && header.hash() < tip_hash {
+        if h.chain.pow().try_nonce(&mut header).unwrap()
+            && header.solution.as_bytes() > &tip_solution
+        {
             return Block::new(header, block.transactions().to_vec());
         }
     }
@@ -535,6 +548,87 @@ fn a_longer_side_chain_triggers_a_reorganization() {
 }
 
 #[test]
+fn a_shorter_chain_with_greater_cumulative_work_wins() {
+    let params = ChainParams {
+        difficulty_window: 1,
+        block_interval: 5,
+        ..ChainParams::test()
+    };
+    let mut h = Harness::with_params(4_101, params);
+    h.spacing = 30;
+    h.extend(Vec::new());
+    h.extend(Vec::new());
+    let main_tip = h.extend(Vec::new());
+    let main_work = h.chain.tip_chainwork().unwrap();
+    assert_eq!(main_tip.header().height, 3);
+
+    // A fast two-block branch gets more work per block after the LWMA window
+    // fills, so its shorter tip can outrank the slower three-block chain.
+    h.spacing = 1;
+    let genesis = h
+        .chain
+        .store()
+        .block(&h.chain.store().hash_at(0).unwrap().unwrap())
+        .unwrap()
+        .unwrap();
+    let (side1, side1_tree) = h.make_block_on(
+        genesis.header(),
+        &h.chain.store().tree_at(0).unwrap().unwrap(),
+        Vec::new(),
+    );
+    assert_eq!(h.import(&side1).unwrap(), Import::SideChain);
+    let (side2_unadjusted, _) = h.make_block_on(side1.header(), &side1_tree, Vec::new());
+    let mut side2_header = side2_unadjusted.header().clone();
+    let recent = [genesis.header(), side1.header()];
+    let samples = recent
+        .iter()
+        .map(|header| Sample {
+            timestamp: header.timestamp,
+            target: Target::from_compact(header.target).unwrap(),
+        })
+        .collect::<Vec<_>>();
+    side2_header.target = next_target(&params, 2, &samples).to_compact();
+    assert!(h
+        .chain
+        .pow()
+        .mine(&mut side2_header, 256, &mut h.rng)
+        .unwrap());
+    let side2 = Block::new(side2_header, side2_unadjusted.transactions().to_vec());
+
+    assert_eq!(side2.header().height, 2);
+    assert!(
+        Target::from_compact(side2.header().target)
+            .unwrap()
+            .work()
+            .unwrap()
+            > Target::from_compact(main_tip.header().target)
+                .unwrap()
+                .work()
+                .unwrap()
+    );
+    assert!(h.chain.chainwork(&side1.hash()).unwrap() < main_work);
+    assert!(
+        h.chain
+            .chainwork(&side1.hash())
+            .unwrap()
+            .checked_add(
+                Target::from_compact(side2.header().target)
+                    .unwrap()
+                    .work()
+                    .unwrap()
+            )
+            .unwrap()
+            > main_work
+    );
+    assert!(matches!(
+        h.import(&side2).unwrap(),
+        Import::Reorganized { .. }
+    ));
+    assert_eq!(h.chain.tip().unwrap().hash, side2.hash());
+    assert!(h.chain.tip().unwrap().height < main_tip.header().height);
+}
+
+#[test]
 fn deep_side_branches_are_refused_before_persisting_body_or_work() {
     let mut h = Harness::with_params(
         401,
@@ -600,6 +694,68 @@ fn side_branch_can_reorganize_at_the_exact_depth_boundary() {
 }
 
 #[test]
+fn equal_work_tie_reorg_beyond_max_depth_is_rejected() {
+    let mut h = Harness::with_params(
+        4_102,
+        ChainParams {
+            max_reorg_depth: 1,
+            ..ChainParams::test()
+        },
+    );
+    let genesis = h
+        .chain
+        .store()
+        .block(&h.chain.store().hash_at(0).unwrap().unwrap())
+        .unwrap()
+        .unwrap();
+    let genesis_tree = h.chain.store().tree_at(0).unwrap().unwrap();
+    let (side1_unmined, side1_tree) = h.make_block_on(genesis.header(), &genesis_tree, Vec::new());
+    let main1 = h.extend(Vec::new());
+    let side1 = mine_below_tip(&h, &side1_unmined, main1.hash());
+    assert_eq!(h.import(&side1).unwrap(), Import::SideChain);
+    assert!(h
+        .chain
+        .store()
+        .nullifier_root_at(&side1.hash())
+        .unwrap()
+        .is_some());
+    let (side2_unmined, _) = h.make_block_on(side1.header(), &side1_tree, Vec::new());
+    let main2 = h.extend(Vec::new());
+
+    // Same target at height 2 means equal cumulative work; choose a smaller
+    // output so this candidate would win the tie if its fork were in range.
+    let main_work = h.chain.tip_chainwork().unwrap();
+    let side1_work = h.chain.chainwork(&side1.hash()).unwrap();
+    let block_work = Target::from_compact(side2_unmined.header().target)
+        .unwrap()
+        .work()
+        .unwrap();
+    assert_eq!(side1_work.checked_add(block_work).unwrap(), main_work);
+    let main_pow = *main2.header().solution.as_bytes();
+    let mut side2_header = side2_unmined.header().clone();
+    let mut found = false;
+    for nonce in 0u64..1_000_000 {
+        side2_header.nonce = [0; 32];
+        side2_header.nonce[..8].copy_from_slice(&nonce.to_le_bytes());
+        if h.chain.pow().try_nonce(&mut side2_header).unwrap()
+            && side2_header.solution.as_bytes() < &main_pow
+        {
+            found = true;
+            break;
+        }
+    }
+    assert!(found);
+    let side2 = Block::new(side2_header, side2_unmined.transactions().to_vec());
+
+    assert!(matches!(
+        h.import(&side2),
+        Err(Error::InvalidBlock("reorganization too deep"))
+    ));
+    assert_eq!(h.chain.tip().unwrap().hash, main2.hash());
+    assert!(h.chain.store().block(&side2.hash()).unwrap().is_none());
+}
+
+#[test]
 fn boundary_reorg_retains_anchors_needed_before_the_fork() {
     let mut h = Harness::with_params(
         403,
@@ -643,7 +799,11 @@ fn equal_work_fork_choice_is_independent_of_arrival_order() {
     let parent = source.tip_header();
     let a = source.make_block(&parent, Vec::new());
     let b = source.make_block(&parent, Vec::new());
-    let (winner, loser) = if a.hash() > b.hash() { (a, b) } else { (b, a) };
+    let (winner, loser) = if a.header().solution.as_bytes() < b.header().solution.as_bytes() {
+        (a, b)
+    } else {
+        (b, a)
+    };
 
     let mut winner_first = Harness::new(42);
     let mut loser_first = Harness::new(43);
@@ -664,6 +824,56 @@ fn equal_work_fork_choice_is_independent_of_arrival_order() {
     );
     assert_eq!(winner_first.chain.tip().unwrap().hash, winner.hash());
     assert_eq!(loser_first.chain.tip().unwrap().hash, winner.hash());
+    assert!(
+        winner_first
+            .chain
+            .store()
+            .block(&loser.hash())
+            .unwrap()
+            .is_some(),
+        "the losing tie branch is retained"
+    );
+
+    winner_first.reopen_chain();
+    assert_eq!(winner_first.chain.tip().unwrap().hash, winner.hash());
+    let loser_tree = winner_first
+        .chain
+        .store()
+        .commitment_tree_at(&loser.hash())
+        .unwrap()
+        .unwrap();
+    let next = winner_first
+        .make_block_on(loser.header(), &loser_tree, Vec::new())
+        .0;
+    assert!(matches!(
+        winner_first.import(&next).unwrap(),
+        Import::Reorganized { .. }
+    ));
+    assert_eq!(winner_first.chain.tip().unwrap().hash, next.hash());
+}
+
+#[test]
+fn fork_choice_uses_work_before_pow_tie_break() {
+    use chain::chain::compare_tips;
+    use std::cmp::Ordering;
+
+    let low_pow = [1; 32];
+    let high_pow = [2; 32];
+    let low_work = ChainWork::from_u256(chain::target::U256::from(10u64));
+    let high_work = ChainWork::from_u256(chain::target::U256::from(11u64));
+
+    assert_eq!(
+        compare_tips(high_work, &high_pow, low_work, &low_pow),
+        Ordering::Greater
+    );
+    assert_eq!(
+        compare_tips(low_work, &low_pow, low_work, &high_pow),
+        Ordering::Greater
+    );
+    assert_eq!(
+        compare_tips(low_work, &low_pow, low_work, &low_pow),
+        Ordering::Equal
+    );
 }
 
 #[test]

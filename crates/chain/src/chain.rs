@@ -1,11 +1,12 @@
 //! The chain: imports blocks onto the best chain, keeping side chains and
-//! reorganizing to whichever has the most work, with a stable hash tie-break.
+//! reorganizing to whichever has the most work, with a stable PoW tie-break.
 
 use circuit::proof::VerifyingKey;
 use crypto::hash::{blake2b_short, RULES};
 use protocol::block::{Block, BlockHash};
 use protocol::bytes::Writer;
 use rand_core::{CryptoRng, RngCore};
+use std::cmp::Ordering;
 use std::sync::{Arc, Mutex, MutexGuard};
 use storage::store::{SnapshotInstall, SnapshotInstallMode, Store, Tip};
 
@@ -385,12 +386,22 @@ impl Chain {
             validator.check_side_chain_block(&self.store, block, rng)?;
         }
         // Fork choice is independent of block arrival order: greater
-        // cumulative work wins, then the lexicographically larger tip hash.
-        // Every indexed value came from a validated target.
+        // cumulative work wins, then the smaller RandomX output. Every
+        // indexed value came from a validated target.
         let candidate_hash = block.hash();
         let candidate_work = self.chainwork(&candidate_hash)?;
         let tip_work = self.chainwork(&tip.hash)?;
-        if candidate_work < tip_work || (candidate_work == tip_work && candidate_hash <= tip.hash) {
+        let tip_header = self
+            .store
+            .header(&tip.hash)?
+            .ok_or(Error::InvalidBlock("tip block missing"))?;
+        if compare_tips(
+            candidate_work,
+            block.header().solution.as_bytes(),
+            tip_work,
+            tip_header.solution.as_bytes(),
+        ) != Ordering::Greater
+        {
             self.store.prune_branch_state(
                 self.params.max_reorg_depth,
                 tip.height.saturating_sub(frontier_retention(&self.params)),
@@ -575,8 +586,24 @@ impl Chain {
     }
 }
 
-/// Consensus rules revision, kept at version 1 for the current chain profile.
+/// Consensus rules revision for the current chain profile.
 pub const CONSENSUS_REVISION: u32 = 1;
+
+/// Compares two candidate tips according to the chain's sole fork-choice rule.
+///
+/// Cumulative work is compared first. Only an exact work tie is resolved by
+/// the 256-bit RandomX output, interpreted as a big-endian integer; the lower
+/// output is preferred. Equal work and equal output are indistinguishable.
+pub fn compare_tips(
+    candidate_work: ChainWork,
+    candidate_pow_hash: &[u8; 32],
+    current_work: ChainWork,
+    current_pow_hash: &[u8; 32],
+) -> Ordering {
+    candidate_work
+        .cmp(&current_work)
+        .then_with(|| current_pow_hash.cmp(candidate_pow_hash))
+}
 
 /// Digest of block validity and fork-choice rules:
 /// [`CONSENSUS_REVISION`], the canonical block byte limit, every consensus
@@ -662,6 +689,7 @@ fn rules_digest_with_fee_rate(
     w.put(protocol::transaction::ACTION_PROOF_MAGIC);
     w.put(b"kryptos-fee-per-byte");
     w.put(&fee_per_byte.to_le_bytes());
+    w.put(b"kryptos-fork-choice-work-then-lowest-pow-v1");
     w.put(&protocol::amount::DECIMAL.to_le_bytes());
     w.put(&protocol::amount::RAWCOIN.to_le_bytes());
     w.put(&protocol::consensus::INITIAL_EMISSION.to_le_bytes());

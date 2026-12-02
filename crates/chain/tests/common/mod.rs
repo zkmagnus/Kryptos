@@ -160,6 +160,34 @@ impl Harness {
         }
     }
 
+    pub fn store_path(&self) -> std::path::PathBuf {
+        self._dir.path().join("chain.redb")
+    }
+
+    pub fn reopen_chain(&mut self) {
+        let params = *self.chain.params();
+        let path = self.store_path();
+        // redb intentionally refuses opening the same file twice in-process.
+        // Move the original Chain out and drop it before opening the database;
+        // a temporary placeholder keeps the harness field valid meanwhile.
+        let placeholder_dir = tempfile::tempdir().unwrap();
+        let placeholder = Chain::new(
+            Store::open(placeholder_dir.path().join("placeholder.redb")).unwrap(),
+            params,
+            proving_key().verifying_key(),
+        )
+        .unwrap();
+        let original = std::mem::replace(&mut self.chain, placeholder);
+        drop(original);
+        let chain = Chain::new(
+            Store::open(path).unwrap(),
+            params,
+            proving_key().verifying_key(),
+        )
+        .unwrap();
+        self.chain = chain;
+    }
+
     /// Builds and mines a block on top of a main-chain `parent`.
     pub fn make_block(&mut self, parent: &BlockHeader, txs: Vec<Transaction>) -> Block {
         let parent_tree = self.chain.store().tree_at(parent.height).unwrap().unwrap();

@@ -13,6 +13,7 @@ mod common;
 use chain::chain::Import;
 use chain::mempool::{Mempool, Rejection};
 use chain::params::{ChainParams, Upgrade};
+use chain::target::Target;
 use chain::Error;
 use common::{
     proving_key, spend_first_note, spend_first_note_for, spend_first_note_with_fee, Harness, Wallet,
@@ -84,6 +85,92 @@ fn valid_transactions_are_admitted_in_arrival_order_and_mined() {
         insert(&mut pool, &mut h, tx1),
         Err(Error::Rejected(Rejection::SpentNullifier))
     ));
+}
+
+#[test]
+fn tie_branch_extension_reorgs_and_readmits_only_unconfirmed_reverted_transactions() {
+    let mut h = Harness::new(9_101);
+    h.extend(Vec::new());
+    h.extend(Vec::new());
+    assert!(h.miner.notes.len() >= 2);
+    let other = Wallet::new(&mut ChaCha20Rng::seed_from_u64(9_102));
+    let wallet_a = h.miner.clone_for_test(0);
+    let wallet_b = h.miner.clone_for_test(1);
+    let tx_a = spend_first_note(&mut h, &wallet_a, &other.address, 1_000);
+    let tx_b = spend_first_note(&mut h, &wallet_b, &other.address, 1_100);
+    let parent = h.tip_header();
+
+    let mut with_transactions = h.make_block(&parent, vec![tx_a.clone(), tx_b.clone()]);
+    let empty = h.make_block(&parent, Vec::new());
+    let mut tx_pow = *with_transactions.header().solution.as_bytes();
+    let empty_pow = *empty.header().solution.as_bytes();
+    // Make the block containing both transfers the deterministic tie winner.
+    for nonce in 0u64..1_000_000 {
+        if tx_pow < empty_pow {
+            break;
+        }
+        let mut header = with_transactions.header().clone();
+        header.nonce = [0; 32];
+        header.nonce[..8].copy_from_slice(&nonce.to_le_bytes());
+        if h.chain.pow().try_nonce(&mut header).unwrap() {
+            tx_pow = *header.solution.as_bytes();
+            with_transactions =
+                protocol::block::Block::new(header, with_transactions.transactions().to_vec());
+        }
+    }
+    assert!(tx_pow < empty_pow);
+    assert_eq!(
+        Target::from_compact(with_transactions.header().target)
+            .unwrap()
+            .work()
+            .unwrap(),
+        Target::from_compact(empty.header().target)
+            .unwrap()
+            .work()
+            .unwrap()
+    );
+
+    let mut pool = Mempool::new(8);
+    assert_eq!(h.import(&with_transactions).unwrap(), Import::Extended);
+    pool.on_block_applied(&with_transactions, h.chain.store(), h.chain.params())
+        .unwrap();
+    assert!(pool.is_empty());
+    assert_eq!(h.import(&empty).unwrap(), Import::SideChain);
+    assert!(h.chain.store().block(&empty.hash()).unwrap().is_some());
+
+    // Extending the previously losing branch gives it more work. The same
+    // tx_a is now in the new canonical chain; tx_b is absent and returns.
+    let empty_tree = h
+        .chain
+        .store()
+        .commitment_tree_at(&empty.hash())
+        .unwrap()
+        .unwrap();
+    let descendant = h
+        .make_block_on(empty.header(), &empty_tree, vec![tx_a.clone()])
+        .0;
+    let reorg = h.import(&descendant).unwrap();
+    let reverted = match reorg {
+        Import::Reorganized { reverted, applied } => {
+            assert_eq!(applied, 2);
+            reverted
+        }
+        other => panic!("expected reorganization, got {other:?}"),
+    };
+    let returned = reverted
+        .readmit_into(&mut pool, h.chain.store(), h.chain.params())
+        .unwrap();
+    assert_eq!(returned, vec![tx_b.txid()]);
+    assert!(!pool.contains(&tx_a.txid()));
+    assert!(pool.contains(&tx_b.txid()));
+    assert_eq!(
+        h.chain
+            .store()
+            .transaction_location(&tx_a.txid())
+            .unwrap()
+            .map(|(height, _)| height),
+        Some(descendant.header().height)
+    );
 }
 
 #[test]
