@@ -13,3 +13,7 @@ Cargo.lock.bak
 .DS_Store
 Thumbs.db
 desktop.ini
+
+# cc uses `target` as a checked-in source directory in the vendored crate.
+!vendor/registry/cc/src/target/
+!vendor/registry/cc/src/target/**

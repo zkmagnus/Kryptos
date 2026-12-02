@@ -69,6 +69,8 @@ jobs:
         run: rustup show active-toolchain
       - name: Verify seed reference independently
         run: python3 scripts/checks/check_seed_vectors.py
+      - name: Verify checked-in Cargo vendor checksums
+        run: python3 scripts/checks/check_vendor_checksums.py
       - name: Check isolated protocol and P2P feature sets
         run: |
           python3 scripts/checks/check_crate_boundaries.py
@@ -117,6 +119,17 @@ jobs:
           sudo apt-get install --yes --no-install-recommends build-essential cmake clang libclang-dev pkg-config libssl-dev libsqlite3-dev
       - name: Install pinned Rust toolchain
         run: rustup show active-toolchain
+      - name: Read pinned sibling dependency revision
+        id: dependency-revision
+        run: echo "revision=$(cat DEPENDENCY_REV)" >> "$GITHUB_OUTPUT"
+      - name: Check out pinned sibling dependency
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          repository: zkmagnus/kryptos-dependency
+          ref: ${{ steps.dependency-revision.outputs.revision }}
+          token: ${{ secrets.KRYPTOS_DEPENDENCY_READ_TOKEN || github.token }}
+          path: dependency
+          persist-credentials: false
       - name: Prepare pinned sibling dependencies
         run: python3 scripts/setup_dependencies.py
       - name: Verify dependency revision and layout offline
@@ -194,10 +207,12 @@ jobs:
           persist-credentials: false
       - name: Install pinned Rust toolchain
         run: rustup show active-toolchain
-      - name: Install pinned cargo-audit
-        run: cargo install cargo-audit --version 0.22.2 --locked
-      - name: Install pinned cargo-deny
-        run: cargo install cargo-deny --version 0.19.9 --locked
+      - name: Install pinned cargo-audit and cargo-deny outside the repository
+        working-directory: ${{ runner.temp }}
+        run: |
+          cargo install --root "$RUNNER_TEMP/cargo-tools" cargo-audit --version 0.22.2 --locked
+          cargo install --root "$RUNNER_TEMP/cargo-tools" cargo-deny --version 0.19.9 --locked
+          echo "$RUNNER_TEMP/cargo-tools/bin" >> "$GITHUB_PATH"
       - name: Check dependency versions, licenses, and sources offline
         run: cargo deny --locked --offline check bans licenses sources
       - name: Check the lockfile against current RustSec advisories

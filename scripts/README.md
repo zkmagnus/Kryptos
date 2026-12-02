@@ -42,6 +42,12 @@ checkout, not Kryptos's checked-in vendor tree. See
 [dependency maintenance](../docs/development/dependency-maintenance.md) for
 source refreshes and [the build guide](../BUILD.md) for normal builds.
 
+The Halo2 comparison workflow checks out `zkmagnus/kryptos-dependency` at the
+revision in `DEPENDENCY_REV`. If that repository is private, configure the
+`KRYPTOS_DEPENDENCY_READ_TOKEN` Actions secret with a fine-grained token scoped
+to that repository and **Contents: read** permission. The workflow does not
+persist the checkout credential.
+
 ## Source checks
 
 ```sh

@@ -1,2 +1,4 @@
 /target/
 **/.DS_Store
+!registry/kurbo/.DS_Store
+!registry/kurbo/examples/.DS_Store

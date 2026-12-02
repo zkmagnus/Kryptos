@@ -1,0 +1,3 @@
+# Vendor checksum manifests hash the original archive bytes; keep them stable
+# across Git checkouts on platforms with different line-ending defaults.
+vendor/registry/** -text
